@@ -1,0 +1,71 @@
+
+.codegraph
+mimocode.jsonc
+opencode.jsonc
+codegraph.json
+imgui.ini
+asset
+temp.md
+serverconfig/
+serverdata/
+!cmd/serverconfig/
+server
+!cmd/server/
+!internal/server/
+client
+!cmd/client/
+!internal/client/
+
+# Mimo
+.mimocode/
+
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.out
+*.app
+*.o
+*.a
+*.lib
+*.obj
+
+# Python
+__pycache__
+
+# Go
+vendor/
+*.test
+*.prof
+*.prof.html
+*.pprof
+cover.out
+cover.html
+
+# C++ build artifacts
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.cproject
+.settings/
+*.sublime-workspace
+*.sublime-project
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

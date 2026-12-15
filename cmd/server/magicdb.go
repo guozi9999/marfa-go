@@ -1,0 +1,81 @@
+// 加载技能配置并建立角色技能的按编号和按名称索引。
+package main
+
+import (
+	"math"
+	"os"
+	"strings"
+
+	"github.com/pyq0109/mirgo/internal/log"
+)
+
+type MagicDef struct {
+	MagID       int    `json:"magId"`
+	MagName     string `json:"magName"`
+	EffectType  int    `json:"effectType"`
+	Effect      int    `json:"effect"`
+	Spell       int    `json:"spell"`
+	DefSpell    int    `json:"defSpell"` // 基础魔法值消耗
+	Power       int    `json:"power"`
+	MaxPower    int    `json:"maxPower"`
+	Job         int    `json:"job"`
+	NeedL1      int    `json:"needL1"`
+	Delay       int    `json:"delay"`
+	DefPower    int    `json:"defPower"`    // Delphi MagicInfo.btDefPower
+	DefMaxPower int    `json:"defMaxPower"` // Delphi MagicInfo.btDefMaxPower
+	MaxTrainLv  int    `json:"maxTrainLv"`  // Delphi MagicInfo.btTrainLv
+}
+
+type MagicDB struct {
+	Magics []MagicDef
+	byID   map[int]*MagicDef
+	byName map[string]*MagicDef
+}
+
+// scale 按技能等级缩放基础值，遵循 Delphi Round 的取整规则。
+func (def *MagicDef) scale(value, level int) int {
+	return int(math.RoundToEven(float64(value*(level+1)) / float64(def.MaxTrainLv+1)))
+}
+
+// spellCost 返回配置中的基础消耗加上受技能等级影响的消耗。
+func (def *MagicDef) spellCost(level int) int {
+	return def.DefSpell + def.scale(def.Spell, level)
+}
+
+func LoadMagicDB(path string) (*MagicDB, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var raw struct {
+		Magics []MagicDef `json:"magic"`
+	}
+	if err := parseJSONC(data, &raw); err != nil {
+		return nil, err
+	}
+
+	db := &MagicDB{
+		Magics: raw.Magics,
+		byID:   make(map[int]*MagicDef),
+		byName: make(map[string]*MagicDef),
+	}
+	for i := range db.Magics {
+		magic := &db.Magics[i]
+		// 玩家和英雄技能共用编号，玩家查询优先取玩家定义。
+		current := db.byID[magic.MagID]
+		if current == nil || (strings.HasPrefix(current.MagName, "英雄") && !strings.HasPrefix(magic.MagName, "英雄")) {
+			db.byID[magic.MagID] = magic
+		}
+		db.byName[magic.MagName] = magic
+	}
+	log.Logf(log.LevelInfo, "MagicDB", "loaded %d magics from %s", len(db.Magics), path)
+	return db, nil
+}
+
+func (db *MagicDB) GetByID(id int) *MagicDef {
+	return db.byID[id]
+}
+
+func (db *MagicDB) GetByName(name string) *MagicDef {
+	return db.byName[name]
+}
