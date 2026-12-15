@@ -30,8 +30,26 @@ func ReadItemInstance(src []byte) UserItem {
 	}
 }
 
-// 解出攻击、魔法、道术的小极品加成。0 表示普通物品，1–10、11–20、21–30 分别对应三种属性。
+const (
+	LootBonusStatFirst  = 31
+	LootBonusStatRolls  = 3 * 21
+	LootBonusSkillFirst = LootBonusStatFirst + LootBonusStatRolls
+)
+
+// 解出攻击、魔法、道术的小极品加成，兼容已有存档中的 1–30。
 func LootBonusStats(value byte) (dc, mc, sc int) {
+	if value >= LootBonusStatFirst && value < LootBonusSkillFirst {
+		roll := int(value) - LootBonusStatFirst
+		points := roll % 21
+		switch roll / 21 {
+		case 0:
+			return points, 0, 0
+		case 1:
+			return 0, points, 0
+		case 2:
+			return 0, 0, points
+		}
+	}
 	switch {
 	case value >= 1 && value <= 10:
 		dc = int(value)
@@ -41,4 +59,29 @@ func LootBonusStats(value byte) (dc, mc, sc int) {
 		sc = int(value) - 20
 	}
 	return
+}
+
+// 技能顺序决定物品存档和网络编码，新增技能须追加到末尾。
+var lootBonusSkills = [...]struct {
+	id   int
+	job  byte
+	name string
+}{
+	{27, 0, "野蛮冲撞"},
+	{5, 1, "大火球"},
+	{31, 1, "魔法盾"},
+	{19, 2, "集体隐身术"},
+	{29, 2, "群体治愈术"},
+}
+
+const LootBonusSkillCount = len(lootBonusSkills)
+
+// LootBonusSkill 解释物品附带的技能，普通物品和属性加成返回零编号。
+func LootBonusSkill(value byte) (id int, job byte, name string) {
+	index := int(value) - LootBonusSkillFirst
+	if index < 0 || index >= LootBonusSkillCount {
+		return 0, 0, ""
+	}
+	skill := lootBonusSkills[index]
+	return skill.id, skill.job, skill.name
 }

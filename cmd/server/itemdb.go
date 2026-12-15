@@ -1,3 +1,4 @@
+// 加载物品定义并生成物品实例。
 package main
 
 import (
@@ -40,9 +41,10 @@ type ItemDef struct {
 }
 
 type ItemDB struct {
-	Items  []ItemDef
-	byName map[string]*ItemDef
-	byIdx  map[int]*ItemDef
+	Items            []ItemDef
+	byName           map[string]*ItemDef
+	byIdx            map[int]*ItemDef
+	lootSkillBonuses []byte // 当前技能配置可用的小极品技能编码。
 
 	// UnbindList 解包表（Shape→物品名，Envir/UnbindList.txt，
 	// Delphi g_UnbindList，LocalDB.pas:1617-1649）。
@@ -50,6 +52,17 @@ type ItemDB struct {
 	// DisableTakeOff 禁止脱下物品集合（0 基 DB 索引，
 	// Envir/DisableTakeOffList.txt，M2Share.pas:4578-4660）。
 	DisableTakeOff map[int]bool
+}
+
+// loadLootSkills 在加载技能配置后为怪物掉落准备可施放的候选技能。
+func (db *ItemDB) loadLootSkills(magicDB *MagicDB) {
+	db.lootSkillBonuses = nil
+	for code := byte(protocol.LootBonusSkillFirst); int(code) < protocol.LootBonusSkillFirst+protocol.LootBonusSkillCount; code++ {
+		id, job, _ := protocol.LootBonusSkill(code)
+		if def := magicDB.GetByID(id); def != nil && def.Job == int(job) {
+			db.lootSkillBonuses = append(db.lootSkillBonuses, code)
+		}
+	}
 }
 
 func LoadItemDB(path string) (*ItemDB, error) {

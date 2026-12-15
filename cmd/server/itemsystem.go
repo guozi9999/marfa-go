@@ -96,12 +96,20 @@ func (p *PlayObject) findBagItem(makeIndex int32) int {
 	return -1
 }
 
+// sendDuraChange 同步耐久，归零且仍在装备槽的小极品立即停止生效。
 func (p *PlayObject) sendDuraChange(server *netserver.TCPServer, item *protocol.UserItem) {
 	if item == nil {
 		return
 	}
 	resp := protocol.MakeDefaultMsg(protocol.SMDuraChange, item.MakeIndex, item.Dura, item.DuraMax, 0)
 	server.Send(p.Session.ID, resp, "")
+	if item.Dura == 0 && item.LootBonus != 0 && slices.Contains(p.UseItems[:], item) {
+		p.RecalcAbilitys()
+		p.SendAbility(server)
+		if p.equipmentSkillsChanged {
+			p.SendMyMagicFull(server)
+		}
+	}
 }
 
 // 同步完整背包，包含每件物品的小极品属性。
@@ -139,7 +147,7 @@ func (p *PlayObject) SendUseItemsFull(server *netserver.TCPServer) {
 	}
 	resp := protocol.MakeDefaultMsg(protocol.SMSendUseItems, 0, 0, 0, 0)
 	server.Send(p.Session.ID, resp, protocol.EncodeBuffer(buf))
-	if p.ringSkillsChanged {
+	if p.equipmentSkillsChanged {
 		p.SendMyMagicFull(server)
 	}
 }
@@ -1018,6 +1026,7 @@ func (p *PlayObject) RecalcAbilitys() {
 	}
 
 	p.CheckSpecialItemEffects()
+	p.recalcEquipmentMagics()
 	p.calcSkillCombatStats()
 }
 
@@ -1397,21 +1406,21 @@ func (p *PlayObject) applyRingSkills(hadFlame, hadRecovery bool) {
 	if p.HasFlame {
 		if p.findMagic(skillFireBall) == nil {
 			p.learnMagic(skillFireBall, 1, 0)
-			p.ringSkillsChanged = true
+			p.equipmentSkillsChanged = true
 		}
 	} else if hadFlame && p.Job != 1 && p.findMagic(skillFireBall) != nil {
 		p.removeMagic(skillFireBall)
-		p.ringSkillsChanged = true
+		p.equipmentSkillsChanged = true
 	}
 
 	if p.HasRecovery {
 		if p.findMagic(skillHealing) == nil {
 			p.learnMagic(skillHealing, 1, 0)
-			p.ringSkillsChanged = true
+			p.equipmentSkillsChanged = true
 		}
 	} else if hadRecovery && p.Job != 2 && p.findMagic(skillHealing) != nil {
 		p.removeMagic(skillHealing)
-		p.ringSkillsChanged = true
+		p.equipmentSkillsChanged = true
 	}
 }
 

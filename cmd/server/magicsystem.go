@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/rand"
+	"slices"
 	"time"
 
 	"github.com/pyq0109/mirgo/internal/log"
@@ -50,13 +51,17 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		p.sendMagicFail(server)
 		return
 	}
-	pm := p.findMagic(magID)
+	equipmentMagic := p.findEquipmentMagic(magID)
+	pm := equipmentMagic
+	if pm == nil {
+		pm = p.findMagic(magID)
+	}
 	if pm == nil || p.MagicDB == nil {
 		p.sendMagicFail(server)
 		return
 	}
 	def := p.MagicDB.GetByID(magID)
-	if def == nil || byte(def.Job) != p.Job {
+	if def == nil || (byte(def.Job) != p.Job && equipmentMagic == nil) {
 		p.sendMagicFail(server)
 		return
 	}
@@ -280,7 +285,9 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		}
 	}
 
-	p.trainSkill(pm, server)
+	if equipmentMagic == nil {
+		p.trainSkill(pm, server)
+	}
 
 	log.Logf(log.LevelInfo, "Magic", "%s cast %s (id=%d, power=%d)", p.Name, def.MagName, magID, power)
 }
@@ -857,6 +864,59 @@ func (p *PlayObject) findMagic(magID int) *PlayerMagic {
 	return nil
 }
 
+// findEquipmentMagic 查找当前由装备提供的临时技能。
+func (p *PlayObject) findEquipmentMagic(magID int) *PlayerMagic {
+	for _, pm := range p.equipmentMagics {
+		if pm.MagID == magID {
+			return pm
+		}
+	}
+	return nil
+}
+
+// recalcEquipmentMagics 汇总有效装备提供的跨职业技能，并保留仍可用技能的快捷键。
+func (p *PlayObject) recalcEquipmentMagics() {
+	var active []*PlayerMagic
+	if p.MagicDB != nil {
+		for _, item := range p.UseItems {
+			if item == nil || item.Dura == 0 {
+				continue
+			}
+			id, job, _ := protocol.LootBonusSkill(item.LootBonus)
+			if id == 0 || job == p.Job {
+				continue
+			}
+			def := p.MagicDB.GetByID(id)
+			if def == nil || def.Job != int(job) || slices.ContainsFunc(active, func(pm *PlayerMagic) bool { return pm.MagID == id }) {
+				continue
+			}
+			pm := p.findEquipmentMagic(id)
+			if pm == nil {
+				pm = &PlayerMagic{MagID: id, Level: 1}
+			}
+			active = append(active, pm)
+		}
+	}
+	if !slices.Equal(active, p.equipmentMagics) {
+		p.equipmentMagics = active
+		p.equipmentSkillsChanged = true
+	}
+}
+
+// availableMagics 合并已学和装备技能，同编号优先显示当前可施放的装备技能。
+func (p *PlayObject) availableMagics() []*PlayerMagic {
+	if len(p.equipmentMagics) == 0 {
+		return p.LearnedMagics
+	}
+	magics := make([]*PlayerMagic, 0, len(p.LearnedMagics)+len(p.equipmentMagics))
+	for _, pm := range p.LearnedMagics {
+		if p.findEquipmentMagic(pm.MagID) == nil {
+			magics = append(magics, pm)
+		}
+	}
+	return append(magics, p.equipmentMagics...)
+}
+
 // getRPow 对应 Delphi GetRPow（Magic.pas:247-252）：打包 word 高字>低字时
 // 在 [低字, 高字] 内随机，否则取低字。入参如 SC（低字下限/高字上限）。
 func getRPow(w int) int {
@@ -1088,12 +1148,12 @@ func (p *PlayObject) magicTrainThreshold(level int) int {
 // Level u8, Key u8, IconIdx u16 (def.Effect*2 — 对应 Delphi
 // MagIcon[btEffect*2]), CurTrain u16, MaxTrain u16, NameLen u8 + Name。
 // 客户端对应：GameState.ParseMagics。
-func (p *PlayObject) encodeMyMagicBody() string {
-	buf := make([]byte, 0, 2+len(p.LearnedMagics)*20)
+func (p *PlayObject) encodeMyMagicBody(magics []*PlayerMagic) string {
+	buf := make([]byte, 0, 2+len(magics)*20)
 	var count [2]byte
-	binary.LittleEndian.PutUint16(count[:], uint16(len(p.LearnedMagics)))
+	binary.LittleEndian.PutUint16(count[:], uint16(len(magics)))
 	buf = append(buf, count[:]...)
-	for _, pm := range p.LearnedMagics {
+	for _, pm := range magics {
 		iconIdx := uint16(0)
 		name := ""
 		if p.MagicDB != nil {
@@ -1113,7 +1173,9 @@ func (p *PlayObject) encodeMyMagicBody() string {
 		entry[3] = pm.Key
 		binary.LittleEndian.PutUint16(entry[4:6], iconIdx)
 		binary.LittleEndian.PutUint16(entry[6:8], uint16(pm.TrainPoint))
-		binary.LittleEndian.PutUint16(entry[8:10], uint16(p.magicTrainThreshold(lv)))
+		if p.findEquipmentMagic(pm.MagID) != pm {
+			binary.LittleEndian.PutUint16(entry[8:10], uint16(p.magicTrainThreshold(lv)))
+		}
 		buf = append(buf, entry...)
 		nameBytes := []byte(name)
 		if len(nameBytes) > 255 {
@@ -1125,10 +1187,12 @@ func (p *PlayObject) encodeMyMagicBody() string {
 	return protocol.EncodeBuffer(buf)
 }
 
+// SendMyMagicFull 同步当前已学和装备提供的技能。
 func (p *PlayObject) SendMyMagicFull(server *netserver.TCPServer) {
-	resp := protocol.MakeDefaultMsg(protocol.SMSendMyMagic, int32(len(p.LearnedMagics)), 0, 0, 0)
-	server.Send(p.Session.ID, resp, p.encodeMyMagicBody())
-	p.ringSkillsChanged = false
+	magics := p.availableMagics()
+	resp := protocol.MakeDefaultMsg(protocol.SMSendMyMagic, int32(len(magics)), 0, 0, 0)
+	server.Send(p.Session.ID, resp, p.encodeMyMagicBody(magics))
+	p.equipmentSkillsChanged = false
 }
 
 // HandleMagicKeyChange 重新绑定魔法快捷键。Recog=魔法 id（→Param1），
@@ -1136,16 +1200,19 @@ func (p *PlayObject) SendMyMagicFull(server *netserver.TCPServer) {
 func (p *PlayObject) HandleMagicKeyChange(msg SendMessage, server *netserver.TCPServer) {
 	magID := msg.Param1
 	key := byte(msg.Param2)
-	pm := p.findMagic(magID)
+	pm := p.findEquipmentMagic(magID)
+	if pm == nil {
+		pm = p.findMagic(magID)
+	}
 	if pm == nil {
 		return
 	}
 	if key != 0 {
 		// 解绑当前占用该按键的其他魔法（客户端发送前也会做同样的
 		// 处理，参考 ClMain.pas:3522-3528；服务端同样强制执行）。
-		for i := range p.LearnedMagics {
-			if p.LearnedMagics[i].MagID != magID && p.LearnedMagics[i].Key == key {
-				p.LearnedMagics[i].Key = 0
+		for _, other := range slices.Concat(p.LearnedMagics, p.equipmentMagics) {
+			if other != pm && other.Key == key {
+				other.Key = 0
 			}
 		}
 	}

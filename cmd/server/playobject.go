@@ -43,7 +43,8 @@ type PlayObject struct {
 	MagicDB     *MagicDB
 	Engine      *UserEngine
 
-	LearnedMagics []*PlayerMagic
+	LearnedMagics   []*PlayerMagic
+	equipmentMagics []*PlayerMagic // 穿戴期间可用的小极品技能。
 
 	VisibleActors  map[int32]*VisibleEntry
 	knownItems     map[int32]bool
@@ -164,18 +165,18 @@ type PlayObject struct {
 	SpeedPoint int
 	BonusPoint int
 
-	HasParalysis      bool
-	HasRevival        bool
-	HasTeleport       bool
-	HasProbe          bool
-	HasFlame          bool
-	HasRecovery       bool
-	ringSkillsChanged bool // 装备重算改变了魔法列表，等待同步给客户端。
-	HasAngry          bool
-	HasMagicShield    bool
-	HasMuscle         bool
-	HasRecallSuite    bool
-	HongMoSuite       int // 虹魔套装吸血百分比 (Delphi m_nHongMoSuite)
+	HasParalysis           bool
+	HasRevival             bool
+	HasTeleport            bool
+	HasProbe               bool
+	HasFlame               bool
+	HasRecovery            bool
+	equipmentSkillsChanged bool // 装备重算改变了魔法列表，等待同步给客户端。
+	HasAngry               bool
+	HasMagicShield         bool
+	HasMuscle              bool
+	HasRecallSuite         bool
+	HongMoSuite            int // 虹魔套装吸血百分比 (Delphi m_nHongMoSuite)
 	// 特效码扩展（Delphi ObjBase.pas:2960-3060）。
 	HasUnParalysis   bool // 139 麻痹免疫
 	HasSuperman      bool // 140 超人（Delphi 设置后无消费点，仅标记）

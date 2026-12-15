@@ -69,16 +69,36 @@ func createDropItem(itemDB *ItemDB, name string, nextItemID *int32, cfg *ServerC
 						ui.Dura = 0
 					}
 				}
-				// 命中时等概率抽取一项属性和 1–10 点加成，符纸和毒粉属于消耗品。
+				// 命中时只生成属性或技能之一，符纸和毒粉属于消耗品。
 				chance := cfg.GetAddValueChance()
 				if chance > 0 && def.StdMode != 25 && getEquipSlot(def.StdMode) >= 0 && rand.Intn(chance) == 0 {
-					ui.LootBonus = byte(1 + rand.Intn(30))
+					ui.LootBonus = rollLootBonus(def, itemDB.lootSkillBonuses)
 				}
 				ui.MakeIndex = *nextItemID
 			}
 		}
 	}
 	return looks, ui
+}
+
+// rollLootBonus 先等概率选择属性或技能，再从对应候选项抽取。
+func rollLootBonus(def *ItemDef, skills []byte) byte {
+	if len(skills) > 0 && rand.Intn(2) == 0 {
+		var eligible [protocol.LootBonusSkillCount]byte
+		count := 0
+		for _, code := range skills {
+			_, job, _ := protocol.LootBonusSkill(code)
+			if def.Need >= 10 && def.Need <= 13 && uint16(def.NeedLevel) == uint16(job) {
+				continue
+			}
+			eligible[count] = code
+			count++
+		}
+		if count > 0 {
+			return eligible[rand.Intn(count)]
+		}
+	}
+	return byte(protocol.LootBonusStatFirst + rand.Intn(protocol.LootBonusStatRolls))
 }
 
 func (m *MonsterObject) DropLoot(envir *Environment, nextItemID *int32, server *netserver.TCPServer, itemDB *ItemDB, cfg *ServerConfig) {

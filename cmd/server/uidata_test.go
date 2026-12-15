@@ -261,7 +261,7 @@ func TestEncodeMyMagicBodyLayout(t *testing.T) {
 	p.LearnedMagics = []*PlayerMagic{
 		{MagID: 1, Level: 2, Key: '3', TrainPoint: 120},
 	}
-	raw := []byte(decodeTestBody(p.encodeMyMagicBody()))
+	raw := []byte(decodeTestBody(p.encodeMyMagicBody(p.availableMagics())))
 	if len(raw) < 2 {
 		t.Fatal("body too short")
 	}

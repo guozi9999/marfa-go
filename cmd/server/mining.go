@@ -1,3 +1,4 @@
+// 处理玩家挖矿、矿石产出和鹤嘴锄损耗。
 package main
 
 import (
@@ -129,12 +130,13 @@ func (p *PlayObject) tryMineAt(server *netserver.TCPServer, fx, fy int) bool {
 	p.SendRefMsg(RM_HEAVYHIT, p.Dir, p.CurrX, p.CurrY, "")
 
 	// 武器耐久损耗（Delphi DoDamageWeapon(Random(15)+5)，Go 用配置值）
-	if weapon := p.UseItems[protocol.UWeapon]; weapon != nil {
+	if weapon := p.UseItems[protocol.UWeapon]; weapon != nil && weapon.Dura > 0 {
 		duraLoss := uint16(p.Engine.Config.GetMiningDuraLoss())
 		if weapon.Dura > duraLoss {
 			weapon.Dura -= duraLoss
 		} else {
 			weapon.Dura = 0
+			p.sendDuraChange(server, weapon)
 		}
 	}
 	if len(p.ItemList) >= p.Engine.Config.GetMaxBagSlots() {

@@ -443,6 +443,11 @@ func GetMouseItemInfo(gs *GameState, item *BagItem) (text string, useable bool) 
 		parts = append(parts, "小极品  魔法 +"+it(mc))
 	case sc > 0:
 		parts = append(parts, "小极品  道术 +"+it(sc))
+	default:
+		if _, job, skill := protocol.LootBonusSkill(item.LootBonus); skill != "" {
+			jobs := [...]string{"战士", "法师", "道士"}
+			parts = append(parts, "小极品  技能："+skill+"（"+jobs[job]+"以外职业可用）")
+		}
 	}
 	if line3 != "" {
 		parts = append(parts, line3)

@@ -116,6 +116,9 @@ func main() {
 		log.Logf(log.LevelWarn, "Server", "failed to load MagicDB: %v (magic system disabled)", err)
 		magicDB = nil
 	}
+	if itemDB != nil && magicDB != nil {
+		itemDB.loadLootSkills(magicDB)
+	}
 
 	var monsterDB *MonsterDB
 	monsterDBPath := filepath.Join(*configDir, "monsters", "monster_db.jsonc")

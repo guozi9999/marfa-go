@@ -13,15 +13,17 @@ import (
 func TestLootBonusItemSyncAndTooltip(t *testing.T) {
 	gs := newTooltipState()
 	gs.ItemDefs = map[int]*ClientItemDef{1: {Name: "长剑", StdMode: 5}}
-	bag := make([]byte, 2+3*protocol.ItemInstanceSize)
-	binary.LittleEndian.PutUint16(bag, 3)
 	equip := make([]byte, len(gs.UseItems)*protocol.ItemInstanceSize)
 	cases := []struct {
 		roll byte
 		hint string
 	}{
 		{10, "小极品  攻击 +10"}, {11, "小极品  魔法 +1"}, {30, "小极品  道术 +10"},
+		{protocol.LootBonusStatFirst + 20, "小极品  攻击 +20"},
+		{protocol.LootBonusSkillFirst + 1, "小极品  技能：大火球（法师以外职业可用）"},
 	}
+	bag := make([]byte, 2+len(cases)*protocol.ItemInstanceSize)
+	binary.LittleEndian.PutUint16(bag, uint16(len(cases)))
 	for i, tc := range cases {
 		instance := &protocol.UserItem{WIndex: 1, MakeIndex: int32(100 + i), Dura: 500, DuraMax: 1000, LootBonus: tc.roll}
 		protocol.PutItemInstance(bag[2+i*protocol.ItemInstanceSize:], instance)
