@@ -1,9 +1,10 @@
-// 转换 NPC 名单和脚本，并为传送员生成险恶地图传送菜单。
+// 转换 NPC 名单和脚本。
 package main
 
 import (
 	"bufio"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -49,14 +50,13 @@ func ConvertNPCs(inputDir, outputDir string) error {
 	if err := copyNpcScripts(envirDir, outputDir, "market_def", "merchant_scripts"); err != nil {
 		return fmt.Errorf("copying market_def: %w", err)
 	}
+	if err := fixVeteranTeleports(filepath.Join(outputDir, "npcs", "merchant_scripts")); err != nil {
+		return err
+	}
 
 	// Copy Npc_def/*.txt
 	if err := copyNpcScripts(envirDir, outputDir, "Npc_def", "npc_scripts"); err != nil {
 		return fmt.Errorf("copying Npc_def: %w", err)
-	}
-
-	if err := addDangerousMapTeleports(filepath.Join(outputDir, "npcs", "npc_scripts")); err != nil {
-		return fmt.Errorf("生成险恶地图传送脚本: %w", err)
 	}
 
 	// Copy MapQuest_def/*.txt
@@ -64,6 +64,46 @@ func ConvertNPCs(inputDir, outputDir string) error {
 		return fmt.Errorf("copying MapQuest_def: %w", err)
 	}
 
+	return nil
+}
+
+// fixVeteranTeleports 将原版老兵的跨城旧坐标改为目的城市传送员的落点。
+func fixVeteranTeleports(dir string) error {
+	for file, replacements := range map[string]map[string]string{
+		"9Bsender-0.txt": {
+			"mapmove 11 136 368": "mapmove 11 AUTO 2000",
+			"mapmove 0 667 90":   "mapmove 2 AUTO 1000",
+			"mapmove 4 240 200":  "mapmove 4 AUTO 2000",
+		},
+		"9dsender-4.txt":  {"map 0": "mapmove 0 AUTO 2000"},
+		"9nsender-11.txt": {"map 0": "mapmove 0 AUTO 2000"},
+		"魔龙城/老兵-6.txt": {
+			"mapmove 3 330 330": "mapmove 3 AUTO 0",
+			"mapmove 0 333 268": "mapmove 0 AUTO 0",
+		},
+	} {
+		path := filepath.Join(dir, file)
+		data, err := ReadGBKFile(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		for i, line := range lines {
+			if replacement := replacements[strings.Join(strings.Fields(strings.ToLower(line)), " ")]; replacement != "" {
+				lines[i] = replacement
+				// 原版在传送前先扣款，合并到传送命令后只在成功时收费。
+				if i > 0 && strings.HasPrefix(strings.Join(strings.Fields(strings.ToLower(lines[i-1])), " "), "take 金币 ") {
+					lines[i-1] = ""
+				}
+			}
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

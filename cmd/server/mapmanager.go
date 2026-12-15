@@ -21,10 +21,11 @@ type MapRoute struct {
 
 // MapManager 管理所有地图。
 type MapManager struct {
-	mapDir string
-	maps   map[string]*Environment
-	routes []MapRoute
-	mu     sync.RWMutex
+	mapDir           string
+	teleportLandings map[*Environment][2]int // 地图目录和无坐标 NPC 传送共用的落点
+	maps             map[string]*Environment
+	routes           []MapRoute
+	mu               sync.RWMutex
 }
 
 // NewMapManager 创建一个新的地图管理器。

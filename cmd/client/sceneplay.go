@@ -2172,7 +2172,7 @@ func (s *PlayScene) OnMouse(x, y float64, button int, action int, mods int) {
 		return
 	}
 
-	if button == 0 && image.Pt(ix, iy).In(worldMapButton) && s.ui.Capture == nil && !s.ui.blocksWorldClick(ix, iy) {
+	if button == 0 && image.Pt(ix, iy).In(worldMapButton) && !s.ui.blocksWorldClick(ix, iy) {
 		s.openWorldMap()
 		return
 	}

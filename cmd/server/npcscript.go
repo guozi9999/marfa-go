@@ -1086,7 +1086,7 @@ func (s *NpcScript) execOneAction(act string, p *PlayObject, npc *NpcObject, ser
 		resp := protocol.MakeDefaultMsg(protocol.SMGoldChanged, int32(p.Gold), 0, 0, 0)
 		server.Send(p.Session.ID, resp, "")
 	case "MAPMOVE", "MAP":
-		// 目录使用 AUTO 选落点，旧脚本仍可指定坐标；换图成功后才扣款。
+		// 目录使用 AUTO 选落点，省略坐标的原版脚本优先使用城镇或地图入口。
 		if len(parts) < 2 {
 			p.sysMsg(server, "传送失败：传送员未配置目的地。")
 			return false
@@ -1121,15 +1121,20 @@ func (s *NpcScript) execOneAction(act string, p *PlayObject, npc *NpcObject, ser
 			p.sysMsg(server, fmt.Sprintf("传送失败：前往地图 %s 需要 %d 金币，当前有 %d 金币。", mapName, cost, p.Gold))
 			return false
 		}
-		if auto {
+		point, hasLanding := p.MapMgr.teleportLandings[env]
+		useLanding := hasLanding && (auto || len(parts) == 2)
+		if useLanding {
+			x, y = point[0], point[1]
+		}
+		if auto && !useLanding {
 			var found bool
 			x, y, found = findWalkableNear(env, env.Width/2, env.Height/2, max(env.Width, env.Height)/2)
 			if !found {
 				p.sysMsg(server, fmt.Sprintf("传送失败：地图 %s 没有可通行的落点。", mapName))
 				return false
 			}
-		} else if cost > 0 && x >= 0 && x < env.Width && y >= 0 && y < env.Height {
-			// 收费定点传送优先使用脚本落点，地形受阻时在附近找可通行格。
+		} else if (cost > 0 || useLanding) && x >= 0 && x < env.Width && y >= 0 && y < env.Height {
+			// 定点传送遇到占位时在附近寻找可通行格。
 			nearX, nearY, found := findWalkableNear(env, x, y, 5)
 			if !found {
 				p.sysMsg(server, fmt.Sprintf("传送失败：地图 %s 的落点 (%d, %d) 附近无法通行。", mapName, x, y))

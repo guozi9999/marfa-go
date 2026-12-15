@@ -48,7 +48,7 @@ type NpcObject struct {
 	Face       int
 	Race       int
 
-	teleportMaps *MapManager // 传送员用于生成直达目录的地图清单
+	teleportScript *NpcScript // 当前世界的传送员共用目录
 
 	// Delphi TNormNpc 构造器字段 (ObjNpc.pas:5646-5658)
 	SuperMan      bool // 无敌模式（HP/MP 每 tick 回满，Die() 跳过）
@@ -114,6 +114,9 @@ func (o *NpcObject) Feature() int32 {
 }
 
 func (o *NpcObject) GetScript() *NpcScript {
+	if o.teleportScript != nil {
+		return o.teleportScript
+	}
 	o.mu.RLock()
 	if o.script != nil {
 		s := o.script
@@ -130,10 +133,6 @@ func (o *NpcObject) GetScript() *NpcScript {
 	if err != nil {
 		return nil
 	}
-	if o.teleportMaps != nil {
-		script.addTeleportCatalog(o.teleportMaps)
-	}
-
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	// 双重检查：可能在等待锁期间已被其他goroutine加载
@@ -153,7 +152,13 @@ func (o *NpcObject) InvalidateScript() {
 	o.mu.Unlock()
 }
 
-// InitGoodsFromScript 应用商人脚本，并按物品库补齐书店的技能书库存。
+// isBookstore 按商人交易类型识别专营卷轴和技能书的书店。
+func (o *NpcObject) isBookstore() bool {
+	return len(o.ItemTypes) == 2 &&
+		((o.ItemTypes[0] == 3 && o.ItemTypes[1] == 4) || (o.ItemTypes[0] == 4 && o.ItemTypes[1] == 3))
+}
+
+// InitGoodsFromScript 应用商人脚本，并按已实现的玩家技能补齐书店库存。
 func (o *NpcObject) InitGoodsFromScript(script *NpcScript, itemDB *ItemDB, engine *UserEngine) {
 	if !o.IsMerchant || script == nil {
 		return
@@ -187,8 +192,27 @@ func (o *NpcObject) InitGoodsFromScript(script *NpcScript, itemDB *ItemDB, engin
 		return
 	}
 
+	bookstore := o.isBookstore()
+	var magicDB *MagicDB
+	if engine != nil {
+		magicDB = engine.MagicDB
+	}
+	if bookstore && itemDB != nil {
+		// 存档商品先于脚本加载，旧版上架的技能书需要在首次打开书店时清理。
+		for name := range o.GoodsList {
+			if def := itemDB.GetByName(name); def != nil && def.StdMode == 4 && !magicDB.supportsSkillBook(name) {
+				delete(o.GoodsList, name)
+			}
+		}
+	}
+
 	now := time.Now().UnixMilli()
 	for _, g := range script.Goods {
+		if bookstore && itemDB != nil {
+			if def := itemDB.GetByName(g.ItemName); def != nil && def.StdMode == 4 && !magicDB.supportsSkillBook(def.Name) {
+				continue
+			}
+		}
 		o.RefillConfig = append(o.RefillConfig, &GoodsConfig{
 			ItemName:   g.ItemName,
 			MaxCount:   g.Count,
@@ -197,15 +221,13 @@ func (o *NpcObject) InitGoodsFromScript(script *NpcScript, itemDB *ItemDB, engin
 		})
 	}
 
-	// 原版书店的交易类型只包含卷轴（3）和技能书（4）。
-	if itemDB != nil && o.CanBuy && len(o.ItemTypes) == 2 &&
-		((o.ItemTypes[0] == 3 && o.ItemTypes[1] == 4) || (o.ItemTypes[0] == 4 && o.ItemTypes[1] == 3)) {
+	if itemDB != nil && o.CanBuy && bookstore {
 		configured := make(map[string]bool)
 		for _, cfg := range o.RefillConfig {
 			configured[cfg.ItemName] = true
 		}
 		for _, def := range itemDB.Items {
-			if def.StdMode != 4 || configured[def.Name] {
+			if def.StdMode != 4 || configured[def.Name] || !magicDB.supportsSkillBook(def.Name) {
 				continue
 			}
 			configured[def.Name] = true

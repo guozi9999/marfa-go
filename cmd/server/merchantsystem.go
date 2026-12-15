@@ -25,7 +25,7 @@ func (p *PlayObject) HandleMerchantDlgSelect(msg SendMessage, server *netserver.
 		p.CurrentNpc = nil
 		resp := protocol.MakeDefaultMsg(protocol.SMMerchantDlgClose, 0, 0, 0, 0)
 		server.Send(p.Session.ID, resp, "")
-		if npc.teleportMaps != nil {
+		if npc.teleportScript != nil {
 			p.sysMsg(server, "离传送员太远，请靠近后重新交谈。")
 		}
 		return
@@ -82,7 +82,7 @@ func (p *PlayObject) HandleMerchantDlgSelect(msg SendMessage, server *netserver.
 						return
 					}
 				}
-				if npc.teleportMaps != nil {
+				if npc.teleportScript != nil {
 					p.sysMsg(server, "该选项已失效，请重新与传送员交谈。")
 				}
 				return
@@ -228,7 +228,7 @@ func (p *PlayObject) sendGoodsListFromStock(server *netserver.TCPServer, npc *Np
 func (npc *NpcObject) usesFallbackGoods() bool {
 	npc.mu.RLock()
 	defer npc.mu.RUnlock()
-	return len(npc.RefillConfig) == 0 && len(npc.GoodsList) == 0
+	return !npc.isBookstore() && len(npc.RefillConfig) == 0 && len(npc.GoodsList) == 0
 }
 
 // fallbackGoods 返回通用目录中的前 50 件有价商品，列表、明细与购买共用同一范围。
@@ -584,8 +584,8 @@ func (p *PlayObject) HandleSellItem(msg SendMessage, server *netserver.TCPServer
 	// 将物品添加到 NPC 商品列表（深拷贝，修复 Delphi 原始 bug；
 	// 保留 MakeIndex 以便详细列表/按实例购买能匹配）。
 	// Dura=0 的物品不进货架（Delphi ObjNpc.pas:2246）。
-	if p.CurrentNpc != nil && p.CurrentNpc.IsMerchant && item.Dura > 0 {
-		npc := p.CurrentNpc
+	if npc := p.CurrentNpc; npc != nil && npc.IsMerchant && item.Dura > 0 &&
+		!(npc.isBookstore() && def.StdMode == 4 && !p.MagicDB.supportsSkillBook(def.Name)) {
 		itemCopy := *item
 		npc.mu.Lock()
 		stock := npc.GoodsList[def.Name]

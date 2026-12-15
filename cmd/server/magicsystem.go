@@ -25,6 +25,18 @@ var amuletSkills = map[int]int{
 	13: 1, 14: 1, 15: 1, 16: 1, 17: 1, 18: 1, 19: 1, 30: 5, 50: 1,
 }
 
+// isImplementedActiveSpell 判断技能是否有主动施法结算，供施法和书店共用。
+func isImplementedActiveSpell(magID int) bool {
+	switch magID {
+	case 26, 27, 35, 39, 41, // 战士主动技能
+		1, 5, 8, 9, 10, 11, 20, 21, 22, 23, 24, 31, 32, 33, 44, 45, 46, 47, 58, 74, 1012, // 法师
+		2, 6, 13, 14, 15, 16, 17, 18, 19, 28, 29, 30, 48, 50, 55: // 道士
+		return true
+	default:
+		return false
+	}
+}
+
 // HandleSpellFull 校验施法请求并结算技能和消耗。
 func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServer) {
 	magID := msg.Param1
@@ -94,11 +106,7 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		p.sendMagicFail(server)
 		return
 	}
-	switch magID {
-	case 27, 35, 39, 41, // 战士主动技能
-		1, 5, 8, 9, 10, 11, 20, 21, 22, 23, 24, 31, 32, 33, 44, 45, 46, 47, 58, 74, 1012, // 法师
-		2, 6, 13, 14, 15, 16, 17, 18, 19, 28, 29, 30, 48, 50, 55: // 道士
-	default:
+	if !isImplementedActiveSpell(magID) {
 		p.sysMsg(server, def.MagName+"暂未实现。")
 		return
 	}

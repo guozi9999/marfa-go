@@ -79,3 +79,20 @@ func (db *MagicDB) GetByID(id int) *MagicDef {
 func (db *MagicDB) GetByName(name string) *MagicDef {
 	return db.byName[name]
 }
+
+// supportsSkillBook 按学习技能书的同名规则匹配已实现的玩家技能。
+func (db *MagicDB) supportsSkillBook(name string) bool {
+	if db == nil || strings.HasPrefix(name, "英雄") {
+		return false
+	}
+	def := db.GetByName(name)
+	if def == nil {
+		return false
+	}
+	switch def.MagID {
+	case 3, 4, 7, 12, 25, 40: // 在角色属性或出刀时结算的技能
+		return true
+	default:
+		return isImplementedActiveSpell(def.MagID)
+	}
+}

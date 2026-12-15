@@ -76,7 +76,7 @@ func (e *UserEngine) LoadNpcs() {
 	npcScriptsDir := filepath.Join(e.npcConfigDir, "npc_scripts")
 	merchantScriptsDir := filepath.Join(e.npcConfigDir, "merchant_scripts")
 
-	npcDefs := LoadNpcList(npcListPath)
+	npcDefs := addTownTeleporters(LoadNpcList(npcListPath))
 	merchantDefs := LoadMerchantList(merchantListPath)
 
 	npcCount := 0
@@ -100,9 +100,6 @@ func (e *UserEngine) LoadNpcs() {
 		scriptPath := filepath.Join(npcScriptsDir, def.Name+"-"+def.MapName+".txt")
 		if _, err := os.Stat(scriptPath); err == nil {
 			npc.Script = scriptPath
-			if def.Name == "传送员" {
-				npc.teleportMaps = e.mapMgr
-			}
 		}
 
 		env.AddObject(npc.CurrX, npc.CurrY, OS_MOVINGOBJECT, npc)
@@ -138,6 +135,12 @@ func (e *UserEngine) LoadNpcs() {
 		merchantCount++
 	}
 
+	teleportScript := e.mapMgr.buildTeleportCatalog(e.Npcs)
+	for _, npc := range e.Npcs {
+		if !npc.IsMerchant && npc.Name == "传送员" {
+			npc.teleportScript = teleportScript
+		}
+	}
 	log.Logf(log.LevelInfo, "MonGen", "spawned %d NPCs + %d merchants from config", npcCount, merchantCount)
 }
 
