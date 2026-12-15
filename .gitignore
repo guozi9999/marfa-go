@@ -53,6 +53,9 @@ cmake_install.cmake
 Makefile
 compile_commands.json
 
+# 截图
+.screenshots/
+
 # IDE / Editor
 .vscode/
 .idea/
