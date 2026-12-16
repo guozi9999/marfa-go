@@ -57,7 +57,7 @@ func (s *PlayScene) buildHUD() {
 		{"DMyState", ImgBtnState, 643, 61, 0, false, "装备(F10,C)"},
 		{"DMyBag", ImgBtnBag, 682, 41, -1, true, "物品(F9,B)"},
 		{"DMyMagic", ImgBtnMagic, 722, 21, 3, false, "魔法(F11,E)"},
-		{"DOption", ImgBtnOption, 764, 11, -2, false, "声音(F12)"},
+		{"DOption", ImgBtnOption, 764, 11, -2, false, "声音"},
 	}
 	for _, d := range stateDefs {
 		btn := NewUIControl(d.name, KindButton)

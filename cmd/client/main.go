@@ -21,6 +21,7 @@ import (
 	"github.com/pyq0109/mirgo/internal/log"
 	"github.com/pyq0109/mirgo/internal/mapformat"
 	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/pyq0109/mirgo/internal/worldexpansion"
 )
 
 // fade 实现 Delphi MakeDark 渐变过渡（ClMain.pas:1114-1130）。
@@ -669,7 +670,7 @@ func (h *NetHandler) Pump() {
 				if h.mapLoad == nil {
 					result := make(chan mapLoadResult, 1)
 					h.mapLoad = result
-					path := filepath.Join(scene.mapDir, e.body+".map")
+					path := filepath.Join(scene.mapDir, worldexpansion.Terrain(e.body)+".map")
 					x, y := int(e.msg.Param), int(e.msg.Tag)
 					if e.msg.Ident == protocol.SMNewMap {
 						x, y = int(e.msg.Recog), int(e.msg.Param)
@@ -948,6 +949,10 @@ func (h *NetHandler) handleControlMsg(payload string) {
 		ps.ActionLock = false
 	case strings.HasPrefix(payload, "+FAIL"):
 		log.Logf(log.LevelDebug, "Client", "<<< +FAIL")
+		// 只有待确认的移动才需要回滚坐标和暂停移动输入。
+		if !ps.ActionLock {
+			return
+		}
 		ps.ActionLock = false
 		ps.targetX = -1
 		ps.targetY = -1
@@ -1248,6 +1253,8 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		}
 		h.playScene.State.MySelf = actor
 		actor.IsSelf = true
+		actor.moveSpeed = h.playScene.State.moveSpeed
+		actor.attackSpeed = h.playScene.State.attackSpeed
 		actor.AcceptNextAction = h.playScene.ServerAcceptNextAction
 		actor.Level = h.playScene.State.Level
 		actor.MapRef = h.playScene.mapData
@@ -1329,6 +1336,23 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 			my.Ry = my.CurrY
 			my.ShiftX = 0
 			my.ShiftY = 0
+		}
+
+	case protocol.SMPlayerActionSpeed:
+		state := h.playScene.State
+		state.moveSpeed, state.attackSpeed = int64(msg.Recog), int64(msg.Param)
+		state.magicInterval, state.taoistInterval = int64(msg.Tag), int64(msg.Series)
+		if actor := state.MySelf; actor != nil {
+			switch actor.CurrentAction {
+			case protocol.SMWalk, protocol.SMRun, protocol.SMHorseRun:
+				if !actor.Overweight && actor.LastFrameTick != 0 {
+					now := time.Now().UnixMilli()
+					before := protocol.ScaleActionInterval(moveTickMillis, actor.moveSpeed)
+					after := protocol.ScaleActionInterval(moveTickMillis, state.moveSpeed)
+					actor.LastFrameTick = now - max(0, now-actor.LastFrameTick)*after/before
+				}
+			}
+			actor.moveSpeed, actor.attackSpeed = state.moveSpeed, state.attackSpeed
 		}
 
 	case protocol.SMAbility:
@@ -1660,41 +1684,32 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		// Delphi（ObjBase.pas:5508-5518，ClMain.pas:4247-4266）：
 		// Recog=受害者，Param=HP，Tag=MaxHP，Series=伤害，
 		// body=TMessageBodyWL{lParam1=feature, lParam2=charStatus,
-		// lTag1=攻击者 ID, lTag2=魔法标志}。
+		// lTag1=攻击者 ID, lTag2=命中类型}。
 		actor := h.playScene.State.Actors.Get(msg.Recog)
 		if actor != nil {
 			wl, _ := protocol.DecodeMessageBodyWL([]byte(body))
 			hiterID := wl.LTag1
 			damage := int(msg.Series)
-			// 受击实时更新 actor 血量 → 头顶血条数值随之变化。
-			actor.HP = int(msg.Param)
-			actor.MaxHP = int(msg.Tag)
-			// 自己的 HUD 读 State.HP（Delphi 读 g_MySelf.m_Abil.HP，
-			// ClMain.pas:4263-4264）；致死一击 Param=0，据此清零。
-			if h.playScene.State.MySelf != nil && actor.RecogID == h.playScene.State.MySelf.RecogID {
-				h.playScene.State.HP = int(msg.Param)
-				h.playScene.State.MaxHP = int(msg.Tag)
-			}
-			actor.HiterCode = hiterID
-			if hiterID != 0 && actor.MagicStruckSound < 1 {
-				if hiter := h.playScene.State.Actors.Get(hiterID); hiter != nil && hiter.Type == ActorHuman {
-					if actor.Type == ActorHuman && actor.Dress/2 == 3 {
-						actor.StruckSound = struckArmorSoundIdx(hiter.Weapon)
-					} else {
-						actor.StruckSound = struckBodySoundIdx(hiter.Weapon)
-					}
-					actor.StruckWeaponSound = struckWeaponSoundIdx(hiter.Weapon)
-				} else if hiter != nil {
-					actor.StruckSound = sStruckBodyFist
+			ps := h.playScene
+			magic := wl.LTag2 == protocol.StruckMagic
+			attacker := ps.State.Actors.Get(hiterID)
+			// 零伤害的近战回包只发给出刀者，表示目标通过了闪避判定。
+			if damage == 0 {
+				if my := ps.State.MySelf; my == nil || hiterID != my.RecogID || magic {
+					break
+				}
+			} else {
+				// 受击后立即同步头顶血条。自己受击还需更新 HUD。
+				actor.HP, actor.MaxHP = int(msg.Param), int(msg.Tag)
+				if actor == ps.State.MySelf {
+					ps.State.HP, ps.State.MaxHP = actor.HP, actor.MaxHP
 				}
 			}
-			if damage > 0 {
-				h.playScene.addFloatingText(actor.CurrX, actor.CurrY, strconv.Itoa(damage), 1.0, 0.3, 0.3)
+			if (damage == 0 || actor.HP > 0) && !magic && attacker == ps.State.MySelf && attacker.windingUpMelee() {
+				ps.meleeImpacts = append(ps.meleeImpacts, meleeImpact{actor, attacker, damage, wl.LTag2})
+			} else {
+				ps.showStruckFeedback(actor, attacker, damage, wl.LTag2)
 			}
-			// UpdateMsg 合并队列中已有的受击消息并清掉本地预测指令
-			//（Delphi ClMain.pas:4260 用 UpdateMsg 而非 SendMsg）。
-			// 受击不读坐标/朝向（ReadyAction 跳过），dir 传 0。
-			actor.UpdateMsg(protocol.SMStruck, actor.CurrX, actor.CurrY, 0, 0, int(hiterID), 0)
 		}
 
 	case protocol.SMDeath, protocol.SMNowDeath:
@@ -2796,12 +2811,20 @@ func connectToServer(addr string, loginScene *LoginScene, playScene *PlayScene, 
 
 	playScene.SetSendAttack(func(ident int, dir int) {
 		hitMsg := protocol.MakeDefaultMsg(uint16(ident), 0, uint16(dir), 0, 0)
-		handler.Send(hitMsg, "")
+		if err := handler.Send(hitMsg, ""); err != nil {
+			return
+		}
 		// 本地预测：立即播放攻击动画（Delphi ReadyAction, Actor.pas:1479-1528）
 		if my := playScene.State.MySelf; my != nil {
-			my.SendMsg(ident, my.CurrX, my.CurrY, dir, 0, 0)
+			my.LockEndFrame = false
+			my.ReadyAction(ActorMsg{Ident: ident, X: my.CurrX, Y: my.CurrY, Dir: dir, MoveStart: time.Now().UnixMilli()})
 		}
 	})
+
+	playScene.sendLockedAttack = func(ident, dir int, targetID int32) bool {
+		hitMsg := protocol.MakeDefaultMsg(uint16(ident), targetID, uint16(dir), 0, 0)
+		return handler.Send(hitMsg, "") == nil
+	}
 
 	playScene.SetSendPickup(func() {
 		pickupMsg := protocol.MakeDefaultMsg(protocol.CMPickup, 0, 0, 0, 0)

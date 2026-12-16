@@ -1,0 +1,163 @@
+// 本文件实现 F12 内挂面板的导航、战斗设置和智能半月的范围判断。
+package main
+
+const combatAssistKey = 301 // GLFW F12
+
+// buildCombatAssist 创建战士战斗设置面板，剑法开关显示服务端确认的状态。
+func (s *PlayScene) buildCombatAssist() {
+	win := NewUIControl("DCombatAssist", KindWindow)
+	win.EnableFocus = true
+	win.Width, win.Height = 432, 330
+	win.Left, win.Top = (ScreenWidth-win.Width)/2, (MapSurfaceH-win.Height)/2
+	win.Visible = false
+	win.OnKeyDown = func(c *UIControl, key int) {
+		if key == keyEscape || key == combatAssistKey {
+			s.ui.CloseModal(win)
+		}
+	}
+	win.OnDirectPaint = func(c *UIControl, proj [16]float32) {
+		x, y := float32(c.AbsX()), float32(c.AbsY())
+		s.gl.DrawQuadColor(x, y, float32(c.Width), float32(c.Height), 0.42, 0.34, 0.23, 1, proj)
+		s.gl.DrawQuadColor(x+1, y+1, float32(c.Width-2), float32(c.Height-2), 0.11, 0.09, 0.08, 1, proj)
+		if s.text != nil {
+			s.text.DrawText("内挂设置", x+16, y+14, 0.97, 0.83, 0.58, 1, proj)
+		}
+	}
+	closeBtn := NewUIControl("DCombatAssistClose", KindButton)
+	closeBtn.EnableFocus = false
+	closeBtn.Left, closeBtn.Top = win.Width-30, 10
+	closeBtn.Width, closeBtn.Height = 20, 23
+	closeBtn.OnDirectPaint = func(c *UIControl, proj [16]float32) {
+		if s.text != nil {
+			s.text.DrawText("×", float32(c.AbsX()+4), float32(c.AbsY()+3), 0.97, 0.83, 0.58, 1, proj)
+		}
+	}
+	closeBtn.OnClick = func(c *UIControl, x, y int) { s.ui.CloseModal(win) }
+	win.AddChild(closeBtn)
+
+	var pages [3]*UIControl
+	for i, title := range []string{"战斗", "物品", "保护"} {
+		page := NewUIControl(title+"设置", KindWindow)
+		page.Top, page.Width, page.Height = 75, win.Width, win.Height-75
+		page.Visible = i == 0
+		pages[i] = page
+		win.AddChild(page)
+		tab := s.assistButton(win, title, 12+i*95, 40, 89, 28, func() string { return title }, func() {
+			for j, other := range pages {
+				other.Visible = j == i
+			}
+			if i == 1 {
+				s.refreshAssistItems()
+			}
+		})
+		paint := tab.OnDirectPaint
+		tab.OnDirectPaint = func(c *UIControl, proj [16]float32) {
+			paint(c, proj)
+			if pages[i].Visible {
+				s.gl.DrawQuadColor(float32(c.AbsX()), float32(c.AbsY()+c.Height-2), float32(c.Width), 2, 0.74, 0.55, 0.31, 1, proj)
+			}
+		}
+	}
+	s.buildCombatAssistPage(pages[0])
+	s.buildAssistItems(pages[1])
+	s.protection = newAssistProtection()
+	s.buildAssistProtection(pages[2])
+	s.combatAssist = win
+}
+
+// buildCombatAssistPage 创建战斗页的剑法开关。
+func (s *PlayScene) buildCombatAssistPage(page *UIControl) {
+	for i, option := range []struct {
+		label, detail string
+		magID         int
+		active        *bool
+		serverToggle  bool
+	}{
+		{"刀刀刺杀", "持武器出刀时，攻击正前方第二格", 12, &s.canLongHit, true},
+		{"隔位刺杀", "刺杀开启时，贴身锁怪且身后可走就退一格", 12, &s.gapThrust, false},
+		{"半月弯刀", "开启半月剑气，攻击时消耗魔法值", 25, &s.canWideHit, true},
+		{"智能半月", "半月开启时，正前方和剑气范围内都有怪才用", 25, &s.smartWideHit, false},
+	} {
+		btn := NewUIControl(option.label, KindButton)
+		btn.EnableFocus = false
+		btn.Left, btn.Top = 12, 3+i*52
+		btn.Width, btn.Height = page.Width-24, 46
+		btn.OnDirectPaint = func(c *UIControl, proj [16]float32) {
+			x, y := float32(c.AbsX()), float32(c.AbsY())
+			s.gl.DrawQuadColor(x, y, float32(c.Width), float32(c.Height), 0.18, 0.15, 0.12, 1, proj)
+			if s.text == nil {
+				return
+			}
+			status := "关闭"
+			if s.State.Job != 0 {
+				status = "战士专用"
+			} else if !s.learnedCombatSkill(option.magID) {
+				status = "未学习"
+			} else if *option.active {
+				status = "开启"
+			}
+			s.text.DrawText(option.label, x+10, y+5, 0.97, 0.86, 0.65, 1, proj)
+			s.text.DrawText(option.detail, x+10, y+24, 0.78, 0.74, 0.67, 1, proj)
+			statusX := x + float32(c.Width-10-s.text.MeasureText(status))
+			s.text.DrawText(status, statusX, y+5, 0.86, 0.79, 0.60, 1, proj)
+		}
+		btn.OnClick = func(c *UIControl, x, y int) {
+			if s.State.Job != 0 || !s.learnedCombatSkill(option.magID) {
+				return
+			}
+			if option.serverToggle {
+				if s.sendSpell != nil {
+					s.sendSpell(option.magID, 0, 0, 0)
+				}
+			} else {
+				*option.active = !*option.active
+			}
+		}
+		page.AddChild(btn)
+	}
+}
+
+// openCombatAssist 打开面板前停下锁定出刀和鼠标移动。
+func (s *PlayScene) openCombatAssist() {
+	s.stopLockedMelee()
+	s.targetCret = nil
+	s.targetX, s.targetY = -1, -1
+	s.leftHeld, s.rightHeld = false, false
+	s.autoDig = false
+	s.tooltip.Clear()
+	s.refreshAssistItems()
+	s.ui.ShowModal(s.combatAssist)
+}
+
+// learnedCombatSkill 检查角色已学技能，装备附带技能不能切换剑法。
+func (s *PlayScene) learnedCombatSkill(magID int) bool {
+	for _, magic := range s.State.Magics {
+		if int(magic.MagID) == magID {
+			return true
+		}
+	}
+	return false
+}
+
+// smartWideHitInRange 检查正前方和半月覆盖的三格是否各有可攻击怪物。
+func (s *PlayScene) smartWideHitInRange(dir int) bool {
+	my := s.State.MySelf
+	var front, side bool
+	for _, a := range s.State.Actors.All() {
+		dx, dy := a.CurrX-my.CurrX, a.CurrY-my.CurrY
+		if a.Type != ActorMonster || a.Death || a.Burrowed ||
+			max(absInt(dx), absInt(dy)) != 1 || !s.shouldAttack(a) {
+			continue
+		}
+		switch (dirToward(my.CurrX, my.CurrY, a.CurrX, a.CurrY) - dir + 8) % 8 {
+		case 0:
+			front = true
+		case 1, 2, 7:
+			side = true
+		}
+		if front && side {
+			return true
+		}
+	}
+	return false
+}

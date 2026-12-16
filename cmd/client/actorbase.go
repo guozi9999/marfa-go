@@ -100,6 +100,9 @@ type Actor struct {
 
 	UseMagic        bool
 	SpellFrame      int
+	SpellMoveUntil  int64 // 本地施法动作开始后允许移动的时间。
+	moveSpeed       int64 // 本地移动速度百分比。
+	attackSpeed     int64 // 本地挥刀速度百分比。
 	CurEffFrame     int
 	EffectFrame     int   // 特效动画帧计数器（魔法盾/武器光效循环）
 	EffectFrameTick int64 // 特效帧推进计时
@@ -122,13 +125,10 @@ type Actor struct {
 
 	// 声音字段（Delphi Actor.pas:662-679）
 	FootStepSound       int
-	StruckSound         int
-	StruckWeaponSound   int
 	AppearSound         int
 	NormalSound         int
 	AttackSound         int
 	WeaponSound         int
-	ScreamSound         int
 	DieSound            int
 	Die2Sound           int
 	MagicStartSound     int
@@ -137,7 +137,7 @@ type Actor struct {
 	MagicStruckSound    int
 	MagicSerial         int
 	BoRunSound          bool
-	HiterCode           int32
+	StruckEffectUntil   int64 // 人物魔法盾受击特效的结束时间。
 	MapRef              *mapformat.MapData
 
 	WeaponEffect      int   // weapon glow effect number (0=none)
@@ -199,6 +199,15 @@ func NewActor(recogID int32, x, y, dir int) *Actor {
 
 func (a *Actor) SendMsg(ident, x, y, dir, feature, state int) {
 	a.msgMu.Lock()
+	// 快速连放只合并相邻的施法动作，保留移动、死亡等消息的顺序。
+	if ident == protocol.SMSpell {
+		if n := len(a.MsgList); n > 0 && a.MsgList[n-1].Ident == ident {
+			a.MsgList = a.MsgList[:n-1]
+		} else if n == 0 && a.IsSelf && a.CurrentAction == ident {
+			a.msgMu.Unlock()
+			return
+		}
+	}
 	a.sendMsgLocked(ident, x, y, dir, feature, state)
 	a.msgMu.Unlock()
 }
@@ -324,9 +333,6 @@ func (a *Actor) ReadyAction(msg ActorMsg) {
 
 	a.CurrentAction = msg.Ident
 	a.effSpawned = false
-	if msg.Ident == protocol.SMStruck {
-		a.HiterCode = int32(msg.State)
-	}
 	a.CalcActorFrame()
 	if msg.Ident == protocol.SMRushKung {
 		a.MoveStep = rushDistance
@@ -594,11 +600,14 @@ func (a *Actor) calcMonsterFrame() {
 	}
 	var action ActionInfo
 	turnStillFrame := false
+	stoneTurn := a.CurrentAction == protocol.SMTurn && a.State&protocol.StateStoneMode != 0
 	switch a.CurrentAction {
 	case protocol.SMTurn:
 		// 城门静态帧：dir<3 关闭三档破损、dir>=3 开启定格 ActCritical.start
 		//（HerbActor.pas:467-488）。
-		if spec != nil && spec.DoorTurnBehavior && a.Dir >= 3 && a.MonAction.ActCritical.Frame > 0 {
+		if stoneTurn && spec != nil && spec.StoneFrames {
+			action = a.MonAction.ActDeath
+		} else if spec != nil && spec.DoorTurnBehavior && a.Dir >= 3 && a.MonAction.ActCritical.Frame > 0 {
 			action = a.MonAction.ActCritical
 			turnStillFrame = true
 		} else {
@@ -641,6 +650,11 @@ func (a *Actor) calcMonsterFrame() {
 			action = a.MonAction.ActAttack
 		case spec != nil && spec.DigUpUsesWalk && a.MonAction.ActWalk.Frame > 0:
 			action = a.MonAction.ActWalk
+		case a.Race == 19 && (a.Appearance == 213 || a.Appearance == 214),
+			a.Race == 78 && a.Appearance == 218,
+			a.Race == 100 && a.Appearance == 221:
+			// 这些石化怪没有专用解封帧，恢复正常站姿。
+			action = a.MonAction.ActStand
 		default:
 			action = a.MonAction.ActDeath
 		}
@@ -675,10 +689,14 @@ func (a *Actor) calcMonsterFrame() {
 	}
 	frameDir := a.Dir
 	if spec != nil && ((spec.AllNoDir) ||
+		(spec.StoneNoDir && (stoneTurn || a.CurrentAction == protocol.SMDigUp)) ||
 		(spec.StandNoDir && (a.CurrentAction == protocol.SMTurn || a.CurrentAction == protocol.SMDigUp))) {
 		frameDir = 0
 	}
 	a.StartFrame, a.EndFrame = CalcFrame(action, frameDir)
+	if stoneTurn {
+		a.EndFrame = a.StartFrame
+	}
 	// 城门开启定格帧（HerbActor.pas:481-488 m_btDir>=3 分支）。
 	if turnStillFrame {
 		a.StartFrame = action.Start
@@ -841,11 +859,12 @@ func (a *Actor) movePlayer(now int64) bool {
 		a.LastFrameTick = now
 	}
 
-	// 保留五个 100ms 动画间隔。把整段位移均匀分配到动作时长，避免首次跳过一份位移。
+	// 将整段位移均匀分配到调整后的动作时长。
 	elapsed := max(0, now-a.LastFrameTick)
 	frameIntervals := a.EndFrame - a.StartFrame
-	duration := int64(frameIntervals) * moveTickMillis
-	frame := a.StartFrame + int(min(elapsed/moveTickMillis, int64(frameIntervals)))
+	frameMillis := protocol.ScaleActionInterval(moveTickMillis, a.moveSpeed)
+	duration := int64(frameIntervals) * frameMillis
+	frame := a.StartFrame + int(min(elapsed/frameMillis, int64(frameIntervals)))
 	for a.CurrentFrame < frame {
 		a.CurrentFrame++
 		a.PlayFootstep(a.CurrentFrame - a.StartFrame)
@@ -944,6 +963,9 @@ func (a *Actor) Run(now int64) {
 		// Actor.pas:3416）。否则同一次 Update 中 Run 会立即跳帧。
 		if a.LastFrameTick == 0 {
 			a.LastFrameTick = now
+			if a.IsSelf && a.CurrentAction == protocol.SMSpell {
+				a.SpellMoveUntil = now + protocol.SpellIntervalMillis
+			}
 			return
 		}
 		ft := a.FrameTime
@@ -952,8 +974,16 @@ func (a *Actor) Run(now int64) {
 		} else if a.MsgMuch {
 			ft = ft * 2 / 3
 		}
+		if a.IsSelf && a.Type == ActorHuman && a.isMeleeAction() {
+			ft = int(protocol.ScaleActionInterval(int64(ft), a.attackSpeed))
+		}
 		if now-a.LastFrameTick >= int64(ft) {
-			a.LastFrameTick = now
+			if a.Type == ActorHuman && a.isMeleeAction() {
+				// 保留渲染帧多走的时间，避免 85ms 的挥刀帧逐帧拖长为约 100ms。
+				a.LastFrameTick += int64(ft)
+			} else {
+				a.LastFrameTick = now
+			}
 			if a.CurrentFrame < a.EndFrame {
 				// SMSpell 由服务端在施法通过检查后发送，收到后直接播放动作。
 				a.CurrentFrame++
@@ -1063,6 +1093,19 @@ func (a *Actor) DefaultMotion(now int64) {
 
 	if a.Type == ActorMonster || a.Type == ActorNPC {
 		if a.MonAction != nil {
+			if a.Type == ActorMonster && a.State&protocol.StateStoneMode != 0 {
+				action := a.MonAction.ActStand
+				dir := a.Dir
+				if spec := monEffectSpec(a.Race); spec != nil && spec.StoneFrames {
+					action = a.MonAction.ActDeath
+					if spec.StoneNoDir {
+						dir = 0
+					}
+				}
+				a.CurrentFrame, _ = CalcFrame(action, dir)
+				a.Shift(a.Dir, 0, 0, 1)
+				return
+			}
 			action := a.MonAction.ActStand
 			a.DefFrameCount = action.Frame
 			if now-a.DefFrameTime > int64(action.FTime) {
@@ -1386,6 +1429,25 @@ func getStateTint(state int32) (float32, float32, float32, bool) {
 	return 0, 0, 0, false
 }
 
+// spriteScale 返回怪物的绘制倍率，保留矿石、城门和城墙的地图对齐尺寸。
+func (a *Actor) spriteScale() float64 {
+	if a.Type == ActorMonster && a.Race != 80 && a.Race != 98 && a.Race != 99 {
+		return 1.2
+	}
+	return 1
+}
+
+// spriteBounds 计算相对地图格锚点的精灵边界，传送动画从底边纵向收缩。
+func (a *Actor) spriteBounds(hotX, hotY, width, height, scrollScale float64) (left, top, w, h float64) {
+	scale := a.spriteScale()
+	left = hotX * scale
+	w = width * scale
+	h = height * scale
+	top = hotY*scale + h*(1-scrollScale)
+	return left, top, w, h * scrollScale
+}
+
+// drawBody 绘制怪物或 NPC 的身体和随动作叠加的特效。
 func (a *Actor) drawBody(glState *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, proj [16]float32) {
 	scale := a.ScrollHideScale()
 	if scale <= 0 {
@@ -1404,14 +1466,9 @@ func (a *Actor) drawBody(glState *engine.GLState, resources *engine.ResourceMana
 	if tex == 0 {
 		return
 	}
-	w := float32(img.Width)
-	h := float32(img.Height)
-	drawX := screenX + float32(img.HotX)
-	drawY := screenY + float32(img.HotY)
-	if scale < 1.0 {
-		drawY = drawY + h*(1-scale)
-		h *= scale
-	}
+	left, top, width, height := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height), float64(scale))
+	drawX, drawY := screenX+float32(left), screenY+float32(top)
+	w, h := float32(width), float32(height)
 
 	if debugRenderFrame <= 2 {
 		// 统计 alpha 分布
@@ -1447,8 +1504,13 @@ func (a *Actor) drawBody(glState *engine.GLState, resources *engine.ResourceMana
 	if blend {
 		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
 	}
-	tr, tg, tb, tinted := getStateTint(a.State)
-	drawTintedQuad(glState, tex, drawX, drawY, w, h, tr, tg, tb, tinted, stateAlpha(a.State), proj)
+	spec := monEffectSpec(a.Race)
+	if a.Type == ActorMonster && !a.Death && a.State&protocol.StateStoneMode != 0 && (spec == nil || !spec.StoneFrames) {
+		glState.DrawQuadGray(tex, drawX, drawY, w, h, stateAlpha(a.State), proj)
+	} else {
+		tr, tg, tb, tinted := getStateTint(a.State)
+		drawTintedQuad(glState, tex, drawX, drawY, w, h, tr, tg, tb, tinted, stateAlpha(a.State), proj)
+	}
 	if blend {
 		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 	}
@@ -1654,7 +1716,7 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 	// D2 Layer 7: 魔法盾泡泡（STATE_BUBBLEDEFENCEUP = 0x00020000）
 	if a.State&0x00020000 != 0 && resources.Magic != nil {
 		var bubbleBase int
-		if a.CurrentAction == protocol.SMStruck {
+		if a.CurrentAction == protocol.SMStruck || a.StruckEffectUntil > time.Now().UnixMilli() {
 			bubbleBase = 3900 // MAGBUBBLESTRUCKBASE
 		} else {
 			bubbleBase = 3890 // MAGBUBBLEBASE
@@ -2154,19 +2216,17 @@ func (a *Actor) ComputeLayerBounds(resources *engine.ResourceManager, worldX, wo
 		if wilFile != nil {
 			tex = resources.GetTexture(wilFile, texIdx)
 		}
-		dy := worldY + float32(bodyImg.HotY)
-		h := float32(bodyImg.Height)
-		dy, h = applyScale(dy, h, scale)
+		left, top, w, h := a.spriteBounds(float64(bodyImg.HotX), float64(bodyImg.HotY), float64(bodyImg.Width), float64(bodyImg.Height), float64(scale))
 		bounds = append(bounds, LayerBounds{
 			LayerName: "body",
 			WilName:   wilDisplayName(wilFile, resources),
 			ImageIdx:  texIdx,
 			HotX:      bodyImg.HotX,
 			HotY:      bodyImg.HotY,
-			Width:     bodyImg.Width,
+			Width:     int(w),
 			Height:    int(h),
-			DrawX:     worldX + float32(bodyImg.HotX),
-			DrawY:     dy,
+			DrawX:     worldX + float32(left),
+			DrawY:     worldY + float32(top),
 			TexID:     tex,
 			Img:       bodyImg,
 		})

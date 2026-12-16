@@ -1,3 +1,4 @@
+// 本文件验证特化怪物的动画与特效。
 package main
 
 import (
@@ -9,6 +10,68 @@ import (
 	"github.com/pyq0109/mirgo/internal/protocol"
 	"github.com/pyq0109/mirgo/internal/wil"
 )
+
+// TestZumaKingStoneFrames 验证石像定格和解封动画的方向与帧段。
+func TestZumaKingStoneFrames(t *testing.T) {
+	actor := NewActor(1, 19, 24, 5)
+	actor.Type = ActorMonster
+	actor.Race = 49
+	actor.Appearance = 63
+	actor.MonAction = GetRaceByPM(actor.Race, actor.Appearance)
+	feature := int(protocol.MakeMonsterFeature(49, 0, 63))
+	actor.ReadyAction(ActorMsg{Ident: protocol.SMTurn, X: 19, Y: 24, Dir: 5, Feature: feature, State: protocol.StateStoneMode})
+	if actor.StartFrame != MA23.ActDeath.Start || actor.EndFrame != actor.StartFrame {
+		t.Fatalf("石像应定格在第 %d 帧，实际帧段 %d–%d", MA23.ActDeath.Start, actor.StartFrame, actor.EndFrame)
+	}
+	actor.Run(1000)
+	actor.Run(2000)
+	actor.Run(3000)
+	if actor.CurrentAction != 0 || actor.CurrentFrame != MA23.ActDeath.Start {
+		t.Fatal("待机时应保持石像帧")
+	}
+
+	actor.ReadyAction(ActorMsg{Ident: protocol.SMDigUp, X: 19, Y: 24, Dir: 5, Feature: feature})
+	if actor.State&protocol.StateStoneMode != 0 || actor.StartFrame != MA23.ActDeath.Start || actor.EndFrame != actor.StartFrame+MA23.ActDeath.Frame-1 {
+		t.Fatal("解封时应清除石像状态并播放完整的无方向偏移动画")
+	}
+}
+
+// TestStoneMonsterFrames 验证专用石像帧和灰度站姿的帧段。
+func TestStoneMonsterFrames(t *testing.T) {
+	const dir = 5
+	for _, tc := range []struct {
+		name       string
+		race, appr int
+		pose       ActionInfo
+	}{
+		{"祖玛雕像", 47, 61, MA22.ActDeath},
+		{"祖玛卫士", 47, 62, MA22.ActDeath},
+		{"魔龙刀兵", 19, 213, MA19.ActStand},
+		{"魔龙破甲兵", 19, 214, MA19.ActStand},
+		{"魔龙教主", 78, 218, MA40.ActStand},
+		{"祖玛击雷将", 100, 221, MA19.ActStand},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			actor := NewActor(1, 0, 0, dir)
+			actor.Type, actor.Race, actor.Appearance = ActorMonster, tc.race, tc.appr
+			actor.MonAction = GetRaceByPM(tc.race, tc.appr)
+			start, end := CalcFrame(tc.pose, dir)
+
+			actor.ReadyAction(ActorMsg{Ident: protocol.SMTurn, Dir: dir, State: protocol.StateStoneMode})
+			if actor.CurrentFrame != start || actor.EndFrame != start {
+				t.Fatalf("石化应定格于 %d，实际帧段 %d–%d", start, actor.CurrentFrame, actor.EndFrame)
+			}
+			actor.DefaultMotion(1000)
+			if actor.CurrentFrame != start {
+				t.Fatalf("石化待机帧应为 %d，实际为 %d", start, actor.CurrentFrame)
+			}
+			actor.ReadyAction(ActorMsg{Ident: protocol.SMDigUp, Dir: dir})
+			if actor.State&protocol.StateStoneMode != 0 || actor.StartFrame != start || actor.EndFrame != end {
+				t.Fatalf("解封后应播放 %d–%d，实际帧段 %d–%d，状态 %#x", start, end, actor.StartFrame, actor.EndFrame, actor.State)
+			}
+		})
+	}
+}
 
 // 批3回归：特化怪物死亡特效族（Delphi AxeMon.pas）。
 

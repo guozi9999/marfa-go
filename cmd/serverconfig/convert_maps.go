@@ -12,10 +12,12 @@ import (
 // MapInfo 表示地图定义。
 // Index 为字符串：地图编号可以是数字（"0"）或字母（"D001"、"dygw"）。
 type MapInfo struct {
-	Index string   `json:"index"`
-	Name  string   `json:"name"`
-	Flags int      `json:"flags"`
-	Props []string `json:"props,omitempty"`
+	Index  string   `json:"index"`
+	Name   string   `json:"name"`
+	Flags  int      `json:"flags"`
+	Props  []string `json:"props,omitempty"`
+	Source string   `json:"source,omitempty"`
+	Entry  *[2]int  `json:"entry,omitempty"`
 }
 
 // MapRoute 表示地图间的传送路线。
@@ -151,6 +153,10 @@ func convertMapInfo(envirDir, outputDir string) error {
 	}
 
 	// 地图定义 → maps/map_info.jsonc
+	for _, entry := range expansionConfig.Maps {
+		maps = append(maps, entry.MapInfo)
+	}
+	routes = append(routes, expansionConfig.Routes...)
 	mapResult := map[string]interface{}{
 		"maps": maps,
 	}
@@ -212,6 +218,11 @@ func convertMiniMap(envirDir, outputDir string) error {
 		}
 	}
 
+	for _, entry := range expansionConfig.Maps {
+		if entry.MiniMapID > 0 {
+			miniMaps = append(miniMaps, MiniMap{MapName: entry.Index, MiniMapID: entry.MiniMapID})
+		}
+	}
 	result := map[string]interface{}{
 		"miniMaps": miniMaps,
 	}

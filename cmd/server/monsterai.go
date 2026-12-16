@@ -1,3 +1,4 @@
+// 本文件实现怪物的特化攻击、施毒和召唤行为。
 package main
 
 import (
@@ -333,7 +334,7 @@ func (o *MonsterObject) runPoisonAI(server *netserver.TCPServer, target *PlayObj
 		damage := o.calcMonsterDamage(target.BaseObject)
 		o.applyMonsterDamageToPlayer(server, target, damage, now)
 		if rand.Intn(3) == 0 {
-			target.MakePoison(POISON_DECHEALTH, 80, 3)
+			target.MakePoison(POISON_DECHEALTH, 80, 3*monsterDamageMultiplier)
 		}
 		if rand.Intn(4) == 0 {
 			target.MakePoison(POISON_DAMAGEARMOR, 80, 0)
@@ -345,7 +346,7 @@ func (o *MonsterObject) runPoisonAI(server *netserver.TCPServer, target *PlayObj
 	if dist <= 4 && o.StatusTimeArr[POISON_LOCKSPELL] <= 0 && o.envir.CanFlyLine(o.CurrX, o.CurrY, target.CurrX, target.CurrY) && now-o.HitTick > o.AttackSpeed*2 {
 		o.HitTick = now
 		o.Dir = dirToward(o.CurrX, o.CurrY, target.CurrX, target.CurrY)
-		target.MakePoison(POISON_DECHEALTH, 60, 3)
+		target.MakePoison(POISON_DECHEALTH, 60, 3*monsterDamageMultiplier)
 		o.SendRefMsg(RM_SPELL, o.Dir, o.CurrX, o.CurrY, "")
 		o.FocusTick = now
 		return
@@ -470,7 +471,7 @@ func (o *MonsterObject) runSplitAI(server *netserver.TCPServer, target *PlayObje
 }
 
 // runStoneAI — TScultureMonster (Race 101): 石化伏击
-// 初始石化，玩家进入视野解除石化并攻击
+// 解封后按目标距离攻击或追击。
 func (o *MonsterObject) runStoneAI(server *netserver.TCPServer, target *PlayObject, dist int, now int64) {
 	if dist <= 1 {
 		o.meleeAttack(server, target, now)
@@ -635,7 +636,7 @@ func (o *MonsterObject) runSpitAI(server *netserver.TCPServer, target *PlayObjec
 							o.applyMonsterDamageToPlayer(server, p, damage, now)
 							// Delphi: THighRiskSpider(118) 为非毒变种
 							if o.spitPoison && rand.Intn(3) == 0 {
-								p.MakePoison(POISON_DECHEALTH, 60, 3)
+								p.MakePoison(POISON_DECHEALTH, 60, 3*monsterDamageMultiplier)
 							}
 						}
 					}
@@ -718,7 +719,7 @@ func (o *MonsterObject) runCentiKingAI(server *netserver.TCPServer, target *Play
 				o.applyMonsterDamageToPlayer(server, p, damage, now)
 				if rand.Intn(4) == 0 {
 					if rand.Intn(3) != 0 {
-						p.MakePoison(POISON_DECHEALTH, 60, 3)
+						p.MakePoison(POISON_DECHEALTH, 60, 3*monsterDamageMultiplier)
 					} else {
 						p.MakePoison(POISON_STONE, 5, 0)
 					}
@@ -914,11 +915,16 @@ func (o *MonsterObject) runTransformAI(server *netserver.TCPServer, target *Play
 		o.transformTick = now
 		if shouldBeForm == 1 {
 			o.saveDC, o.saveAC, o.saveMC = o.WAbil.DC, o.WAbil.AC, o.WAbil.MC
-			o.WAbil.DC = o.WAbil.MC
+			if o.meleeDamageType != protocol.StruckMagic {
+				o.WAbil.DC = o.WAbil.MC
+			}
 			o.WAbil.AC = o.WAbil.AC * 3 / 2
 			o.Appr = o.transformAppr2
 		} else {
-			o.WAbil.DC, o.WAbil.AC, o.WAbil.MC = o.saveDC, o.saveAC, o.saveMC
+			if o.meleeDamageType != protocol.StruckMagic {
+				o.WAbil.DC, o.WAbil.MC = o.saveDC, o.saveMC
+			}
+			o.WAbil.AC = o.saveAC
 			o.Appr = o.transformAppr2 - 1
 		}
 		o.SendRefMsg(RM_FEATURECHANGED, int(o.Feature()), o.CurrX, o.CurrY, "")
@@ -1043,7 +1049,7 @@ func (o *MonsterObject) runTouchPoisonAI(server *netserver.TCPServer, target *Pl
 			// Delphi 30s；Go 玩家状态每 100ms -1 → ×10。
 			// 注：Go 绿毒每 tick 结算与 Delphi 每 2.5s 结算的速率差异是既有问题。
 			if kind == POISON_DECHEALTH {
-				target.MakePoison(POISON_DECHEALTH, 300, 1)
+				target.MakePoison(POISON_DECHEALTH, 300, monsterDamageMultiplier)
 			} else {
 				target.MakePoison(POISON_DAMAGEARMOR, 300, 0)
 			}
@@ -1076,7 +1082,7 @@ func (o *MonsterObject) runKhazardAI(server *netserver.TCPServer, target *PlayOb
 			}
 			// Delphi Random(1)=0 恒真，判定只剩 Random(AntiPoison+7)<=6
 			if rand.Intn(anti+7) <= 6 {
-				target.MakePoison(POISON_DECHEALTH, 350, 1)
+				target.MakePoison(POISON_DECHEALTH, 350, monsterDamageMultiplier)
 				return // Delphi Exit：跳过本 tick 基类 AI
 			}
 		}

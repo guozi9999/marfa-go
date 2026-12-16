@@ -1,4 +1,5 @@
 // 处理怪物刷新和地图对象加载。
+// 本文件加载怪物刷新点并推进刷怪、怪物行为与死亡结算。
 package main
 
 import (
@@ -15,14 +16,15 @@ import (
 )
 
 type MonGenEntry struct {
-	MapName  string
-	X, Y     int
-	MonName  string
-	Range    int
-	Count    int
-	ZenTime  int64
-	LastTick int64
-	LiveList []*MonsterObject
+	MapName   string
+	X, Y      int
+	MonName   string
+	Range     int
+	Count     int
+	ZenTime   int64
+	LastTick  int64
+	LiveList  []*MonsterObject
+	configRow int // 原表行号从 1 起，运行时创建的点为 0。
 }
 
 type monGenSpawn struct {
@@ -35,6 +37,12 @@ type monGenSpawn struct {
 	Interval int    `json:"interval"`
 }
 
+type spawnTable struct {
+	Spawns []monGenSpawn `json:"spawns"`
+}
+
+const defaultSpawnMinutes = 10
+
 func (e *UserEngine) InitWorld(mapMgr *MapManager) {
 	e.mapMgr = mapMgr
 	e.LoadMonGen()
@@ -43,6 +51,7 @@ func (e *UserEngine) InitWorld(mapMgr *MapManager) {
 	e.loadSafeZoneGuards()
 }
 
+// LoadMonGen 加载地图刷新表，缺少配置时在出生地图使用默认刷新点。
 func (e *UserEngine) LoadMonGen() {
 	homeMap := "0"
 	if e.mapMgr != nil {
@@ -53,7 +62,7 @@ func (e *UserEngine) LoadMonGen() {
 		}
 	}
 
-	if !e.loadMonGenFromFile(homeMap) {
+	if !e.loadMonGenFromFile() && (e.MonsterDB == nil || e.MonsterDB.GetByName("鸡") != nil) {
 		e.MonGenList = append(e.MonGenList, MonGenEntry{
 			MapName: homeMap,
 			X:       289,
@@ -135,7 +144,7 @@ func (e *UserEngine) LoadNpcs() {
 		merchantCount++
 	}
 
-	teleportScript := e.mapMgr.buildTeleportCatalog(e.Npcs)
+	teleportScript := e.mapMgr.buildTeleportCatalog(e.MonGenList, e.MonsterDB)
 	for _, npc := range e.Npcs {
 		if !npc.IsMerchant && npc.Name == "传送员" {
 			npc.teleportScript = teleportScript
@@ -251,7 +260,8 @@ func (e *UserEngine) LoadNpcUpgradeState() {
 	}
 }
 
-func (e *UserEngine) loadMonGenFromFile(homeMap string) bool {
+// loadMonGenFromFile 校验刷新表并加载当前地图集中的有效条目。
+func (e *UserEngine) loadMonGenFromFile() bool {
 	if e.monGenPath == "" {
 		return false
 	}
@@ -262,23 +272,37 @@ func (e *UserEngine) loadMonGenFromFile(homeMap string) bool {
 		return false
 	}
 
-	var raw struct {
-		Spawns []monGenSpawn `json:"spawns"`
-	}
+	var raw spawnTable
 	if err := parseJSONC(data, &raw); err != nil {
 		log.Logf(log.LevelWarn, "MonGen", "failed to parse %s: %v", e.monGenPath, err)
 		return false
 	}
 
-	for _, spawn := range raw.Spawns {
+	e.MonGenList = append(e.MonGenList, e.monGenEntries(raw)...)
+	log.Logf(log.LevelInfo, "MonGen", "loaded %d spawn points from %s", len(e.MonGenList), e.monGenPath)
+	return len(e.MonGenList) > 0
+}
+
+// monGenEntries 将文件行转换为当前地图集可用的刷新点。
+func (e *UserEngine) monGenEntries(table spawnTable) []MonGenEntry {
+	entries := make([]MonGenEntry, 0, len(table.Spawns))
+	for row, spawn := range table.Spawns {
+		if spawn.Count <= 0 || spawn.Range < 0 {
+			log.Logf(log.LevelWarn, "MonGen", "忽略无效刷新点：%s (%d,%d) %s", spawn.MapName, spawn.X, spawn.Y, spawn.Name)
+			continue
+		}
 		if e.mapMgr != nil && e.mapMgr.FindMap(spawn.MapName) == nil {
+			continue
+		}
+		if e.MonsterDB != nil && e.MonsterDB.GetByName(spawn.Name) == nil {
+			log.Logf(log.LevelWarn, "MonGen", "刷新点引用了未定义怪物：%s (%d,%d) %s", spawn.MapName, spawn.X, spawn.Y, spawn.Name)
 			continue
 		}
 		interval := spawn.Interval
 		if interval <= 0 {
-			interval = 10
+			interval = defaultSpawnMinutes
 		}
-		e.MonGenList = append(e.MonGenList, MonGenEntry{
+		entries = append(entries, MonGenEntry{
 			MapName: spawn.MapName,
 			X:       spawn.X,
 			Y:       spawn.Y,
@@ -287,12 +311,40 @@ func (e *UserEngine) loadMonGenFromFile(homeMap string) bool {
 			Count:   spawn.Count,
 			// interval 单位是分钟（Delphi LocalDB.pas:1237
 			// dwZenTime := Str_ToInt(sData,-1)*60*1000）。
-			ZenTime: int64(interval) * 60 * 1000,
+			ZenTime:   int64(interval) * 60 * 1000,
+			configRow: row + 1,
 		})
 	}
+	return entries
+}
 
-	log.Logf(log.LevelInfo, "MonGen", "loaded %d spawn points from %s", len(e.MonGenList), e.monGenPath)
-	return len(e.MonGenList) > 0
+// applySpawnTable 按原表行恢复存量和刷新时钟。增加数量的点立即进入补怪调度。
+func (e *UserEngine) applySpawnTable(table spawnTable) {
+	entries := e.monGenEntries(table)
+	previous := make(map[int]MonGenEntry, len(e.MonGenList))
+	for _, entry := range e.MonGenList {
+		if entry.configRow == 0 {
+			entries = append(entries, entry)
+		} else {
+			previous[entry.configRow] = entry
+		}
+	}
+	for i := range entries {
+		entry := &entries[i]
+		old, exists := previous[entry.configRow]
+		if !exists || entry.MapName != old.MapName || entry.MonName != old.MonName ||
+			entry.X != old.X || entry.Y != old.Y || entry.Range != old.Range {
+			continue
+		}
+		entry.LiveList = old.LiveList
+		if entry.Count <= old.Count {
+			entry.LastTick = old.LastTick
+		}
+	}
+	e.MonGenList = entries
+	if e.currMonGen >= len(entries) {
+		e.currMonGen = 0
+	}
 }
 
 // getZenTime — Delphi GetZenTime（UsrEngn.pas:1098-1113）：刷怪间隔按在线人数加速。
@@ -319,50 +371,59 @@ func (e *UserEngine) getZenTime(zenTime int64) int64 {
 	return zenTime - int64(math.Round(float64(zenTime)/10*r))
 }
 
-func (e *UserEngine) ProcessMonsters(server *netserver.TCPServer, now int64) {
-	// Delphi: round-robin 每 tick 只处理一个刷怪器
-	if len(e.MonGenList) > 0 && !e.NoMonGen {
+// processMonsterSpawns 在本 tick 的刷怪预算内轮询，避免大地图集逐个点等待数分钟。
+func (e *UserEngine) processMonsterSpawns(server *netserver.TCPServer, now int64) {
+	if e.NoMonGen || len(e.MonGenList) == 0 {
+		return
+	}
+	zenLimit, rate := int64(50), 10
+	if e.Config != nil {
+		zenLimit = e.Config.GetZenLimit()
+		rate = e.Config.GetMonGenRate()
+	}
+	spawnMultiplier := e.Config.getGameplayRates().SpawnMultiplier
+	deadline := time.Now().Add(time.Duration(zenLimit) * time.Millisecond)
+	for range e.MonGenList {
 		entry := &e.MonGenList[e.currMonGen]
 		e.currMonGen = (e.currMonGen + 1) % len(e.MonGenList)
+		if entry.LastTick != 0 && now-entry.LastTick < e.getZenTime(entry.ZenTime) {
+			continue
+		}
 
-		if now-entry.LastTick > e.getZenTime(entry.ZenTime) {
-			entry.LastTick = now
-
-			live := 0
-			newList := make([]*MonsterObject, 0, len(entry.LiveList))
-			for _, m := range entry.LiveList {
-				if !m.Ghost && !m.Death {
-					live++
-					newList = append(newList, m)
-				}
-			}
-			entry.LiveList = newList
-
-			// Delphi nMonGenRate: 按配置比率调整刷怪数量
-			count := entry.Count
-			if e.Config != nil {
-				rate := e.Config.GetMonGenRate()
-				if rate > 0 && rate != 10 {
-					count = int(math.Max(1, math.Round(float64(max(1, count))/(float64(rate)/10.0))))
-				}
-			}
-
-			// Delphi g_dwZenLimit: 单 tick 刷怪时间预算
-			var zenLimit int64 = 50
-			if e.Config != nil {
-				zenLimit = e.Config.GetZenLimit()
-			}
-			spawnStart := time.Now().UnixMilli()
-			for live < count {
-				if time.Now().UnixMilli()-spawnStart > zenLimit {
-					break
-				}
-				e.SpawnMonster(entry, server, now)
-				live++
+		live := entry.LiveList[:0]
+		for _, m := range entry.LiveList {
+			if !m.Ghost && !m.Death {
+				live = append(live, m)
 			}
 		}
-	}
+		clear(entry.LiveList[len(live):])
+		entry.LiveList = live
 
+		// Delphi nMonGenRate 按配置比率调整刷怪数量。
+		count := entry.Count
+		if rate != 10 {
+			count = max(1, int(math.Round(float64(count)*10/float64(rate))))
+		}
+		count *= spawnMultiplier
+		for len(entry.LiveList) < count {
+			if e.SpawnMonster(entry, server, now) == nil {
+				break
+			}
+			if time.Now().After(deadline) && len(entry.LiveList) < count {
+				// 保留到期状态，下一轮继续补齐这个点。
+				return
+			}
+		}
+		entry.LastTick = now
+		if time.Now().After(deadline) {
+			return
+		}
+	}
+}
+
+// ProcessMonsters 更新刷怪点、怪物行为、尸体和地面物品。
+func (e *UserEngine) ProcessMonsters(server *netserver.TCPServer, now int64) {
+	e.processMonsterSpawns(server, now)
 	for _, m := range e.Monsters {
 		if m.Ghost {
 			continue
@@ -376,7 +437,9 @@ func (e *UserEngine) ProcessMonsters(server *netserver.TCPServer, now int64) {
 				m.LootDropped = true
 				// Delphi: m_boAnimal 的动物死亡不散落物品（ObjBase.pas:20983
 				// not m_boAnimal 条件），掉落物留在尸体等挖肉（CM_BUTCH）。
-				if !m.Animal && m.envir != nil {
+				if m.Animal {
+					e.rollCorpseItems(m)
+				} else if m.envir != nil {
 					m.DropLootWithTable(m.envir, &e.nextItemID, server, e.DropTables, e.ItemDB, e.Config)
 				}
 				// Delphi TZilKinZombi: 死亡分裂
@@ -466,9 +529,17 @@ func (e *UserEngine) despawnGroundItems(server *netserver.TCPServer, now int64) 
 	}
 }
 
+// SpawnMonster 在刷新范围内生成配置指定的怪物。
 func (e *UserEngine) SpawnMonster(entry *MonGenEntry, server *netserver.TCPServer, now int64) *MonsterObject {
 	env := e.mapMgr.FindMap(entry.MapName)
 	if env == nil {
+		return nil
+	}
+	if e.MonsterDB == nil {
+		return nil
+	}
+	def := e.MonsterDB.GetByName(entry.MonName)
+	if def == nil {
 		return nil
 	}
 
@@ -479,9 +550,14 @@ func (e *UserEngine) SpawnMonster(entry *MonGenEntry, server *netserver.TCPServe
 	}
 	x, y := 0, 0
 	placed := false
+	minX, maxX := max(0, entry.X-entry.Range), min(env.Width-1, entry.X+entry.Range)
+	minY, maxY := max(0, entry.Y-entry.Range), min(env.Height-1, entry.Y+entry.Range)
+	if maxX < minX || maxY < minY {
+		return nil
+	}
 	for tries := 0; tries < spawnMaxTries; tries++ {
-		tx := entry.X + rand.Intn(entry.Range*2+1) - entry.Range
-		ty := entry.Y + rand.Intn(entry.Range*2+1) - entry.Range
+		tx := minX + rand.Intn(maxX-minX+1)
+		ty := minY + rand.Intn(maxY-minY+1)
 		if env.CanWalk(tx, ty) {
 			x, y = tx, ty
 			placed = true
@@ -489,16 +565,22 @@ func (e *UserEngine) SpawnMonster(entry *MonGenEntry, server *netserver.TCPServe
 		}
 	}
 	if !placed {
-		return nil
+		// 小范围内的可走格可能很少，随机尝试之后再检查剩余候选格。
+		for ty := minY; ty <= maxY && !placed; ty++ {
+			for tx := minX; tx <= maxX; tx++ {
+				if env.CanWalk(tx, ty) {
+					x, y, placed = tx, ty, true
+					break
+				}
+			}
+		}
+		if !placed {
+			return nil
+		}
 	}
 
 	id := e.nextMonsterID
 	e.nextMonsterID++
-
-	def := e.MonsterDB.GetByName(entry.MonName)
-	if def == nil {
-		def = &MonsterDef{Race: 51, RaceImg: 11, Appr: 160, HP: 5, Exp: 9, DC: 1, DCMax: 1, Speed: 10}
-	}
 
 	mon := NewMonsterObject(entry.MonName, id, byte(def.Race), byte(def.RaceImg), uint16(def.Appr), def.HP, 1400, 2000, def.Exp)
 	mon.MapName = entry.MapName
@@ -509,11 +591,6 @@ func (e *UserEngine) SpawnMonster(entry *MonGenEntry, server *netserver.TCPServe
 	mon.envir = env
 	e.initMonsterFromDef(mon, def, now)
 	initMeatQuality(mon)
-	// Delphi MonGetRandomItems（UsrEngn.pas:1536-1605,1951）：刷怪时把
-	// 掉落表 roll 进怪物背包；动物死亡不散落，留尸体等挖肉。
-	if mon.Animal {
-		e.rollCorpseItems(mon)
-	}
 
 	env.AddObject(x, y, OS_MOVINGOBJECT, mon)
 	e.Monsters = append(e.Monsters, mon)

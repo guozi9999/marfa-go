@@ -71,9 +71,12 @@ type PlayObject struct {
 	OldIdent               int   // Delphi m_wOldIdent：上一动作（归一化后，ObjBase.pas:25352）
 	OldDir                 int   // Delphi m_btOldDir：上一动作方向（ObjBase.pas:25353）
 
-	HitTick     int64
-	FireHitTick int64
-	TwinHitTick int64
+	HitTick            int64
+	lockedMelee        SendMessage
+	lockedMeleeUntil   int64
+	lastMeleeBroadcast int64
+	FireHitTick        int64
+	TwinHitTick        int64
 
 	SkillPower int
 	SkillLng   int
@@ -94,9 +97,6 @@ type PlayObject struct {
 
 	// Delphi FireHit 激活窗口 (ObjBase.pas:9782, 6427)
 	FireHitActive bool
-
-	// Delphi 受击硬直 (ObjBase.pas:25234)
-	StruckTick int64
 
 	// Delphi m_btGreenPoisoningPoint (ObjBase.pas:22730)
 	GreenPoisonDamage int
@@ -311,28 +311,10 @@ func NewPlayObject(session *netserver.Session, name string, id int32) *PlayObjec
 }
 
 func (p *PlayObject) Operate(server *netserver.TCPServer) {
-	// Delphi m_boGhost 守卫：下线/退出后不再消费消息（ObjBase.pas SendMsg/GetMessage
-	// 均有此检查），避免残留的延迟移动消息把已移除对象插回地图格子。
+	p.processMessages(server)
 	if p.Ghost {
 		return
 	}
-	// 先清除到期属性，确保本轮的施法和战斗使用最新数值。
-	if p.BuffExpireTick > 0 && time.Now().UnixMilli() >= p.BuffExpireTick {
-		p.RecalcAbilitys()
-		p.SendAbility(server)
-		p.sendHealthSpell(server)
-	}
-	for {
-		msg, ok := p.GetMsg()
-		if !ok {
-			break
-		}
-		p.ProcessMessage(msg, server)
-		if p.Ghost {
-			return
-		}
-	}
-
 	now := time.Now().UnixMilli()
 
 	// 血条延迟开启与到期关闭（Delphi ObjBase.pas:4029-4032；
@@ -412,6 +394,25 @@ func (p *PlayObject) Operate(server *netserver.TCPServer) {
 	}
 }
 
+// processMessages 按入队顺序处理玩家指令和世界通知。
+func (p *PlayObject) processMessages(server *netserver.TCPServer) {
+	if p.Ghost {
+		return
+	}
+	if p.BuffExpireTick > 0 && time.Now().UnixMilli() >= p.BuffExpireTick {
+		p.RecalcAbilitys()
+		p.SendAbility(server)
+		p.sendHealthSpell(server)
+	}
+	for !p.Ghost {
+		msg, ok := p.GetMsg()
+		if !ok {
+			return
+		}
+		p.ProcessMessage(msg, server)
+	}
+}
+
 func (p *PlayObject) ProcessMessage(msg SendMessage, server *netserver.TCPServer) {
 	if p.Death {
 		switch msg.Ident {
@@ -429,6 +430,10 @@ func (p *PlayObject) ProcessMessage(msg SendMessage, server *netserver.TCPServer
 		}
 	}
 	switch msg.Ident {
+	case protocol.CMTurn, protocol.CMWalk, protocol.CMRun, protocol.CMHorseRun, protocol.CMSitdown, protocol.CMSpell:
+		p.lockedMeleeUntil = 0
+	}
+	switch msg.Ident {
 	case protocol.CMTurn:
 		p.HandleTurn(msg, server)
 	case protocol.CMWalk:
@@ -436,7 +441,18 @@ func (p *PlayObject) ProcessMessage(msg SendMessage, server *netserver.TCPServer
 	case protocol.CMRun:
 		p.HandleRun(msg, server)
 	case protocol.CMHit, protocol.CMHeavyHit, protocol.CMBigHit, protocol.CMPowerHit, protocol.CMLongHit, protocol.CMWideHit, protocol.CMFireHit, protocol.CMCrsHit, protocol.CMTwinHit:
-		p.HandleHit(msg, server)
+		switch {
+		case msg.TargetID > 0:
+			if msg.Param1 >= 0 && msg.Param1 <= 7 {
+				p.lockedMelee = msg
+				p.lockedMeleeUntil = time.Now().UnixMilli() + 100
+			}
+		case msg.TargetID == protocol.CancelLockedMelee:
+			p.lockedMeleeUntil = 0
+		case msg.TargetID == 0:
+			p.lockedMeleeUntil = 0
+			p.HandleHit(msg, server)
+		}
 	case protocol.CMSpell:
 		p.HandleSpellFull(msg, server)
 	case protocol.CMPickup:
@@ -671,13 +687,6 @@ func (p *PlayObject) HandleWalk(msg SendMessage, server *netserver.TCPServer) {
 	}
 	if !msg.LateDelivery {
 		now := time.Now().UnixMilli()
-		// Delphi: 受击硬直 → 延迟重投（CheckActionStatus, ObjBase.pas:25234-25240）
-		if now-p.StruckTick < p.Engine.Config.GetStruckTime() {
-			left := p.Engine.Config.GetStruckTime() - (now - p.StruckTick)
-			log.Logf(log.LevelDebug, "Move", "%s walk delayed: struck cooldown (%dms left) at (%d,%d)", p.Name, left, p.CurrX, p.CurrY)
-			p.delayMoveOrFail(protocol.CMWalk, msg, server, left)
-			return
-		}
 		interval := p.Engine.Config.GetWalkInterval()
 		if p.WAbil.Weight > p.WAbil.MaxWeight && p.WAbil.MaxWeight > 0 {
 			interval *= 2
@@ -687,7 +696,7 @@ func (p *PlayObject) HandleWalk(msg SendMessage, server *netserver.TCPServer) {
 			return
 		}
 	} else {
-		// 延迟消息到期执行：跳过硬直/间隔复查（ObjBase.pas:9596），
+		// 延迟消息到期执行：跳过间隔复查（ObjBase.pas:9596），
 		// 但入队后位置若已改变（传送等）则丢弃并纠偏。
 		if msg.Param2 != p.CurrX || msg.Param3 != p.CurrY {
 			log.Logf(log.LevelDebug, "Move", "%s delayed walk dropped: position changed to (%d,%d)", p.Name, p.CurrX, p.CurrY)
@@ -746,13 +755,6 @@ func (p *PlayObject) HandleRun(msg SendMessage, server *netserver.TCPServer) {
 	}
 	if !msg.LateDelivery {
 		now := time.Now().UnixMilli()
-		// Delphi: 受击硬直 → 延迟重投（CheckActionStatus, ObjBase.pas:25234-25240）
-		if now-p.StruckTick < p.Engine.Config.GetStruckTime() {
-			left := p.Engine.Config.GetStruckTime() - (now - p.StruckTick)
-			log.Logf(log.LevelDebug, "Move", "%s run delayed: struck cooldown (%dms left) at (%d,%d)", p.Name, left, p.CurrX, p.CurrY)
-			p.delayMoveOrFail(protocol.CMRun, msg, server, left)
-			return
-		}
 		interval := p.Engine.Config.GetRunInterval()
 		if p.WAbil.Weight > p.WAbil.MaxWeight && p.WAbil.MaxWeight > 0 {
 			interval *= 2
@@ -817,13 +819,6 @@ func (p *PlayObject) HandleHorseRun(msg SendMessage, server *netserver.TCPServer
 	}
 	if !msg.LateDelivery {
 		now := time.Now().UnixMilli()
-		// Delphi: 受击硬直 → 延迟重投（CheckActionStatus, ObjBase.pas:25234-25240）
-		if now-p.StruckTick < p.Engine.Config.GetStruckTime() {
-			left := p.Engine.Config.GetStruckTime() - (now - p.StruckTick)
-			log.Logf(log.LevelDebug, "Move", "%s horserun delayed: struck cooldown (%dms left) at (%d,%d)", p.Name, left, p.CurrX, p.CurrY)
-			p.delayMoveOrFail(protocol.CMHorseRun, msg, server, left)
-			return
-		}
 		interval := p.Engine.Config.GetRunInterval()
 		if p.WAbil.Weight > p.WAbil.MaxWeight && p.WAbil.MaxWeight > 0 {
 			interval *= 2
@@ -992,7 +987,7 @@ func normalizeActionIdent(ident int) int {
 // 不同动作之间的转换间隔。连续相同动作不受限（ObjBase.pas:25253-25258）；
 // 动作不同且方向改变时按四组合取间隔：跑位刺杀 RunLongHit / 跑位普攻 RunHit /
 // 走位普攻 WalkHit / 跑位魔法 RunMagic（ObjBase.pas:25266-25327），
-// 否则用基础 ActionInterval。无论通过与否都记录本次动作（ObjBase.pas:25352-25353）。
+// 施法的通用转换间隔最多取施法间隔。无论通过与否都记录本次动作。
 func (p *PlayObject) checkActionTransition(now int64, ident, dir int, server *netserver.TCPServer) bool {
 	ident = normalizeActionIdent(ident)
 	if ident == p.OldIdent {
@@ -1000,6 +995,9 @@ func (p *PlayObject) checkActionTransition(now int64, ident, dir int, server *ne
 	}
 	cfg := p.Engine.Config
 	interval := cfg.GetActionInterval()
+	if ident == protocol.CMSpell {
+		interval = min(interval, cfg.GetSpellInterval())
+	}
 	if dir != p.OldDir {
 		switch ident {
 		case protocol.CMLongHit:
@@ -1051,17 +1049,58 @@ func hitSkillMagID(ident int) (int, bool) {
 
 // HandleHit 处理近战出刀及其附带的剑术效果。
 func (p *PlayObject) HandleHit(msg SendMessage, server *netserver.TCPServer) {
-	now := time.Now().UnixMilli()
-	hitInterval := p.Engine.Config.GetHitIntervalTime()
-	if now-p.HitTick < hitInterval {
-		p.OverSpeedCount++
-		p.LastSpeedViolationTick = now
+	p.handleHit(msg, server, time.Now().UnixMilli(), p.Engine.Config.GetHitIntervalTime(), false)
+}
+
+// lockedMeleeInterval 是锁定目标后连续出刀的结算间隔，单位为毫秒。
+const lockedMeleeInterval = 10
+
+// processLockedMelee 每个战斗心跳检查目标是否仍在刀口并结算一刀。
+func (p *PlayObject) processLockedMelee(server *netserver.TCPServer, now int64) {
+	if now >= p.lockedMeleeUntil {
+		return
+	}
+	interval := p.Engine.Config.playerLockedMeleeInterval()
+	if now-p.HitTick < interval {
+		return
+	}
+	if p.Ghost || p.Death || p.OnHorse || p.envir == nil ||
+		p.StatusTimeArr[POISON_STONE] > 0 {
+		p.lockedMeleeUntil = 0
 		return
 	}
 
-	// Delphi: 受击硬直阻止攻击 (ObjBase.pas:25234)
-	if now-p.StruckTick < p.Engine.Config.GetStruckTime() {
-		sendCtrl(server, p.Session.ID, "FAIL")
+	msg := p.lockedMelee
+	dx, dy := dirToOffset(msg.Param1)
+	target := p.findAttackTarget(p.CurrX+dx, p.CurrY+dy)
+	if (target == nil || target.ID != msg.TargetID) && !p.longHitDisabled && p.Job == 0 &&
+		p.UseItems[protocol.UWeapon] != nil && p.findMagic(12) != nil {
+		target = p.findAttackTarget(p.CurrX+2*dx, p.CurrY+2*dy)
+	}
+	if target == nil || target.ID != msg.TargetID || !p.canMeleeAttackTarget(target) {
+		return
+	}
+	if player := p.envir.getPlayerByBase(target); player != nil && p.IsProtectTarget(player) {
+		return
+	}
+	// 一次性剑术只占用一刀，下一次客户端续发前继续结算普攻。
+	switch msg.Ident {
+	case protocol.CMPowerHit:
+		if !p.PowerHitReady {
+			msg.Ident = protocol.CMHit
+		}
+		p.lockedMelee.Ident = protocol.CMHit
+	case protocol.CMFireHit, protocol.CMTwinHit:
+		p.lockedMelee.Ident = protocol.CMHit
+	}
+	p.handleHit(msg, server, now, interval, true)
+}
+
+// handleHit 共用手动和锁定近战的剑术、命中与伤害结算。
+func (p *PlayObject) handleHit(msg SendMessage, server *netserver.TCPServer, now, hitInterval int64, locked bool) {
+	if now-p.HitTick < hitInterval {
+		p.OverSpeedCount++
+		p.LastSpeedViolationTick = now
 		return
 	}
 
@@ -1072,7 +1111,10 @@ func (p *PlayObject) HandleHit(msg SendMessage, server *netserver.TCPServer) {
 	}
 
 	// Delphi: 动作转换间隔（跑砍/走砍/跑位刺杀四组合，ObjBase.pas:25246-25327）
-	if !p.checkActionTransition(now, msg.Ident, msg.Param1, server) {
+	if locked && (p.OldIdent == protocol.CMHit || p.OldIdent == protocol.CMLongHit ||
+		p.OldIdent == protocol.CMCrsHit || p.OldIdent == protocol.CMTwinHit) {
+		p.recordAction(msg.Ident, msg.Param1)
+	} else if !p.checkActionTransition(now, msg.Ident, msg.Param1, server) {
 		return
 	}
 
@@ -1179,8 +1221,14 @@ func (p *PlayObject) HandleHit(msg SendMessage, server *netserver.TCPServer) {
 	if longHit && (rmIdent == RM_HIT || rmIdent == RM_HEAVYHIT || rmIdent == RM_BIGHIT) {
 		rmIdent = RM_LONGHIT
 	}
-	p.SendRefMsg(rmIdent, dir, p.CurrX, p.CurrY, "")
-	sendCtrl(server, p.Session.ID, "GOOD")
+	// 旁观者按完整挥刀动画的节奏收包，避免动作队列积压。
+	if !locked || now-p.lastMeleeBroadcast >= 600 {
+		p.lastMeleeBroadcast = now
+		p.SendRefMsg(rmIdent, dir, p.CurrX, p.CurrY, "")
+	}
+	if !locked {
+		sendCtrl(server, p.Session.ID, "GOOD")
+	}
 
 	dx, dy := dirToOffset(dir)
 
@@ -1188,17 +1236,23 @@ func (p *PlayObject) HandleHit(msg SendMessage, server *netserver.TCPServer) {
 	if longHit {
 		if target := p.findAttackTarget(p.CurrX+dx*2, p.CurrY+dy*2); target != nil && p.canMeleeAttackTarget(target) {
 			player := p.envir.getPlayerByBase(target)
-			if (player == nil || !p.IsProtectTarget(player)) && p.hitCheck(target) {
-				p.applyDamage(server, target, p.calcDamage(nil, fireHit)*2, dir, false)
+			if player == nil || !p.IsProtectTarget(player) {
+				if p.hitCheck(target) {
+					attack := p.rollMeleePower(fireHit, protocol.CMLongHit)
+					p.applyDamage(server, target, max(1, attack)*2, protocol.StruckMelee)
+				} else {
+					p.sendMeleeDodge(server, target)
+				}
 			}
 		}
 	}
 
 	// 半月与十字斩附带范围伤害，正前方仍走普通近战结算。
+	attack := p.rollMeleePower(fireHit, msg.Ident)
 	if msg.Ident == protocol.CMWideHit {
-		p.doWideAttack(server, dir, 25, []int{-1, 1, 2})
+		p.doWideAttack(server, dir, 25, attack, []int{-1, 1, 2})
 	} else if msg.Ident == protocol.CMCrsHit {
-		p.doWideAttack(server, dir, 39, []int{-1, 1, 2, 3, 4, 5, 6})
+		p.doWideAttack(server, dir, 39, attack, []int{-1, 1, 2, 3, 4, 5, 6})
 	}
 
 	target := p.findAttackTarget(p.CurrX+dx, p.CurrY+dy)
@@ -1226,14 +1280,15 @@ func (p *PlayObject) HandleHit(msg SendMessage, server *netserver.TCPServer) {
 
 	// Delphi: 命中/闪避 (ObjBase.pas:22243)
 	if !p.hitCheck(target) {
+		p.sendMeleeDodge(server, target)
 		return
 	}
 
-	damage := p.applySkillBonus(p.calcDamage(target, fireHit), msg.Ident)
+	damage := meleeDamage(target, attack, fireHit != nil)
 	if damage <= 0 {
 		return
 	}
-	p.applyDamage(server, target, damage, dir, false)
+	p.applyDamage(server, target, damage, protocol.StruckMelee)
 	if fireHit != nil {
 		p.trainSkill(fireHit, server)
 	}
@@ -1258,10 +1313,10 @@ func (p *PlayObject) canMeleeAttackTarget(target *BaseObject) bool {
 }
 
 // doWideAttack 结算主目标以外的剑气伤害（ObjBase.pas:22028-22075）。
-func (p *PlayObject) doWideAttack(server *netserver.TCPServer, dir, magID int, offsets []int) {
+func (p *PlayObject) doWideAttack(server *netserver.TCPServer, dir, magID, attack int, offsets []int) {
 	pm := p.findMagic(magID)
 	// 技能等级上限为 3，先做等级缩放再按 Delphi Round 取整。
-	damage := int(math.RoundToEven(float64(p.calcDamage(nil, nil)*(pm.Level+2)) / 13))
+	damage := int(math.RoundToEven(float64(attack*(pm.Level+2)) / 13))
 	if damage <= 0 {
 		return
 	}
@@ -1277,10 +1332,22 @@ func (p *PlayObject) doWideAttack(server *netserver.TCPServer, dir, magID int, o
 			continue
 		}
 		player := p.envir.getPlayerByBase(t)
-		if (player == nil || !p.IsProtectTarget(player)) && p.hitCheck(t) {
-			p.applyDamage(server, t, damage, d, false)
+		if player != nil && p.IsProtectTarget(player) {
+			continue
 		}
+		if !p.hitCheck(t) {
+			p.sendMeleeDodge(server, t)
+			continue
+		}
+		p.applyDamage(server, t, damage, protocol.StruckMelee)
 	}
+}
+
+// sendMeleeDodge 仅向出刀者反馈闪避。SM_STRUCK 的伤害为 0，客户端仅显示飘字。
+func (p *PlayObject) sendMeleeDodge(server *netserver.TCPServer, target *BaseObject) {
+	msg := protocol.MakeDefaultMsg(protocol.SMStruck, target.ID, target.WAbil.HP, target.WAbil.MaxHP, 0)
+	body := protocol.EncodeBuffer(protocol.EncodeMessageBodyWL(&protocol.MessageBodyWL{LTag1: p.ID}))
+	server.Send(p.Session.ID, msg, body)
 }
 
 // hitCheck — Delphi 命中判定 (ObjBase.pas:22243):
@@ -1304,19 +1371,6 @@ func (p *PlayObject) rollDC() int {
 		return 1
 	}
 	return loDC
-}
-
-// applySkillBonus — 根据 wHitMode 附加技能伤害 (ObjBase.pas:22119-22163)
-func (p *PlayObject) applySkillBonus(damage int, ident int) int {
-	switch {
-	case ident == protocol.CMTwinHit:
-		damage += damage * p.HitDouble * 10 / 100
-	case ident == protocol.CMPowerHit:
-		// Delphi: nPower += m_nHitPlus
-		damage += p.HitPlus
-	}
-	// HeavyHit/BigHit: 无伤害变化，仅动画不同
-	return damage
 }
 
 // advancePowerHitCharge — Delphi PowerHit 自动蓄力 (ObjBase.pas:8862-8875)
@@ -1402,11 +1456,10 @@ func (p *PlayObject) findAttackTarget(x, y int) *BaseObject {
 	return nil
 }
 
-// calcDamage — Delphi GetAttackPower + GetHitStruckDamage (ObjBase.pas:2416, 22414)
-// target 为 nil 时仅掷攻击骰（用于技能次级伤害计算）。
-func (p *PlayObject) calcDamage(target *BaseObject, fireHit *PlayerMagic) int {
+// rollMeleePower 掷出本刀攻击力，供主目标及剑气目标共用。
+func (p *PlayObject) rollMeleePower(fireHit *PlayerMagic, ident int) int {
 	loDC := int(p.WAbil.DC & 0xFFFF)
-	hiDC := int(p.WAbil.DC >> 16)
+	hiDC := max(loDC, int(p.WAbil.DC>>16))
 
 	attack := loDC
 	if hiDC > loDC {
@@ -1446,11 +1499,19 @@ func (p *PlayObject) calcDamage(target *BaseObject, fireHit *PlayerMagic) int {
 		percent := (fireHit.Level + 1) * 40
 		attack += int(math.RoundToEven(float64(attack*percent) / 100))
 	}
-
-	if target == nil {
-		return max(1, attack)
+	// 攻杀和双龙斩先增加本刀攻击力，再扣目标物防（ObjBase.pas:22119-22141、22254）。
+	switch ident {
+	case protocol.CMPowerHit:
+		attack += p.HitPlus
+	case protocol.CMTwinHit:
+		attack += int(math.RoundToEven(float64(attack*p.HitDouble) / 10))
 	}
 
+	return attack
+}
+
+// meleeDamage 扣除主目标物防，普通近战保留最低 1 点伤害。
+func meleeDamage(target *BaseObject, attack int, fireHit bool) int {
 	// Delphi: nArmor = LoAC + Random(HiAC - LoAC + 1)
 	loAC := int(target.WAbil.AC & 0xFFFF)
 	hiAC := int(target.WAbil.AC >> 16)
@@ -1460,7 +1521,7 @@ func (p *PlayObject) calcDamage(target *BaseObject, fireHit *PlayerMagic) int {
 	}
 
 	damage := attack - armor
-	if fireHit != nil {
+	if fireHit {
 		return max(0, damage)
 	}
 	if damage < 1 {
@@ -1469,7 +1530,8 @@ func (p *PlayObject) calcDamage(target *BaseObject, fireHit *PlayerMagic) int {
 	return damage
 }
 
-func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject, damage int, dir int, magic bool) {
+// applyDamage 结算玩家伤害及对应的命中反馈。
+func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject, damage int, kind int) {
 	cfg := p.Engine.Config
 	// GM 无敌模式（Delphi m_boSuperMan）：被攻击不扣血。
 	if tp := p.envir.getPlayerByBase(target); tp != nil && tp.SuperManMode {
@@ -1494,7 +1556,7 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 	}
 	// Delphi TSoccerBall（ObjMon2.pas:303-310）：m_boSuperMan 无敌，被击不扣血只触发踢滚
 	if mon := p.envir.getMonsterByBase(target); mon != nil && mon.AIBehavior == AISoccerBall {
-		mon.OnStruck(p.ID, time.Now().UnixMilli(), p.Engine)
+		mon.OnStruck(p.ID, time.Now().UnixMilli(), p.Engine, false)
 		return
 	}
 
@@ -1566,7 +1628,7 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 	// 在怪物 Run 内独立处理（monsterobject.go）。
 	if damage > 0 {
 		if mon := p.envir.getMonsterByBase(target); mon != nil && mon.Animal {
-			if magic {
+			if kind == protocol.StruckMagic {
 				mon.MeatQuality -= damage * 1000
 			} else {
 				mon.MeatQuality -= rand.Intn(300)
@@ -1577,16 +1639,12 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 		}
 	}
 
-	// Delphi 仅当伤害>0 才下发 SM_STRUCK（ObjBase.pas:5470）；
+	// 仅当伤害>0 才向周围广播 SM_STRUCK（ObjBase.pas:5470）；
 	// 魔法盾完全吸收（damage=0）时客户端不应播放受击动画。
 	// SM_STRUCK 携带受击后 HP/MaxHP（ObjBase.pas:5508-5518），
 	// 客户端血条数值据此实时更新。
 	if damage > 0 {
-		magicFlag := 0
-		if magic {
-			magicFlag = 1
-		}
-		p.envir.broadcastStruckMsg(target, target.ID, int(target.WAbil.HP), int(target.WAbil.MaxHP), damage, magicFlag)
+		p.envir.broadcastStruckMsg(target, p.ID, int(target.WAbil.HP), int(target.WAbil.MaxHP), damage, kind)
 		// 受击开启血条（Go 配置 showHPOnStruck，默认开启；
 		// Delphi 原版无此行为，仅心灵启示开启）。致死伤害不开，
 		// 死亡流程统一处理。
@@ -1630,14 +1688,13 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 	}
 
 	if mon := p.envir.getMonsterByBase(target); mon != nil {
-		mon.OnStruck(p.ID, time.Now().UnixMilli(), p.Engine)
+		mon.OnStruck(p.ID, time.Now().UnixMilli(), p.Engine, kind != protocol.StruckMelee)
 	}
 
 	// 被击方装备磨损与破碎（Delphi: StruckDamage, ObjBase.pas:22461）
 	if tp := p.envir.getPlayerByBase(target); tp != nil {
 		tp.LastHiterID = p.ID
 		tp.LastHiterTick = time.Now().UnixMilli()
-		tp.StruckTick = time.Now().UnixMilli()
 
 		// Delphi: 被玩家击中标记正当防卫旗 (ObjBase.pas:21220-21236)
 		tp.SetPKFlag(p)
@@ -1732,26 +1789,19 @@ func (p *PlayObject) sendHitToClient(server *netserver.TCPServer, smIdent uint16
 // sendStruckToClient 对应 Delphi RM_STRUCK→SM_STRUCK（ObjBase.pas:5508-5518）：
 // Recog=受害者 ID，Param=受害者 HP，Tag=MaxHP，Series=伤害，
 // body=TMessageBodyWL{lParam1=feature, lParam2=charStatus, lTag1=攻击者 ID,
-// lTag2=魔法标志}。broadcastStruckMsg 约定：Param1=HP, Param2=MaxHP,
-// Param3=damage, Dir=魔法标志。
+// lTag2=命中类型}。broadcastStruckMsg 约定：Param1=HP, Param2=MaxHP,
+// Param3=damage, Dir=命中类型，TargetID=攻击者 ID。
 func (p *PlayObject) sendStruckToClient(server *netserver.TCPServer, msg SendMessage) {
 	p.rememberVisibleHealth(msg.SourceID, uint16(msg.Param1), uint16(msg.Param2))
 	resp := protocol.MakeDefaultMsg(protocol.SMStruck, msg.SourceID, uint16(msg.Param1), uint16(msg.Param2), uint16(msg.Param3))
-	var hiterID int32
 	obj := interface{}(nil)
 	if p.envir != nil {
 		obj = p.envir.getObjectByID(msg.SourceID)
-		switch t := obj.(type) {
-		case *PlayObject:
-			hiterID = t.LastHiterID
-		case *MonsterObject:
-			hiterID = t.LastHiterID
-		}
 	}
 	wl := protocol.MessageBodyWL{
 		LParam1: objectFeature(obj),
 		LParam2: int32(objectCharStatus(obj)),
-		LTag1:   hiterID,
+		LTag1:   msg.TargetID,
 		LTag2:   int32(msg.Dir),
 	}
 	body := protocol.EncodeBuffer(protocol.EncodeMessageBodyWL(&wl))
@@ -1826,6 +1876,9 @@ func (base *BaseObject) characterStatus() uint32 {
 	if base.ShowHP {
 		status |= STATE_OPENHEATH
 	}
+	if base.StoneMode {
+		status |= protocol.StateStoneMode
+	}
 	return status
 }
 
@@ -1893,6 +1946,7 @@ func (p *PlayObject) sendLightingToClient(server *netserver.TCPServer, msg SendM
 	server.Send(p.Session.ID, resp, protocol.EncodeBuffer(buf))
 }
 
+// awardExp 结算杀怪经验，组队平分后按每名角色结算前的等级应用倍率。
 func (p *PlayObject) awardExp(server *netserver.TCPServer, mon *MonsterObject) {
 	exp := mon.Exp
 	if exp <= 0 {
@@ -1908,6 +1962,7 @@ func (p *PlayObject) awardExp(server *netserver.TCPServer, mon *MonsterObject) {
 		}
 	}
 
+	expRecipients := []*PlayObject{p}
 	if party := p.partyOf(); party != nil && len(party.Members) > 1 {
 		var recipients []*PlayObject
 		for _, id := range party.Members {
@@ -1917,18 +1972,13 @@ func (p *PlayObject) awardExp(server *netserver.TCPServer, mon *MonsterObject) {
 			}
 		}
 		if len(recipients) > 1 {
-			share := exp / len(recipients)
-			if share < 1 {
-				share = 1
-			}
-			for _, member := range recipients {
-				member.addExp(server, share)
-			}
-		} else {
-			p.addExp(server, exp)
+			expRecipients = recipients
+			exp = max(1, exp/len(recipients))
 		}
-	} else {
-		p.addExp(server, exp)
+	}
+	rates := p.Engine.Config.getGameplayRates()
+	for _, recipient := range expRecipients {
+		recipient.addExp(server, exp*rates.killExpMultiplier(recipient.WAbil.Level))
 	}
 
 	if len(p.SlaveIDs) > 0 {
@@ -1936,6 +1986,7 @@ func (p *PlayObject) awardExp(server *netserver.TCPServer, mon *MonsterObject) {
 	}
 }
 
+// addExp 发放经验并一次结算本次经验足以提升的所有等级。
 func (p *PlayObject) addExp(server *netserver.TCPServer, exp int) {
 	// Delphi: 地图 EXPRATE(n) 经验倍率（MapFlag.nEXPRATE）
 	if p.envir != nil && p.envir.Flag.ExpRate > 1 {
@@ -1948,11 +1999,14 @@ func (p *PlayObject) addExp(server *netserver.TCPServer, exp int) {
 	expMsg := protocol.MakeDefaultMsg(protocol.SMWinExp, int32(p.WAbil.Exp), uint16(exp&0xFFFF), uint16(exp>>16), 0)
 	server.Send(p.Session.ID, expMsg, "")
 
-	maxExp := p.GetMaxExp()
-	leveledUp := false
-	if p.WAbil.Exp >= maxExp {
+	oldLevel := p.WAbil.Level
+	for maxExp := p.GetMaxExp(); p.WAbil.Exp >= maxExp; maxExp = p.GetMaxExp() {
 		p.WAbil.Exp -= maxExp
 		p.WAbil.Level++
+		p.BonusPoint += p.Engine.Config.GetBonusPerLevel()
+	}
+	leveledUp := p.WAbil.Level != oldLevel
+	if leveledUp {
 		p.RecalcAbilitys()
 		p.WAbil.HP = p.WAbil.MaxHP
 		p.WAbil.MP = p.WAbil.MaxMP
@@ -1961,10 +2015,7 @@ func (p *PlayObject) addExp(server *netserver.TCPServer, exp int) {
 		levelMsg := protocol.MakeDefaultMsg(protocol.SMLevelUp, int32(p.WAbil.Exp), uint16(p.WAbil.Level), 0, 0)
 		server.Send(p.Session.ID, levelMsg, "")
 
-		p.BonusPoint += p.Engine.Config.GetBonusPerLevel()
-
 		log.Logf(log.LevelInfo, "Combat", "%s leveled up to %d", p.Name, p.WAbil.Level)
-		leveledUp = true
 	}
 	p.SendAbility(server)
 	p.sendHealthSpell(server)
@@ -2555,8 +2606,8 @@ func (p *PlayObject) sendTurnToClient(server *netserver.TCPServer, msg SendMessa
 	resp := protocol.MakeDefaultMsg(protocol.SMTurn, msg.SourceID, uint16(msg.Param2), uint16(msg.Param3), uint16(msg.Param1))
 	// body=TCharDesc{feature, charStatus}（ObjBase.pas:5449-5454）。
 	body := protocol.EncodeBuffer(p.encodeCharDesc(objectFeature(obj), int32(objectCharStatus(obj))))
-	if src.Name != "" {
-		body += protocol.EncodeString(src.Name)
+	if name := src.displayName(); name != "" {
+		body += protocol.EncodeString(name)
 	}
 	server.Send(p.Session.ID, resp, body)
 	// Delphi RM_TURN 后紧跟 SM_FEATURECHANGED 携带扩展外观
@@ -2630,8 +2681,8 @@ func (p *PlayObject) newVisibleEntryMsg(obj interface{}) (protocol.DefaultMessag
 	}
 	resp := protocol.MakeDefaultMsg(protocol.SMTurn, base.ID, uint16(base.CurrX), uint16(base.CurrY), uint16(base.Dir))
 	body := protocol.EncodeBuffer(p.encodeCharDesc(objectFeature(obj), int32(objectCharStatus(obj))))
-	if base.Name != "" {
-		body += protocol.EncodeString(base.Name)
+	if name := base.displayName(); name != "" {
+		body += protocol.EncodeString(name)
 	}
 	return resp, body
 }
@@ -2800,7 +2851,7 @@ func (p *PlayObject) HandleQueryUsername(msg SendMessage, server *netserver.TCPS
 		color = t.NameColor()
 		name = t.Name
 	case *MonsterObject:
-		name = t.Name
+		name = t.displayName()
 		// Delphi GetShowName（ObjBase.pas:2654-2663）：召唤物附带主人名
 		if t.PlayerMasterID != 0 && p.Engine != nil {
 			if master := p.Engine.GetPlayer(t.PlayerMasterID); master != nil {
@@ -3089,6 +3140,7 @@ func (p *PlayObject) EnterAnotherMap(server *netserver.TCPServer, newEnvir *Envi
 	if newX < 0 || newX >= newEnvir.Width || newY < 0 || newY >= newEnvir.Height {
 		return false
 	}
+	p.lockedMeleeUntil = 0
 	p.Ghost = true
 	p.SendRefMsg(RM_DISAPPEAR, 0, 0, 0, "")
 	p.Ghost = false

@@ -1,12 +1,26 @@
+// 本文件转换怪物刷新点、掉落表和装备配置。
 package main
 
 import (
 	"bufio"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
+
+// 补充刷新点取自本地 MirServer 的 MonGen.txt。地图文件与当前客户端一致，怪物定义及地形已核对。
+//
+//go:embed mon_gen_supplement.json
+var monGenSupplement []byte
+
+// monItemSupplement 保存当前项目为可刷新怪物补充的装备掉落配置。
+//
+//go:embed mon_item_supplement.json
+var monItemSupplement []byte
 
 // MonGen 表示怪物刷怪点。
 type MonGen struct {
@@ -53,6 +67,7 @@ func ConvertMonsters(inputDir, outputDir string) error {
 	return nil
 }
 
+// convertMonGen 解析原始刷新表并补齐当前地图集的已核实刷新点。
 func convertMonGen(envirDir, outputDir string) error {
 	mongenFile := filepath.Join(envirDir, "mongen.txt")
 	data, err := ReadGBKFile(mongenFile)
@@ -61,6 +76,7 @@ func convertMonGen(envirDir, outputDir string) error {
 	}
 
 	var gens []MonGen
+	configured := make(map[string]bool)
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -70,20 +86,48 @@ func convertMonGen(envirDir, outputDir string) error {
 
 		parts := strings.Fields(line)
 		if len(parts) >= 6 {
-			var gen MonGen
-			gen.MapName = parts[0]
-			fmt.Sscanf(parts[1], "%d", &gen.X)
-			fmt.Sscanf(parts[2], "%d", &gen.Y)
-			gen.Name = parts[3]
-			fmt.Sscanf(parts[4], "%d", &gen.Range)
-			fmt.Sscanf(parts[5], "%d", &gen.Count)
-			if len(parts) > 6 {
-				fmt.Sscanf(parts[6], "%d", &gen.Interval)
+			x, xErr := strconv.Atoi(parts[1])
+			y, yErr := strconv.Atoi(parts[2])
+			radius, radiusErr := strconv.Atoi(parts[4])
+			count, countErr := strconv.Atoi(parts[5])
+			if xErr != nil || yErr != nil || radiusErr != nil || countErr != nil || radius < 0 || count <= 0 {
+				continue
 			}
+			gen := MonGen{MapName: parts[0], X: x, Y: y, Name: parts[3], Range: radius, Count: count}
+			if len(parts) > 6 {
+				gen.Interval, _ = strconv.Atoi(parts[6])
+			}
+			if gen.Name == "红野猪3" || gen.Name == "黑野猪3" {
+				gen.Name = strings.TrimSuffix(gen.Name, "3")
+			}
+			// 原表的这三处中心落在当前地图边界外，另两处落在整片墙体内。
+			mapID := strings.ToLower(gen.MapName)
+			switch {
+			case mapID == "d501" && gen.Name == "大老鼠" && (gen.X == 660 || gen.Y == 660):
+				gen.X, gen.Y = min(gen.X, 300), min(gen.Y, 300)
+			case mapID == "d713" && gen.X == 309 && gen.Y == 19:
+				gen.X, gen.Y = 274, 36
+			case mapID == "d714" && gen.X == 309 && gen.Y == 19:
+				gen.X, gen.Y = 306, 76
+			}
+			gens = append(gens, gen)
+			configured[mapID] = true
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	var supplement []MonGen
+	if err := json.Unmarshal(monGenSupplement, &supplement); err != nil {
+		return err
+	}
+	for _, gen := range supplement {
+		if !configured[strings.ToLower(gen.MapName)] {
 			gens = append(gens, gen)
 		}
 	}
 
+	gens = append(gens, expansionConfig.Spawns...)
 	result := map[string]interface{}{
 		"spawns": gens,
 	}
@@ -94,7 +138,7 @@ func convertMonGen(envirDir, outputDir string) error {
 	}
 
 	outputFile := filepath.Join(outputDir, "monsters", "mon_gen.jsonc")
-	comment := fmt.Sprintf("怪物刷新点（怪物刷新点定义）\n来源: asset/server/Envir/mongen.txt\n数量: %d 个刷新点\n", len(gens)) + monGenFieldDocs
+	comment := fmt.Sprintf("怪物刷新点（怪物刷新点定义）\n来源: 原始 Envir/mongen.txt 及本项目核对的补充刷新表\n数量: %d 个刷新点\n", len(gens)) + monGenFieldDocs
 
 	return WriteJSONC(outputFile, jsonData, comment)
 }
@@ -124,9 +168,14 @@ var monGenComments = map[string]string{
 	"spawns[].interval": "重生间隔（分钟，服务端 ×60×1000 转 ms）",
 }
 
+// convertMonItems 转换原始怪物掉落表，并补齐当前项目配置的装备掉落。
 func convertMonItems(envirDir, outputDir string) error {
 	monItemsDir := filepath.Join(envirDir, "MonItems")
 	dstDir := filepath.Join(outputDir, "monsters", "mon_items")
+	var supplement map[string][]MonItem
+	if err := json.Unmarshal(monItemSupplement, &supplement); err != nil {
+		return fmt.Errorf("读取怪物掉落补充表: %w", err)
+	}
 
 	// 读取目录并按扩展名不区分大小写过滤（.txt/.TXT 均命中）。
 	entries, err := os.ReadDir(monItemsDir)
@@ -172,6 +221,18 @@ func convertMonItems(envirDir, outputDir string) error {
 					fmt.Sscanf(parts[2], "%d", &item.Count)
 				}
 				items = append(items, item)
+			}
+		}
+
+		if extra := supplement[monsterName]; len(extra) > 0 {
+			existing := make(map[string]bool, len(items))
+			for _, item := range items {
+				existing[item.Name] = true
+			}
+			for _, item := range extra {
+				if !existing[item.Name] {
+					items = append(items, item)
+				}
 			}
 		}
 

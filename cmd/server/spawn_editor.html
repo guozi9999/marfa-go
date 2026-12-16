@@ -1,0 +1,282 @@
+<!doctype html>
+<!-- 本页面用于筛选、批量修改和保存怪物刷新点。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>怪物刷新配置</title>
+<style>
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  main { max-width: 1220px; margin: auto; padding: 32px 24px; }
+  header, .toolbar, .pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  header { margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 32px; letter-spacing: .02em; }
+  p { margin: 6px 0 0; color: var(--muted); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .toolbar, .pagination { padding: 14px 18px; }
+  .toolbar { justify-content: flex-start; border-bottom: 1px solid var(--line); }
+  label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+  input, select, button { min-height: 36px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 6px 10px; font: inherit; }
+  input[type=number] { width: 110px; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { color: #182013; background: var(--accent); border-color: var(--accent); font-weight: 700; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  #batch { align-self: end; }
+  #status { min-height: 24px; margin: 10px 0; }
+  #status.error { color: #ffac9e; }
+  .table-scroll { overflow: auto; }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th, td { padding: 8px 14px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-size: 13px; font-weight: 500; background: #1d272b; }
+  td small { color: var(--muted); margin-left: 6px; }
+  tr.changed { background: #283329; }
+  .empty { text-align: center; padding: 26px; color: var(--muted); }
+  @media (max-width: 600px) { main { padding: 18px 12px; } h1 { font-size: 27px; } input[type=search] { width: 160px; } }
+</style>
+<main>
+  <header>
+    <div>
+      <h1>怪物刷新配置</h1>
+      <p>按地图和怪物编辑刷新点。通过游戏服务端的管理面板保存后立即更新补怪规则。</p>
+    </div>
+    <div class="actions">
+      <a href="/" style="color: var(--accent); align-self: center">返回管理面板</a>
+      <a href="/gameplay" style="color: var(--accent); align-self: center">玩法配置</a>
+      <button id="reload">重新加载</button>
+      <button class="primary" id="save" disabled>保存修改</button>
+    </div>
+  </header>
+  <section class="panel" aria-label="刷新点配置">
+    <div class="toolbar">
+      <label>地图<select id="map"><option value="">全部地图</option></select></label>
+      <label>怪物<input id="monster" type="search" placeholder="输入怪物名称"></label>
+    </div>
+    <form class="toolbar" id="batchForm">
+      <label>批量操作<select id="operation">
+        <option value="set">设为指定值</option>
+        <option value="scale">按百分比调整</option>
+      </select></label>
+      <label id="batchIntervalLabel">间隔（分钟）<input id="batchInterval" type="number" min="1" step="1" placeholder="不修改"></label>
+      <label id="batchCountLabel">基础数量<input id="batchCount" type="number" min="1" step="1" placeholder="不修改"></label>
+      <button id="batch" disabled>应用到筛选结果</button>
+      <span id="rate"></span>
+    </form>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">地图</th><th scope="col">怪物</th><th scope="col">坐标 · 半径</th><th scope="col">间隔（分钟）</th><th scope="col">基础数量</th><th scope="col">目标存量</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="pagination">
+      <span id="results"></span>
+      <div class="actions"><button id="previous">上一页</button><button id="next">下一页</button></div>
+    </div>
+  </section>
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const map = byId('map'), monster = byId('monster'), rows = byId('rows'), operation = byId('operation');
+  const save = byId('save'), reload = byId('reload'), batch = byId('batch');
+  const pageSize = 25;
+  let config, filtered = [], page = 0, busy = false;
+  const edits = new Map();
+
+  function status(message, error = false) {
+    byId('status').textContent = message;
+    byId('status').classList.toggle('error', error);
+  }
+
+  function controls() {
+    save.disabled = busy || edits.size === 0 || rows.querySelector(':invalid') !== null;
+    reload.disabled = busy;
+    batch.disabled = busy || filtered.length === 0;
+    for (const input of rows.querySelectorAll('input')) input.disabled = busy;
+    byId('previous').disabled = page === 0;
+    byId('next').disabled = (page + 1) * pageSize >= filtered.length;
+    save.textContent = edits.size ? '保存修改（' + edits.size + '）' : '保存修改';
+  }
+
+  function values(row) {
+    return edits.get(row) || config.spawns[row];
+  }
+
+  function setValues(row, interval, count) {
+    const original = config.spawns[row];
+    if (interval === original.interval && count === original.count) {
+      edits.delete(row);
+    } else {
+      edits.set(row, {interval, count});
+    }
+  }
+
+  function mapTitle(id) {
+    return config.mapNames[id.toLowerCase()] || (id.toLowerCase() === 'hero1' ? '魔龙教主刷怪区' : id);
+  }
+
+  function render() {
+    rows.replaceChildren();
+    const fragment = document.createDocumentFragment();
+    for (const row of filtered.slice(page * pageSize, (page + 1) * pageSize)) {
+      const spawn = config.spawns[row];
+      const current = values(row);
+      const tr = fragment.appendChild(document.createElement('tr'));
+      const mapCell = tr.insertCell();
+      const name = mapTitle(spawn.mapName);
+      mapCell.textContent = name;
+      if (name !== spawn.mapName) mapCell.appendChild(document.createElement('small')).textContent = spawn.mapName;
+      tr.insertCell().textContent = spawn.name;
+      tr.insertCell().textContent = spawn.x + ', ' + spawn.y + ' · ' + spawn.range + ' 格';
+      const interval = tr.insertCell().appendChild(document.createElement('input'));
+      const count = tr.insertCell().appendChild(document.createElement('input'));
+      const target = tr.insertCell();
+      for (const [input, label, value, max] of [[interval, '刷新间隔', current.interval, config.maxInterval], [count, '基础数量', current.count, config.maxCount]]) {
+        input.type = 'number';
+        input.min = '1';
+        input.step = '1';
+        input.max = max;
+        input.required = true;
+        input.value = label === '刷新间隔' && value <= 0 ? config.defaultMinutes : value;
+        input.setAttribute('aria-label', spawn.name + ' · ' + label);
+      }
+      function showTarget() {
+        const nominal = Math.max(1, Math.round(count.valueAsNumber * 10 / config.rate)) * config.multiplier;
+        target.textContent = count.validity.valid ? nominal.toLocaleString('zh-CN') : '—';
+        tr.classList.toggle('changed', edits.has(row));
+      }
+      showTarget();
+      for (const [input, key] of [[interval, 'interval'], [count, 'count']]) {
+        input.addEventListener('input', () => {
+          if (input.validity.valid && Number.isSafeInteger(input.valueAsNumber)) {
+            const updated = {...values(row), [key]: input.valueAsNumber};
+            setValues(row, updated.interval, updated.count);
+          }
+          showTarget();
+          controls();
+        });
+      }
+    }
+    rows.appendChild(fragment);
+    if (filtered.length === 0) {
+      const cell = rows.insertRow().insertCell();
+      cell.colSpan = 6;
+      cell.className = 'empty';
+      cell.textContent = config ? '没有匹配的刷新点' : '配置尚未加载';
+    }
+    byId('results').textContent = filtered.length + ' 条刷新点 · 第 ' + (page + 1) + ' / ' + Math.max(1, Math.ceil(filtered.length / pageSize)) + ' 页';
+    controls();
+  }
+
+  function filter() {
+    const query = monster.value.trim().toLowerCase();
+    filtered = config ? config.spawns.flatMap((spawn, row) =>
+      (!map.value || spawn.mapName.toLowerCase() === map.value) &&
+      spawn.name.toLowerCase().includes(query) ? [row] : []) : [];
+    page = 0;
+    render();
+  }
+
+  async function load() {
+    busy = true;
+    controls();
+    status('正在读取配置…');
+    try {
+      const response = await fetch('/api/spawns');
+      if (!response.ok) throw new Error((await response.text()).trim());
+      config = await response.json();
+      edits.clear();
+      const selected = map.value;
+      map.length = 1;
+      const ids = [...new Set(config.spawns.map(spawn => spawn.mapName.toLowerCase()))];
+      ids.sort((a, b) => mapTitle(a).localeCompare(mapTitle(b), 'zh-CN', {numeric: true}));
+      for (const id of ids) map.add(new Option(mapTitle(id) === id ? id : mapTitle(id) + ' · ' + id, id));
+      map.value = ids.includes(selected) ? selected : '';
+      byId('rate').textContent = `目标存量按已保存的 ${config.multiplier} 倍刷怪倍率计算，实际受可用格子限制。`;
+      filter();
+      status('');
+    } catch (error) {
+      status(error.message, true);
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+
+  operation.addEventListener('change', () => {
+    const scale = operation.value === 'scale';
+    byId('batchIntervalLabel').firstChild.textContent = scale ? '间隔（%）' : '间隔（分钟）';
+    byId('batchCountLabel').firstChild.textContent = scale ? '基础数量（%）' : '基础数量';
+  });
+  byId('batchForm').addEventListener('submit', event => {
+    event.preventDefault();
+    if (busy || filtered.length === 0) return;
+    const interval = byId('batchInterval').valueAsNumber;
+    const count = byId('batchCount').valueAsNumber;
+    if (Number.isNaN(interval) && Number.isNaN(count)) {
+      status('请填写要批量修改的间隔或数量。', true);
+      return;
+    }
+    const apply = (value, input) => Number.isNaN(input) ? value :
+      operation.value === 'scale' ? Math.max(1, Math.round(value * input / 100)) : input;
+    const changes = [];
+    for (const row of filtered) {
+      const current = values(row);
+      const minutes = Number.isNaN(interval) ? current.interval : apply(current.interval > 0 ? current.interval : config.defaultMinutes, interval);
+      const quantity = apply(current.count, count);
+      if (minutes > config.maxInterval || quantity > config.maxCount) {
+        status('计算结果超出可保存的间隔或数量。', true);
+        return;
+      }
+      changes.push({row, minutes, quantity});
+    }
+    for (const {row, minutes, quantity} of changes) setValues(row, minutes, quantity);
+    render();
+    status('已将规则应用到 ' + filtered.length + ' 条筛选结果。请保存修改。');
+  });
+  save.addEventListener('click', async () => {
+    busy = true;
+    controls();
+    const changes = [...edits].map(([row, value]) => {
+      const original = config.spawns[row];
+      const change = {row};
+      if (value.count !== original.count) change.count = value.count;
+      if (value.interval !== original.interval) change.interval = value.interval;
+      return change;
+    });
+    try {
+      const response = await fetch('/api/spawns', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({version: config.version, edits: changes})
+      });
+      if (!response.ok) throw new Error((await response.text()).trim());
+      config.version = (await response.json()).version;
+      for (const {row, ...change} of changes) Object.assign(config.spawns[row], change);
+      for (const {row} of changes) {
+        const current = values(row);
+        setValues(row, current.interval, current.count);
+      }
+      render();
+      const applied = response.headers.get('X-Config-Applied') === 'true';
+      status('已保存 ' + changes.length + ' 条刷新点。' + (applied ? '配置已生效。' : '游戏服务端启动时读取。'));
+    } catch (error) {
+      status(error.message, true);
+    } finally {
+      busy = false;
+      controls();
+    }
+  });
+  reload.addEventListener('click', () => {
+    if (edits.size === 0 || window.confirm('重新加载会丢弃未保存的修改，继续吗？')) load();
+  });
+  map.addEventListener('change', filter);
+  monster.addEventListener('input', filter);
+  byId('previous').addEventListener('click', () => { page--; render(); });
+  byId('next').addEventListener('click', () => { page++; render(); });
+  render();
+  load();
+</script>
+</html>

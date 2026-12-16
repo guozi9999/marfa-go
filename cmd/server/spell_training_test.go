@@ -11,6 +11,56 @@ import (
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
+// TestSpellCadence 验证法师和道士在同一心跳中仍按接收时间判定 10 毫秒间隔。
+func TestSpellCadence(t *testing.T) {
+	for _, tc := range []struct {
+		job byte
+		mag int
+	}{{1, 1}, {2, 2}} {
+		p, server := newTestPlayer()
+		p.Job, p.CurrX, p.CurrY = tc.job, 4, 4
+		p.Engine = &UserEngine{Config: &ServerConfig{}}
+		p.envir = newTestEnv(12, 12)
+		p.WAbil.MP = 9
+		p.MagicDB = &MagicDB{byID: map[int]*MagicDef{
+			tc.mag: {Job: int(tc.job), DefSpell: 3, Power: 8, MaxTrainLv: 3},
+		}}
+		p.learnMagic(tc.mag, 0, '1')
+		start := time.Now().UnixMilli()
+		for _, offset := range []int64{0, 9, 10} {
+			p.enqueueMessage(SendMessage{
+				Ident: protocol.CMSpell, Param1: tc.mag, Param2: 5, Param3: 4,
+				SpellRequestTick: start + offset,
+			})
+		}
+		p.processMessages(server)
+		if p.SpellTick != start+10 || p.WAbil.MP != 3 || p.OverSpeedCount != 1 {
+			t.Fatalf("职业 %d 施法间隔错误，末次偏移 %d，剩余 MP %d，限速次数 %d",
+				tc.job, p.SpellTick-start, p.WAbil.MP, p.OverSpeedCount)
+		}
+
+		rates := defaultGameplayRates()
+		rates.MagicSpeed, rates.TaoistSpeed = 25, 200
+		p.Engine.applyGameplayRates(rates)
+		interval := int64(40)
+		if tc.job == 2 {
+			interval = 5
+		}
+		p.WAbil.MP = 9
+		for _, offset := range []int64{interval - 1, interval} {
+			p.enqueueMessage(SendMessage{
+				Ident: protocol.CMSpell, Param1: tc.mag, Param2: 5, Param3: 4,
+				SpellRequestTick: start + 10 + offset,
+			})
+		}
+		p.processMessages(server)
+		if p.SpellTick != start+10+interval || p.WAbil.MP != 6 {
+			t.Fatalf("职业 %d 在线调整后施法间隔错误，末次偏移 %d，剩余 MP %d",
+				tc.job, p.SpellTick-start, p.WAbil.MP)
+		}
+	}
+}
+
 // TestSpellConsumesScaledMP 验证缺蓝能立即重试，火球结算使用魔法属性。
 func TestSpellConsumesScaledMP(t *testing.T) {
 	p, server := newTestPlayer()

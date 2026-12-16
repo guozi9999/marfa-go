@@ -6,10 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+
+	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
 // ServerConfig 保存服务端配置（与 serverconfig/server.jsonc 格式对应）。
 type ServerConfig struct {
+	gameplay atomic.Pointer[gameplayRates]
+
 	Server struct {
 		Name   string `json:"name"`
 		Index  int    `json:"index"`
@@ -55,7 +60,6 @@ type ServerConfig struct {
 		RunHitInterval     int64          `json:"runHitInterval"`
 		WalkHitInterval    int64          `json:"walkHitInterval"`
 		RunMagicInterval   int64          `json:"runMagicInterval"`
-		StruckTime         int64          `json:"struckTime"`
 		// 受击开启头顶血条（Go 专属配置，Delphi 原版无此行为，
 		// 原版仅心灵启示开启）。未配置(nil)按默认开启处理。
 		ShowHPOnStruck      *bool   `json:"showHPOnStruck"`
@@ -287,6 +291,11 @@ func LoadConfig(configDir string) (*ServerConfig, error) {
 	if err := parseJSONC(data, config); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
+	rates, err := loadGameplayRates(configDir)
+	if err != nil {
+		return nil, fmt.Errorf("load %s: %w", gameplayRatesFile, err)
+	}
+	config.gameplay.Store(&rates)
 
 	return config, nil
 }
@@ -352,17 +361,19 @@ func (c *ServerConfig) GetRedHomeY() int {
 }
 
 func (c *ServerConfig) GetWalkInterval() int64 {
-	if c.Game.WalkInterval > 0 {
-		return c.Game.WalkInterval
+	interval := c.Game.WalkInterval
+	if interval <= 0 {
+		interval = 600
 	}
-	return 600
+	return protocol.ScaleActionInterval(interval, c.getGameplayRates().MoveSpeed)
 }
 
 func (c *ServerConfig) GetRunInterval() int64 {
-	if c.Game.RunInterval > 0 {
-		return c.Game.RunInterval
+	interval := c.Game.RunInterval
+	if interval <= 0 {
+		interval = 600
 	}
-	return 600
+	return protocol.ScaleActionInterval(interval, c.getGameplayRates().MoveSpeed)
 }
 
 func (c *ServerConfig) GetSpeedHackMax() int {
@@ -405,10 +416,11 @@ func (c *ServerConfig) GetZenFastStep() int {
 }
 
 func (c *ServerConfig) GetHitIntervalTime() int64 {
-	if c.Game.HitIntervalTime > 0 {
-		return c.Game.HitIntervalTime
+	interval := c.Game.HitIntervalTime
+	if interval <= 0 {
+		interval = 1400
 	}
-	return 1400
+	return protocol.ScaleActionInterval(interval, c.getGameplayRates().AttackSpeed)
 }
 
 func (c *ServerConfig) GetActionInterval() int64 {
@@ -442,19 +454,12 @@ func (c *ServerConfig) GetWalkHitInterval() int64 {
 	return 800
 }
 
-// GetRunMagicInterval — Delphi dwRunMagicIntervalTime（跑位魔法，默认 900）。
+// GetRunMagicInterval 返回跑位施法的最小间隔，单位为毫秒。
 func (c *ServerConfig) GetRunMagicInterval() int64 {
 	if c.Game.RunMagicInterval > 0 {
 		return c.Game.RunMagicInterval
 	}
-	return 900
-}
-
-func (c *ServerConfig) GetStruckTime() int64 {
-	if c.Game.StruckTime > 0 {
-		return c.Game.StruckTime
-	}
-	return 500
+	return protocol.SpellIntervalMillis
 }
 
 // GetShowHPOnStruck 受击是否开启头顶血条（Go 专属配置）。
@@ -478,7 +483,7 @@ func (c *ServerConfig) GetSpellInterval() int64 {
 	if c.Game.SpellInterval > 0 {
 		return c.Game.SpellInterval
 	}
-	return 600
+	return protocol.SpellIntervalMillis
 }
 
 func (c *ServerConfig) GetDigUpInterval() int64 {

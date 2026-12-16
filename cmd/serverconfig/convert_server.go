@@ -80,7 +80,6 @@ type GameSection struct {
 	RunHitInterval     int64          `json:"runHitInterval"`
 	WalkHitInterval    int64          `json:"walkHitInterval"`
 	RunMagicInterval   int64          `json:"runMagicInterval"`
-	StruckTime         int64          `json:"struckTime"`
 	// Go 服务端专属配置（Delphi 原版无此项）：受击开启头顶血条，
 	// 默认开启；设为 false 回到仅心灵启示开启血条的原版行为。
 	ShowHPOnStruck      bool    `json:"showHPOnStruck"`
@@ -381,7 +380,6 @@ func ConvertServer(inputDir, outputDir string) error {
 			RunHitInterval:     int64(getINIInt(setup, "Setup", "RunHitIntervalTime", 800)),
 			WalkHitInterval:    int64(getINIInt(setup, "Setup", "WalkHitIntervalTime", 800)),
 			RunMagicInterval:   int64(getINIInt(setup, "Setup", "RunMagicIntervalTime", 900)),
-			StruckTime:         int64(getINIInt(setup, "Setup", "StruckTime", 500)),
 			ShowHPOnStruck:     true,
 			TurnInterval:       int64(getINIInt(setup, "Setup", "TurnIntervalTime", 300)),
 			SpellInterval:      int64(getINIInt(setup, "Setup", "SpellIntervalTime", 600)),
@@ -644,7 +642,6 @@ var serverComments = map[string]string{
 	"game.runHitInterval":      "跑位普攻最小间隔 ms（Delphi dwRunHitIntervalTime）",
 	"game.walkHitInterval":     "走位普攻最小间隔 ms（Delphi dwWalkHitIntervalTime）",
 	"game.runMagicInterval":    "跑位施法最小间隔 ms（Delphi dwRunMagicIntervalTime）",
-	"game.struckTime":          "被击硬直时间 ms（Delphi StruckTime）",
 	"game.showHPOnStruck":      "受击开启头顶血条（Go 专属：Delphi 原版仅心灵启示开启血条；false 回到原版行为）",
 	"game.turnInterval":        "转身最小间隔 ms（Delphi TurnIntervalTime）",
 	"game.spellInterval":       "施法最小间隔 ms（Delphi SpellIntervalTime）",

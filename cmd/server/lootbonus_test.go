@@ -193,3 +193,43 @@ func TestLootBonusPlayerSave(t *testing.T) {
 		t.Fatal("重新读取角色时丢失背包或已穿戴装备的小极品属性")
 	}
 }
+
+// TestMonsterEquipmentDropRate 验证装备五倍掉率以及地面和尸体的发放。
+func TestMonsterEquipmentDropRate(t *testing.T) {
+	items := newTestItemDB(
+		ItemDef{Idx: 1, Name: "木剑", StdMode: 5},
+		ItemDef{Idx: 2, Name: "金创药", StdMode: 0},
+		ItemDef{Idx: 3, Name: "护身符", StdMode: 25},
+	)
+	for _, tc := range []struct {
+		entry  DropEntry
+		weight int
+	}{
+		{DropEntry{ItemName: "木剑", Chance: 37}, 5},
+		{DropEntry{ItemName: "木剑", Chance: 3}, 3},
+		{DropEntry{ItemName: "金创药", Chance: 37}, 1},
+		{DropEntry{ItemName: "护身符", Chance: 37}, 1},
+		{DropEntry{ItemName: "金币", Chance: 37, Gold: 10}, 1},
+	} {
+		if got := monsterDropWeight(tc.entry, items, defaultGameplayRates().DropMultiplier); got != tc.weight {
+			t.Errorf("%s 掉率分子为 %d，期望 %d", tc.entry.ItemName, got, tc.weight)
+		}
+	}
+
+	drops := &DropTable{tables: map[string][]DropEntry{
+		"test": {{ItemName: "木剑", Chance: 5}},
+	}}
+	env := newTestEnv(5, 5)
+	mon := placeMonster(env, 1, 2, 2)
+	cfg := &ServerConfig{}
+	nextID := int32(10)
+	mon.DropLootWithTable(env, &nextID, nil, drops, items, cfg)
+	if len(env.GroundItems) != 1 || env.GroundItems[0].UserItem.WIndex != 1 {
+		t.Fatal("原掉率 1/5 的木剑应必定落地")
+	}
+	engine := &UserEngine{DropTables: drops, ItemDB: items, Config: cfg, nextItemID: nextID}
+	engine.rollCorpseItems(mon)
+	if len(mon.CorpseItems) != 1 || mon.CorpseItems[0].WIndex != 1 {
+		t.Fatal("原掉率 1/5 的木剑应必定进入尸体")
+	}
+}

@@ -75,6 +75,9 @@ type LearnedMagic struct {
 }
 
 type GameState struct {
+	moveSpeed, attackSpeed        int64 // 服务端同步的角色速度百分比。
+	magicInterval, taoistInterval int64 // 服务端同步的职业施法间隔。
+
 	MySelf     *Actor
 	Actors     *ActorManager
 	UseItems   [13]*protocol.UserItem
@@ -238,6 +241,8 @@ func (gs *GameState) Reset() {
 	gs.MySelf = nil
 	gs.Actors.Clear()
 	gs.MinimapIndex = -1
+	gs.moveSpeed, gs.attackSpeed = 0, 0
+	gs.magicInterval, gs.taoistInterval = 0, 0
 }
 
 // ItemDef 将物品数据库索引解析为定义（未知则返回 nil）。

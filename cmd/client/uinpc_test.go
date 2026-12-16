@@ -279,11 +279,11 @@ func TestMerchantWheelPaging(t *testing.T) {
 	}
 }
 
-// TestMerchantDialogWrapAndScroll 验证富文本的对齐、链接标签及可滚动范围。
-func TestMerchantDialogWrapAndScroll(t *testing.T) {
+// TestMerchantDialogWrapAndPaging 验证富文本换行、翻页命中和 NPC 链接。
+func TestMerchantDialogWrapAndPaging(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
 	s.hudNpc.Width = 2*npcTextX + 48 // 测试字宽为每字 12，正文区可容纳四字。
-	s.hudNpc.Height = npcTextY + 2*npcLineH + 10
+	s.hudNpc.Height = npcTextY + 3*npcLineH + 10
 	s.parseNpcDialog(`<C>普通<查看详细信息/@detail>。\\末行`)
 	want := [][]npcSegment{
 		{{text: "普通"}, {text: "查看", tag: "@detail"}},
@@ -304,12 +304,30 @@ func TestMerchantDialogWrapAndScroll(t *testing.T) {
 	s.syncMerchantWindows()
 	s.mouseX, s.mouseY = float64(s.hudNpc.AbsX()+35), float64(s.hudNpc.AbsY()+40)
 	s.OnScroll(0, -10)
-	if s.npcScrollOffset != 3 {
-		t.Fatalf("滚动未停在最后两行：%d", s.npcScrollOffset)
+	if s.npcPage != 0 {
+		t.Fatalf("滚轮改变了对话页：%d", s.npcPage)
 	}
-	s.OnScroll(0, 10)
-	if s.npcScrollOffset != 0 {
-		t.Fatalf("滚动未返回首行：%d", s.npcScrollOffset)
+	rows, pages, step := npcDialogPageLayout(s.hudNpc.Height, len(s.npcLines))
+	if rows != 2 || pages != 3 || step != npcLineH {
+		t.Fatalf("分页布局异常：每页 %d 行，共 %d 页，行距 %d", rows, pages, step)
+	}
+	x, y := s.hudNpc.AbsX()+npcTextX, s.hudNpc.AbsY()+npcTextY+rows*step
+	var sent string
+	s.sendMerchantSelect = func(_ int32, tag string) { sent = tag }
+	for _, delta := range []int{1, 1, -1, -1} {
+		wantPage := s.npcPage + delta
+		s.npcClicks = []npcClickPoint{{x: x, y: y, w: 36, h: 14, pageDelta: delta}}
+		s.npcClick(x, y)
+		if s.npcPage != wantPage || sent != "" || len(s.npcClicks) != 0 {
+			t.Fatalf("翻页结果异常：页=%d，发送标签=%q，命中区域=%v", s.npcPage, sent, s.npcClicks)
+		}
+	}
+	s.npcPage = 2
+	s.parseNpcDialog("<查看/@detail>")
+	s.npcClicks = []npcClickPoint{{x: x, y: y, w: 24, h: 14, tag: s.npcLines[0][0].tag}}
+	s.npcClick(x, y)
+	if s.npcPage != 0 || sent != "@detail" {
+		t.Fatalf("新对话未回到首页或链接未发送：页=%d，标签=%q", s.npcPage, sent)
 	}
 }
 
@@ -353,13 +371,12 @@ func TestNpcDialogClickDebounce(t *testing.T) {
 	}
 }
 
-// TestCoveredPanelsIgnoreWheel 验证前面的浮窗挡住商店、NPC 对话和聊天区的滚轮。
+// TestCoveredPanelsIgnoreWheel 验证前面的浮窗挡住商店和聊天区的滚轮。
 func TestCoveredPanelsIgnoreWheel(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
 	s.State.ShowNpcDialog = true
 	s.State.ShowShop = true
 	s.State.ShopGoods = make([]ShopItem, 15)
-	s.npcLines = make([][]npcSegment, 30)
 	s.chatMessages = make([]ChatMessage, ViewChatLine+5)
 	s.syncMerchantWindows()
 	cover := NewUIControl("TestCover", KindWindow)
@@ -372,7 +389,6 @@ func TestCoveredPanelsIgnoreWheel(t *testing.T) {
 		offset *int
 	}{
 		{"商店", s.hudMenu.AbsX() + 40, s.hudMenu.AbsY() + 38, -1, &s.menuTop},
-		{"NPC", s.hudNpc.AbsX() + 35, s.hudNpc.AbsY() + 40, -1, &s.npcScrollOffset},
 		{"聊天", chatBoardX + 20, chatBoardTop + 5, -1, &s.chatScroll},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

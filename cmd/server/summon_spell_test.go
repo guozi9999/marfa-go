@@ -87,6 +87,65 @@ func TestSummonedPetHitsMonster(t *testing.T) {
 	}
 }
 
+// TestTaoistSummonDamage 验证召唤物对怪物和玩家的减伤类型，以及升级加成。
+func TestTaoistSummonDamage(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		spell      int
+		damageType int
+		afterHitHP uint16
+	}{
+		{"骷髅", 17, protocol.StruckPhysical, 560},
+		{"神兽", 30, protocol.StruckMagic, 440},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner, server := newTestPlayer()
+			owner.Job, owner.WAbil.Level = 2, 40
+			owner.envir = newTestEnv(12, 12)
+			owner.MapName = owner.envir.Name
+			owner.Engine = &UserEngine{Config: &ServerConfig{}, nextMonsterID: 100}
+			owner.summonPet(tc.spell, 6, 5)
+			pet := owner.Engine.Monsters[0]
+			attack, other := &pet.WAbil.DC, &pet.WAbil.MC
+			if tc.damageType == protocol.StruckMagic {
+				attack, other = other, attack
+			}
+			if *attack != makeLong(300, 300) || *other != 0 {
+				t.Fatalf("初始攻击属性错误，DC=%d，MC=%d", pet.WAbil.DC, pet.WAbil.MC)
+			}
+
+			monster := placeMonster(owner.envir, 2, 7, 5)
+			monster.WAbil.HP, monster.WAbil.MaxHP = 1000, 1000
+			monster.WAbil.AC, monster.WAbil.MAC = makeLong(80, 80), makeLong(20, 20)
+			now := time.Now().UnixMilli() + 10000
+			pet.attackMonsterTarget(server, monster, now)
+			if monster.WAbil.HP != tc.afterHitHP {
+				t.Fatalf("攻击怪物后的生命为 %d，期望 %d", monster.WAbil.HP, tc.afterHitHP)
+			}
+
+			player, _ := newTestPlayer()
+			player.ID, player.CurrX, player.CurrY = 3, 6, 6
+			player.envir, player.MapName = owner.envir, owner.MapName
+			player.WAbil = monster.WAbil
+			player.WAbil.HP = 1000
+			owner.envir.AddObject(6, 6, OS_MOVINGOBJECT, player)
+			pet.meleeAttack(server, player, now+2000)
+			if player.WAbil.HP != tc.afterHitHP {
+				t.Fatalf("攻击玩家后的生命为 %d，期望 %d", player.WAbil.HP, tc.afterHitHP)
+			}
+			for _, msg := range player.msgList {
+				if msg.Ident == RM_STRUCK && msg.Dir != tc.damageType {
+					t.Fatalf("玩家受击类型为 %d，期望 %d", msg.Dir, tc.damageType)
+				}
+			}
+			pet.raiseSlaveRank(1)
+			if *attack != makeLong(303, 303) || *other != 0 {
+				t.Fatalf("成长后的攻击属性错误，DC=%d，MC=%d", pet.WAbil.DC, pet.WAbil.MC)
+			}
+		})
+	}
+}
+
 // TestSummonSpellBlocked 验证召唤失败时保留资源，畅通时落到可用的另一侧。
 func TestSummonSpellBlocked(t *testing.T) {
 	for _, tc := range []struct {

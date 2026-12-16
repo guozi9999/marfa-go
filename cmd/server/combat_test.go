@@ -4,9 +4,46 @@ package main
 import (
 	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
+
+// TestMonsterHitKeepsPlayerActions 验证怪物伤害翻倍，玩家受击后仍可立即移动和还击。
+func TestMonsterHitKeepsPlayerActions(t *testing.T) {
+	env := newTestEnv(12, 12)
+	p, server := newTestPlayer()
+	p.Engine = &UserEngine{Config: &ServerConfig{}}
+	p.envir, p.CurrX, p.CurrY = env, 5, 5
+	p.WAbil.HP, p.WAbil.MaxHP = 100, 100
+	p.WAbil.DC, p.HitPoint = 30, 100
+	env.AddObject(5, 5, OS_MOVINGOBJECT, p)
+	monster := placeMonster(env, 2, 6, 6)
+	monster.WAbil.HP, monster.WAbil.MaxHP, monster.WAbil.AC = 100, 100, 0
+
+	monster.applyMonsterDamageToPlayer(server, p, 10, time.Now().UnixMilli())
+	p.HandleWalk(SendMessage{Ident: protocol.CMWalk, Param1: 4}, server)
+	p.HandleHit(SendMessage{Ident: protocol.CMHit, Param1: 2}, server)
+	if p.WAbil.HP != 80 || p.CurrX != 5 || p.CurrY != 6 || monster.WAbil.HP != 70 {
+		t.Fatalf("受击后的玩家 HP=%d、坐标=(%d,%d)，怪物 HP=%d", p.WAbil.HP, p.CurrX, p.CurrY, monster.WAbil.HP)
+	}
+}
+
+// TestMonsterGreenPoisonDamageDoubles 验证怪物绿毒每跳伤害翻倍。
+func TestMonsterGreenPoisonDamageDoubles(t *testing.T) {
+	p, server := newTestPlayer()
+	p.CurrX, p.CurrY = 5, 5
+	p.WAbil.HP, p.WAbil.MaxHP = 100, 100
+	mon := NewMonsterObject("绿毒怪物", 2, 0, 0, 0, 100, 1000, 1500, 0)
+	mon.CurrX, mon.CurrY = 6, 6
+	mon.HitTick = 1000
+
+	mon.runTouchPoisonAI(server, p, 1, 1000, POISON_DECHEALTH)
+	p.ProcessStatusEffects(server, 1100)
+	if p.WAbil.HP != 98 {
+		t.Fatalf("怪物绿毒结算后 HP = %d，期望 98", p.WAbil.HP)
+	}
+}
 
 func TestLuckFormula(t *testing.T) {
 	p := &PlayObject{BaseObject: NewBaseObject("test", 1)}
@@ -15,7 +52,7 @@ func TestLuckFormula(t *testing.T) {
 	// Luck=9: Random(10-9)==0 → Random(1)==0 → always true → always max
 	p.Luck = 9
 	for i := 0; i < 100; i++ {
-		dmg := p.calcDamage(nil, nil)
+		dmg := p.rollMeleePower(nil, protocol.CMHit)
 		if dmg != 20 {
 			t.Fatalf("luck=9: expected always 20, got %d", dmg)
 		}
@@ -25,7 +62,7 @@ func TestLuckFormula(t *testing.T) {
 	p.Luck = 0
 	seenMin, seenMax := false, false
 	for i := 0; i < 10000; i++ {
-		dmg := p.calcDamage(nil, nil)
+		dmg := p.rollMeleePower(nil, protocol.CMHit)
 		if dmg < 10 || dmg > 20 {
 			t.Fatalf("luck=0: damage %d out of range [10,20]", dmg)
 		}
@@ -43,7 +80,7 @@ func TestLuckFormula(t *testing.T) {
 	// Luck=-9: Random(10-9)==0 → always min
 	p.Luck = -9
 	for i := 0; i < 100; i++ {
-		dmg := p.calcDamage(nil, nil)
+		dmg := p.rollMeleePower(nil, protocol.CMHit)
 		if dmg != 10 {
 			t.Fatalf("luck=-9: expected always 10, got %d", dmg)
 		}
@@ -199,21 +236,23 @@ func TestPowerHitAutoCharge(t *testing.T) {
 	}
 }
 
+// TestSkillDamageBonus 验证武技先增强攻击力，再扣除目标物防。
 func TestSkillDamageBonus(t *testing.T) {
 	p := &PlayObject{BaseObject: NewBaseObject("warrior", 1)}
+	p.WAbil.DC = 100 | 100<<16
 	p.HitPlus = 15
 	p.HitDouble = 8
+	target := NewBaseObject("target", 2)
+	target.WAbil.AC = 110 | 110<<16
 
-	// PowerHit: flat bonus
-	dmg := p.applySkillBonus(100, protocol_CMPowerHit())
-	if dmg != 115 {
-		t.Fatalf("PowerHit: expected 115, got %d", dmg)
-	}
-
-	// HeavyHit: no bonus
-	dmg = p.applySkillBonus(100, protocol_CMHeavyHit())
-	if dmg != 100 {
-		t.Fatalf("HeavyHit: expected 100, got %d", dmg)
+	for _, tc := range []struct{ ident, want int }{
+		{protocol.CMPowerHit, 5},
+		{protocol.CMTwinHit, 70},
+		{protocol.CMHeavyHit, 1},
+	} {
+		if damage := meleeDamage(target, p.rollMeleePower(nil, tc.ident), false); damage != tc.want {
+			t.Errorf("%s 的伤害为 %d，期望 %d", protocol.MsgName(uint16(tc.ident)), damage, tc.want)
+		}
 	}
 }
 
@@ -313,17 +352,54 @@ func TestLongHitDoubleDamage(t *testing.T) {
 			behind := placeMonster(env, 3, 7, 5)
 			for _, mon := range []*MonsterObject{front, behind} {
 				mon.WAbil.HP, mon.WAbil.MaxHP, mon.WAbil.AC = 400, 400, makeLong(8, 8)
+				mon.HitTick = 1000
 			}
 
 			if tc.ident == protocol.CMFireHit {
 				p.ProcessMessage(SendMessage{Ident: protocol.CMSpell, Param1: 26}, server)
 			}
 			p.ProcessMessage(SendMessage{Ident: tc.ident, Param1: 2}, server)
+			for _, mon := range []*MonsterObject{front, behind} {
+				if mon.HitTick != 1000 || mon.LastHiterID != p.ID || mon.TargetID != p.ID {
+					t.Fatalf("怪物 %d 应记录并锁定攻击者，同时维持原攻击计时，实际计时=%d", mon.ID, mon.HitTick)
+				}
+			}
 			if front.WAbil.HP != tc.frontHP || behind.WAbil.HP != tc.behindHP {
 				t.Fatalf("第一格、第二格剩余生命为 %d、%d，期望 %d、%d",
 					front.WAbil.HP, behind.WAbil.HP, tc.frontHP, tc.behindHP)
 			}
 		})
+	}
+}
+
+// TestLockedMeleeCadence 验证半月每 10 毫秒结算一次且取消后立即停止。
+func TestLockedMeleeCadence(t *testing.T) {
+	p, server := newTestPlayer()
+	p.Engine = &UserEngine{Config: &ServerConfig{}}
+	p.envir, p.CurrX, p.CurrY = newTestEnv(12, 12), 5, 5
+	p.WAbil.DC, p.WAbil.MP = 20, 6
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{25: {DefSpell: 3}}}
+	p.learnMagic(25, 0, '1')
+	p.UseItems[protocol.UWeapon] = &protocol.UserItem{}
+	mon := placeMonster(p.envir, 2, 6, 5)
+	mon.WAbil.HP, mon.WAbil.MaxHP = 100, 100
+	p.enqueueMessage(SendMessage{Ident: protocol.CMWideHit, Param1: 2, TargetID: mon.ID})
+	p.processMessages(server)
+	start := p.lockedMeleeUntil - 100
+	for _, tc := range []struct {
+		offset int64
+		hp, mp uint16
+	}{{0, 80, 3}, {9, 80, 3}, {10, 60, 0}, {20, 40, 0}} {
+		p.processLockedMelee(server, start+tc.offset)
+		if mon.WAbil.HP != tc.hp || p.WAbil.MP != tc.mp {
+			t.Fatalf("%d 毫秒时目标 HP=%d，人物 MP=%d，期望 HP=%d MP=%d",
+				tc.offset, mon.WAbil.HP, p.WAbil.MP, tc.hp, tc.mp)
+		}
+	}
+	p.ProcessMessage(SendMessage{Ident: protocol.CMHit, TargetID: protocol.CancelLockedMelee}, server)
+	p.processLockedMelee(server, start+30)
+	if mon.WAbil.HP != 40 {
+		t.Fatal("已取消锁定，怪物仍然受到伤害")
 	}
 }
 
@@ -374,6 +450,37 @@ func TestWideHitKeepsPrimaryDamage(t *testing.T) {
 	if front.WAbil.HP != 100 || diagonal.WAbil.HP != 183 || side.WAbil.HP != 183 {
 		t.Fatalf("108 攻击的半月主目标和溅射目标血量为 %d/%d/%d，期望 100/183/183",
 			front.WAbil.HP, diagonal.WAbil.HP, side.WAbil.HP)
+	}
+}
+
+// TestWideHitReportsDodge 验证半月正前和侧位闪避都会回包，且怪物不扣血。
+func TestWideHitReportsDodge(t *testing.T) {
+	server, _, players, clients := banWireFixture(t, 1)
+	p, client := players[0], clients[0]
+	p.WAbil.DC, p.HitPoint = 100, -1 // 固定为未命中，避免测试依赖随机数。
+	p.learnMagic(25, 0, '1')
+	p.UseItems[protocol.UWeapon] = &protocol.UserItem{}
+	front := placeMonster(p.envir, 2, p.CurrX+1, p.CurrY)
+	side := placeMonster(p.envir, 3, p.CurrX+1, p.CurrY+1)
+	for _, monster := range []*MonsterObject{front, side} {
+		monster.WAbil.HP, monster.WAbil.MaxHP = 100, 100
+	}
+	p.HandleHit(SendMessage{Ident: protocol.CMWideHit, Param1: 2}, server)
+	if msg, _ := client.recv(); msg.Ident != protocol.SMHealthSpellChanged {
+		t.Fatalf("应先同步半月技能消耗，收到 %s", protocol.MsgName(msg.Ident))
+	}
+	if frame, err := client.readFrame(time.Second); err != nil || len(frame) < 6 || string(frame[:6]) != "#+GOOD" {
+		t.Fatalf("应确认本次出刀，回包=%q，错误=%v", frame, err)
+	}
+	for _, monster := range []*MonsterObject{side, front} {
+		msg, body := client.recv()
+		wl, _ := protocol.DecodeMessageBodyWL([]byte(body))
+		if msg.Ident != protocol.SMStruck || msg.Recog != monster.ID || msg.Series != 0 || wl.LTag1 != p.ID {
+			t.Fatalf("怪物 %d 闪避回包错误，消息=%+v，攻击者=%d", monster.ID, msg, wl.LTag1)
+		}
+		if monster.WAbil.HP != 100 {
+			t.Fatalf("怪物 %d 闪避后 HP=%d，期望 100", monster.ID, monster.WAbil.HP)
+		}
 	}
 }
 

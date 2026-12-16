@@ -1,4 +1,4 @@
-// 本文件绘制当前地图全图及其展开入口。
+// 本文件处理当前地图全图的展开和绘制。
 package main
 
 import (
@@ -9,9 +9,6 @@ import (
 	"github.com/pyq0109/mirgo/internal/engine"
 	"github.com/pyq0109/mirgo/internal/mapformat"
 )
-
-// 全图按钮位于小地图左侧。
-var worldMapButton = image.Rect(ScreenWidth-244, 4, ScreenWidth-124, 28)
 
 // openWorldMap 展开当前地图，并停止地图面板背后的本地移动。
 func (s *PlayScene) openWorldMap() {
@@ -25,15 +22,6 @@ func (s *PlayScene) openWorldMap() {
 	s.tooltip.Clear()
 	if s.State.MinimapIndex < 0 && s.sendWantMinimap != nil {
 		s.sendWantMinimap()
-	}
-}
-
-// renderWorldMapButton 绘制点击入口和键盘快捷键。
-func (s *PlayScene) renderWorldMapButton(proj [16]float32) {
-	b := worldMapButton
-	s.gl.DrawQuadColor(float32(b.Min.X), float32(b.Min.Y), float32(b.Dx()), float32(b.Dy()), 0.17, 0.13, 0.08, 0.94, proj)
-	if s.text != nil {
-		s.text.DrawText("当前地图 [Tab]", float32(b.Min.X+12), float32(b.Min.Y+4), 1, 0.9, 0.66, 1, proj)
 	}
 }
 

@@ -537,6 +537,27 @@ func TestBaseHitSpeed(t *testing.T) {
 	}
 }
 
+// TestWindSetHitSpeed 验证狂风套三件的攻速叠加和耐久归零后的重算。
+func TestWindSetHitSpeed(t *testing.T) {
+	p := NewPlayObject(nil, "tester", 1)
+	p.ItemDB = &ItemDB{byIdx: map[int]*ItemDef{
+		144: {StdMode: 23, AC: 2},
+		146: {StdMode: 21, AC: 4},
+	}}
+	p.UseItems[protocol.UNecklace] = &protocol.UserItem{WIndex: 146, Dura: 8000}
+	p.UseItems[protocol.URingL] = &protocol.UserItem{WIndex: 144, Dura: 5000}
+	p.UseItems[protocol.URingR] = &protocol.UserItem{WIndex: 144, Dura: 5000}
+	p.RecalcAbilitys()
+	if p.HitSpeed != 13 {
+		t.Fatalf("狂风套总攻速为 %d，期望 13", p.HitSpeed)
+	}
+	p.UseItems[protocol.URingL].Dura = 0
+	p.RecalcAbilitys()
+	if p.HitSpeed != 11 {
+		t.Fatalf("一枚戒指耐久归零后总攻速为 %d，期望 11", p.HitSpeed)
+	}
+}
+
 // TestTeleportStones 验证三种传送石的落点、耐久结算和客户端切图回包。
 func TestTeleportStones(t *testing.T) {
 	cases := []struct {

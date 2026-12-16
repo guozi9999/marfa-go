@@ -22,13 +22,15 @@ const (
 )
 
 type npcSegment struct {
-	text string
-	tag  string // 非空 = 可点击链接, 携带此值
+	text      string
+	tag       string // 非空 = 可点击链接, 携带此值
+	pageDelta int    // 本地翻页方向
 }
 
 type npcClickPoint struct {
 	x, y, w, h int
 	tag        string
+	pageDelta  int
 }
 
 // parseNpcDialog 解析 SMMerchantSay 消息体 (Delphi 标签语法:
@@ -39,7 +41,7 @@ func (s *PlayScene) parseNpcDialog(body string) {
 	s.npcClicks = nil
 	s.npcSelectTag = ""
 	s.npcLastClickTag = ""
-	s.npcScrollOffset = 0
+	s.npcPage = 0
 	maxWidth := s.hudNpc.Width - 2*npcTextX
 	measure := func(value string) int { return utf8.RuneCountInString(value) * 12 }
 	if s.text != nil {
@@ -86,7 +88,7 @@ func (s *PlayScene) parseNpcDialog(body string) {
 			}
 			segs = append(segs, npcSegment{text: display, tag: link})
 		}
-		// 同一份视觉行用于绘制、滚动和链接命中。拆开的链接保留原标签。
+		// 同一份视觉行用于绘制、分页和链接命中。拆开的链接保留原标签。
 		var row []npcSegment
 		var rowWidth int
 		for _, seg := range segs {
@@ -373,15 +375,19 @@ func (s *PlayScene) syncMerchantWindows() {
 	s.merchantWasOpen = open
 }
 
-// npcDialogRows 让恰好能用紧凑行距排完的对话显示在首屏，绘制和滚动共用行数。
-func npcDialogRows(height, lines int) (visible, step int) {
+// npcDialogPageLayout 按弹窗高度计算每页正文行数，长对话留一行给翻页按钮。
+func npcDialogPageLayout(height, lines int) (rows, pages, step int) {
 	const bottomPadding, linkHeight = 10, 14
 	available := height - npcTextY - bottomPadding
-	visible = max(1, available/npcLineH)
-	if resIdx == 0 && lines > visible && (lines-1)*(npcLineH-1)+linkHeight <= available {
-		return lines, npcLineH - 1
+	rows = max(1, available/npcLineH)
+	if lines <= rows {
+		return rows, 1, npcLineH
 	}
-	return visible, npcLineH
+	if (lines-1)*(npcLineH-1)+linkHeight <= available {
+		return lines, 1, npcLineH - 1
+	}
+	rows = max(1, rows-1)
+	return rows, (lines + rows - 1) / rows, npcLineH
 }
 
 // paintNpcDialog 渲染解析后的富文本及可点击链接
@@ -406,20 +412,32 @@ func (s *PlayScene) paintNpcDialog(c *UIControl, proj [16]float32) {
 		s.text.DrawTextOutline(name, float32(ax+npcTextX), float32(ay+10),
 			1, 1, 0, 1, 0, 0, 0, 1, proj)
 	}
-	// 滚动窗口：计算最大可见行数
-	maxVisible, lineStep := npcDialogRows(c.Height, len(s.npcLines))
-	start := s.npcScrollOffset
-	end := start + maxVisible
-	if end > len(s.npcLines) {
-		end = len(s.npcLines)
+	rows, pages, lineStep := npcDialogPageLayout(c.Height, len(s.npcLines))
+	start := s.npcPage * rows
+	page := s.npcLines[start:min(start+rows, len(s.npcLines))]
+	var nav []npcSegment
+	if s.npcPage > 0 {
+		nav = append(nav, npcSegment{text: "上一页", pageDelta: -1})
 	}
-	for i := start; i < end; i++ {
-		segs := s.npcLines[i]
-		row := i - start
+	if s.npcPage+1 < pages {
+		if len(nav) > 0 {
+			nav = append(nav, npcSegment{text: "    "})
+		}
+		nav = append(nav, npcSegment{text: "下一页", pageDelta: 1})
+	}
+	for row := 0; row <= len(page); row++ {
+		segs := nav
 		y := npcTextY + row*lineStep
-		// 居中行：计算总宽度后偏移
 		x := npcTextX
-		if i < len(s.npcLineCentered) && s.npcLineCentered[i] {
+		centered := false
+		if row < len(page) {
+			segs = page[row]
+			i := start + row
+			centered = i < len(s.npcLineCentered) && s.npcLineCentered[i]
+		} else {
+			y = npcTextY + rows*lineStep
+		}
+		if centered {
 			totalW := 0
 			for _, seg := range segs {
 				totalW += s.text.MeasureText(seg.text)
@@ -431,9 +449,9 @@ func (s *PlayScene) paintNpcDialog(c *UIControl, proj [16]float32) {
 		}
 		for _, seg := range segs {
 			w := s.text.MeasureText(seg.text)
-			if seg.tag != "" {
+			if seg.tag != "" || seg.pageDelta != 0 {
 				r, g, b := 1.0, 1.0, 0.0
-				if s.npcSelectTag == seg.tag {
+				if seg.tag != "" && s.npcSelectTag == seg.tag {
 					r, g, b = 1.0, 0.0, 0.0 // 按下链接, clRed (FState:4864-4865)
 				}
 				s.text.DrawTextOutline(seg.text, float32(ax+x), float32(ay+y),
@@ -442,7 +460,7 @@ func (s *PlayScene) paintNpcDialog(c *UIControl, proj [16]float32) {
 				s.gl.DrawQuadColor(float32(ax+x), float32(ay+y+13), float32(w), 1,
 					float32(r), float32(g), float32(b), 1, proj)
 				s.npcClicks = append(s.npcClicks, npcClickPoint{
-					x: ax + x, y: ay + y, w: w, h: 14, tag: seg.tag,
+					x: ax + x, y: ay + y, w: w, h: 14, tag: seg.tag, pageDelta: seg.pageDelta,
 				})
 			} else {
 				s.text.DrawTextOutline(seg.text, float32(ax+x), float32(ay+y),
@@ -466,6 +484,11 @@ func (s *PlayScene) npcClick(x, y int) {
 		}
 		// 链接有自己的防连点，后续按下仍需走普通点击路由。
 		s.lastPressTick = 0
+		if cp.pageDelta != 0 {
+			s.npcPage += cp.pageDelta
+			s.npcClicks = nil
+			return
+		}
 		// 只过滤当前对话中连续点击同一选项。新对话会清空上次点击的标签。
 		now := time.Now()
 		if cp.tag == s.npcLastClickTag && now.Sub(s.npcLastClickAt) < 300*time.Millisecond {
@@ -891,5 +914,6 @@ func (s *PlayScene) clearMerchantState() {
 	s.State.ShopDetailMode = false
 	s.State.ShopDetailTop = 0
 	s.npcLines = nil
+	s.npcPage = 0
 	s.npcClicks = nil
 }

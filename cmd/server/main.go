@@ -58,6 +58,8 @@ func loadNoticeText(configDir string) string {
 func main() {
 	configDir := flag.String("config", "serverconfig", "Path to serverconfig directory")
 	mapDir := flag.String("maps", "asset/server/Map", "Path to map directory")
+	spawnEditor := flag.Bool("spawn-editor", false, "Open the local monster spawn configuration server on 127.0.0.1:7071")
+	adminPanel := flag.Bool("admin-panel", false, "Enable the local game administration panel on 127.0.0.1:7071")
 	flag.Parse()
 
 	// 从 serverconfig 目录加载配置
@@ -65,6 +67,13 @@ func main() {
 	if err != nil {
 		log.Logf(log.LevelError, "Server", "failed to load config: %v", err)
 		os.Exit(1)
+	}
+	if *spawnEditor {
+		if err := serveSpawnEditor(*configDir, config.GetMonGenRate()); err != nil {
+			log.Logf(log.LevelError, "SpawnEditor", "%v", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// 解析 GM 命令名与权限（commands.names/permissions，Command.ini 转译）。
@@ -403,6 +412,8 @@ func main() {
 				CreditPoint     int             `json:"creditPoint"`
 				ReNewLevel      int             `json:"reNewLevel"`
 				AttackMode      int             `json:"attackMode"`
+				LongHitDisabled bool            `json:"longHitDisabled,omitempty"`
+				WideHitDisabled bool            `json:"wideHitDisabled,omitempty"`
 				AllowGroup      bool            `json:"allowGroup"`
 				HungerStatus    int             `json:"hungerStatus"`
 				ExpScrollRate   int             `json:"expScrollRate,omitempty"`
@@ -428,6 +439,8 @@ func main() {
 				player.CreditPoint = meta.CreditPoint
 				player.ReNewLevel = meta.ReNewLevel
 				player.AttackMode = byte(meta.AttackMode)
+				player.longHitDisabled = meta.LongHitDisabled
+				player.wideHitDisabled = meta.WideHitDisabled
 				player.AllowGroup = meta.AllowGroup
 				player.HungerStatus = meta.HungerStatus
 				if meta.ExpScrollRate > 100 && meta.ExpScrollMillis > 0 {
@@ -511,6 +524,7 @@ func main() {
 
 		// 发送能力属性
 		player.SendAbility(server)
+		config.sendPlayerActionSpeed(server, session.ID)
 
 		// 物品定义数据库（客户端需要 Name/Looks/StdMode 用于图标、
 		// 提示、拖拽规则）——每次登录发送一次。
@@ -564,6 +578,17 @@ func main() {
 		}
 	})
 
+	var adminActions chan adminJob
+	if *adminPanel {
+		adminActions = make(chan adminJob)
+		listener, err := startAdminPanel(*configDir, config.GetMonGenRate(), adminActions)
+		if err != nil {
+			log.Logf(log.LevelError, "AdminPanel", "启动失败：%v", err)
+			os.Exit(1)
+		}
+		defer listener.Close()
+	}
+
 	if err := server.Start(); err != nil {
 		log.Logf(log.LevelError, "Server", "failed to start server: %v", err)
 		os.Exit(1)
@@ -571,6 +596,9 @@ func main() {
 
 	ticker := time.NewTicker(time.Duration(config.GetTickInterval()) * time.Millisecond)
 	defer ticker.Stop()
+	meleePollMillis := min(lockedMeleeInterval, config.playerLockedMeleeInterval())
+	meleeTicker := time.NewTicker(time.Duration(meleePollMillis) * time.Millisecond)
+	defer meleeTicker.Stop()
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
@@ -582,6 +610,17 @@ func main() {
 	lastOnlineMsg := int64(0)
 	for {
 		select {
+		case job := <-adminActions:
+			job.run(userEngine, server)
+			if interval := min(lockedMeleeInterval, config.playerLockedMeleeInterval()); interval != meleePollMillis {
+				meleePollMillis = interval
+				meleeTicker.Reset(time.Duration(interval) * time.Millisecond)
+			}
+		case tick := <-meleeTicker.C:
+			for _, player := range userEngine.allPlayers() {
+				player.processMessages(server)
+				player.processLockedMelee(server, tick.UnixMilli())
+			}
 		case <-ticker.C:
 			tickCount++
 			now := time.Now().UnixMilli()
@@ -1109,11 +1148,11 @@ func handleGameMessage(server *netserver.TCPServer, session *netserver.Session, 
 	case protocol.CMRun:
 		player.SendMsg(protocol.CMRun, int(msg.Param), 0, 0, "")
 	case protocol.CMHit, protocol.CMHeavyHit, protocol.CMBigHit, protocol.CMPowerHit, protocol.CMLongHit, protocol.CMWideHit, protocol.CMFireHit, protocol.CMCrsHit, protocol.CMTwinHit:
-		player.SendMsg(int(msg.Ident), int(msg.Param), int(msg.Tag), int(msg.Series), "")
+		player.enqueueMessage(SendMessage{Ident: int(msg.Ident), Param1: int(msg.Param), TargetID: msg.Recog})
 	case protocol.CMSpell:
 		player.enqueueMessage(SendMessage{
 			Ident: protocol.CMSpell, Param1: int(msg.Param), Param2: int(msg.Tag), Param3: int(msg.Series),
-			TargetID: msg.Recog, Msg: body,
+			TargetID: msg.Recog, Msg: body, SpellRequestTick: time.Now().UnixMilli(),
 		})
 	case protocol.CMSay:
 		player.SendMsg(protocol.CMSay, 0, 0, 0, body)
@@ -1335,6 +1374,8 @@ func saveCharacterData(db *storage.Database, player *PlayObject) {
 		CreditPoint     int             `json:"creditPoint"`
 		ReNewLevel      int             `json:"reNewLevel"`
 		AttackMode      int             `json:"attackMode"`
+		LongHitDisabled bool            `json:"longHitDisabled,omitempty"`
+		WideHitDisabled bool            `json:"wideHitDisabled,omitempty"`
 		AllowGroup      bool            `json:"allowGroup"`
 		HungerStatus    int             `json:"hungerStatus"`
 		ExpScrollRate   int             `json:"expScrollRate,omitempty"`
@@ -1358,6 +1399,8 @@ func saveCharacterData(db *storage.Database, player *PlayObject) {
 		CreditPoint:     player.CreditPoint,
 		ReNewLevel:      player.ReNewLevel,
 		AttackMode:      int(player.AttackMode),
+		LongHitDisabled: player.longHitDisabled,
+		WideHitDisabled: player.wideHitDisabled,
 		AllowGroup:      player.AllowGroup,
 		HungerStatus:    player.HungerStatus,
 		StoragePassword: player.StoragePassword,

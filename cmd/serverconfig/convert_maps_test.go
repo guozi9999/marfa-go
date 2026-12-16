@@ -59,6 +59,7 @@ func TestConvertMapRoutes(t *testing.T) {
 		{"12", 326, 473, "11", 351, 239},
 		{"0157", 20, 15, "D501", 166, 216},
 	}
+	want = append(want, expansionConfig.Routes...)
 	if len(got.Routes) != len(want) {
 		t.Fatalf("路线数量 %d，期望 %d", len(got.Routes), len(want))
 	}

@@ -1,3 +1,4 @@
+// 本文件实现 GM 传送与人员管理命令。
 package main
 
 import (
@@ -6,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
 // GM 命令——传送与人员管理族。
@@ -314,7 +316,7 @@ func (p *PlayObject) cmdKill(server *netserver.TCPServer, params []string) bool 
 			return true
 		}
 		if target.MapName == p.MapName {
-			p.applyDamage(server, target.BaseObject, gmLethalDamage(target.BaseObject), p.Dir, false)
+			p.applyDamage(server, target.BaseObject, gmLethalDamage(target.BaseObject), protocol.StruckPhysical)
 		} else {
 			// applyDamage 的死亡广播/结算基于攻击者所在地图，
 			// 跨图目标按目标自身地图执行同款结算。
@@ -336,7 +338,7 @@ func (p *PlayObject) cmdKill(server *netserver.TCPServer, params []string) bool 
 		p.sysMsg(server, "命令使用方法不正确，必须与角色面对面站好！！！")
 		return true
 	}
-	p.applyDamage(server, base, gmLethalDamage(base), p.Dir, false)
+	p.applyDamage(server, base, gmLethalDamage(base), protocol.StruckPhysical)
 	return true
 }
 

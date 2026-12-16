@@ -1,8 +1,11 @@
+// 本文件定义游戏对象共有的状态、消息和移动行为。
 package main
 
 import (
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
@@ -99,6 +102,7 @@ type BaseObject struct {
 	Death         bool
 	Ghost         bool
 	Hidden        bool
+	StoneMode     bool // 怪物伏击时的雕像状态（m_boStoneMode）。
 
 	// 头顶血条显示（Delphi m_boShowHP，心灵启示开启，
 	// ObjBase.pas:3595-3612、4029-4032）
@@ -135,14 +139,15 @@ func (o *BaseObject) self() interface{} {
 }
 
 type SendMessage struct {
-	Ident    int
-	Param1   int
-	Param2   int
-	Param3   int
-	Dir      int
-	SourceID int32
-	TargetID int32 // 客户端指定的施法目标
-	Msg      string
+	Ident            int
+	Param1           int
+	Param2           int
+	Param3           int
+	Dir              int
+	SourceID         int32
+	TargetID         int32 // 客户端指定的施法目标
+	SpellRequestTick int64 // 服务端接收施法请求的时间，用于判定连放间隔。
+	Msg              string
 	// Delphi dwDeliveryTime/boLateDelivery（ObjBase.pas:788,41）：
 	// 延迟重投消息到期才出队，LateDelivery 标记跳过速度/硬直复查。
 	DeliveryTime int64
@@ -156,6 +161,14 @@ func NewBaseObject(name string, id int32) *BaseObject {
 		ID:        id,
 		ViewRange: viewRange,
 	}
+}
+
+// displayName 隐藏怪物名字末尾的数字，配置查找仍使用原名。
+func (o *BaseObject) displayName() string {
+	if _, ok := o.self().(*MonsterObject); ok {
+		return strings.TrimRightFunc(o.Name, unicode.IsDigit)
+	}
+	return o.Name
 }
 
 // SendMsg 向对象的消息队列添加一条消息。

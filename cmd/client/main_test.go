@@ -1,11 +1,34 @@
+// 本文件验证客户端消息解析和角色动作。
 package main
 
 import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/pyq0109/mirgo/internal/engine"
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
+
+// TestPlayerActionSpeedMessage 验证已登录角色收到服务器更改的动作速度。
+func TestPlayerActionSpeedMessage(t *testing.T) {
+	state := NewGameState()
+	actor := NewActor(1, 5, 5, 2)
+	actor.Type, actor.IsSelf = ActorHuman, true
+	state.MySelf = actor
+	handler := &NetHandler{playScene: &PlayScene{State: state}}
+	msg := protocol.MakeDefaultMsg(protocol.SMPlayerActionSpeed, 200, 150, 40, 5)
+	handler.handleMessage(msg, "", "", nil)
+	if actor.moveSpeed != 200 || actor.attackSpeed != 150 || state.magicInterval != 40 || state.taoistInterval != 5 {
+		t.Fatal("客户端没有将服务端倍率应用到当前角色")
+	}
+	actor.CurrentAction = protocol.SMRun
+	actor.StartFrame, actor.EndFrame, actor.CurrentFrame = 1, 6, 1
+	actor.LastFrameTick = 1000
+	actor.movePlayer(1250)
+	if actor.CurrentAction != 0 {
+		t.Fatal("200% 移速下，五个移动间隔应在 250ms 内完成")
+	}
+}
 
 // ============================================================================
 // 消息解析测试
@@ -598,6 +621,128 @@ func TestHitEffectLifecycle(t *testing.T) {
 	if b.HitEffectNumber != 0 || b.CurrentAction != 0 {
 		t.Errorf("攻击动画结束后 HitEffectNumber=%d CurrentAction=%d, want 0/0（特效残留）",
 			b.HitEffectNumber, b.CurrentAction)
+	}
+}
+
+// TestPlayerStruckKeepsAction 验证人物受击会更新伤害反馈，同时保留移动动作和本地预测。
+func TestPlayerStruckKeepsAction(t *testing.T) {
+	h := &NetHandler{playScene: NewPlayScene(nil, &engine.ResourceManager{}, "")}
+	a := NewActor(2, 15, 15, 2)
+	a.IsSelf = true
+	h.playScene.State.MySelf = a
+	h.playScene.State.Actors.Add(a)
+	monster := NewActor(3, 14, 15, 2)
+	monster.Type = ActorMonster
+	h.playScene.State.Actors.Add(monster)
+	body := string(protocol.EncodeMessageBodyWL(&protocol.MessageBodyWL{LTag1: monster.RecogID}))
+	a.CurrentAction = protocol.SMRun
+	a.SendMsg(protocol.CMWalk, 16, 15, 2, 0, 0)
+
+	h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMStruck, a.RecogID, 80, 100, 20), body, "")
+	if a.CurrentAction != protocol.SMRun || a.MsgCount() != 1 {
+		t.Fatalf("受击改变了当前动作或预测队列，动作=%d，队列长度=%d", a.CurrentAction, a.MsgCount())
+	}
+	if msg, _ := a.GetMessage(); msg.Ident != protocol.CMWalk {
+		t.Fatalf("受击替换了预测动作，队首消息=%d", msg.Ident)
+	}
+	if a.HP != 80 || h.playScene.State.HP != 80 || len(h.playScene.floatingTexts) != 1 {
+		t.Fatalf("受击反馈有误，头顶血量=%d，状态栏血量=%d，飘字数=%d",
+			a.HP, h.playScene.State.HP, len(h.playScene.floatingTexts))
+	}
+	a.CurrentAction = 0
+	h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMStruck, a.RecogID, 60, 100, 20), body, "")
+	if !a.IsIdle() {
+		t.Fatal("空闲人物受击后应立即接受操作")
+	}
+}
+
+// TestMeleeImpactTiming 验证血量及时更新，命中表现随本地挥刀帧触发。
+func TestMeleeImpactTiming(t *testing.T) {
+	ps := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	h := &NetHandler{playScene: ps}
+	my := NewActor(1, 15, 15, 2)
+	my.IsSelf = true
+	ps.State.MySelf = my
+	ps.State.Actors.Add(my)
+	monster := NewActor(2, 16, 15, 6)
+	monster.Type = ActorMonster
+	ps.State.Actors.Add(monster)
+	my.ReadyAction(ActorMsg{Ident: protocol.CMLongHit, X: 15, Y: 15, Dir: 2})
+
+	body := string(protocol.EncodeMessageBodyWL(&protocol.MessageBodyWL{LTag1: my.RecogID, LTag2: protocol.StruckMelee}))
+	h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMStruck, monster.RecogID, 75, 100, 25), body, "")
+	ps.Update(0)
+	if monster.HP != 75 || len(ps.floatingTexts) != 0 || monster.MsgCount() != 0 {
+		t.Fatal("首帧应同步 HP，飘字应等待命中帧")
+	}
+	my.CurrentFrame = my.StartFrame + meleeImpactFrame
+	ps.Update(0)
+	if len(ps.floatingTexts) != 1 || ps.floatingTexts[0].Text != "25" || monster.MsgCount() != 0 {
+		t.Fatal("刺杀命中帧应显示伤害飘字，怪物动作队列应保持为空")
+	}
+	ps.Update(0)
+	if len(ps.floatingTexts) != 1 {
+		t.Fatal("同一击的反馈应只触发一次")
+	}
+}
+
+// TestMeleeDodgeFeedback 验证闪避跟随出刀帧显示，且不会修改目标血量和动作。
+func TestMeleeDodgeFeedback(t *testing.T) {
+	ps := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	h := &NetHandler{playScene: ps}
+	my := NewActor(1, 15, 15, 2)
+	ps.State.MySelf = my
+	ps.State.Actors.Add(my)
+	monster := NewActor(2, 16, 15, 6)
+	monster.Type, monster.HP, monster.MaxHP = ActorMonster, 85, 100
+	ps.State.Actors.Add(monster)
+	my.ReadyAction(ActorMsg{Ident: protocol.CMWideHit, X: 15, Y: 15, Dir: 2})
+	body := string(protocol.EncodeMessageBodyWL(&protocol.MessageBodyWL{LTag1: my.RecogID}))
+	h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMStruck, monster.RecogID, 75, 100, 0), body, "")
+	if len(ps.floatingTexts) != 0 {
+		t.Fatal("挥刀未到命中帧时不应显示闪避")
+	}
+	my.CurrentFrame = my.StartFrame + meleeImpactFrame
+	ps.Update(0)
+	if monster.HP != 85 || monster.MsgCount() != 0 || len(ps.floatingTexts) != 1 || ps.floatingTexts[0].Text != "闪避" {
+		t.Fatal("应仅显示闪避，保持原有的血量和动作")
+	}
+}
+
+// TestMeleeFramesKeepTime 验证渲染帧间隔不会逐帧拖慢半月动画。
+func TestMeleeFramesKeepTime(t *testing.T) {
+	my := NewActor(1, 15, 15, 2)
+	my.IsSelf = true
+	const start = 1000
+	my.ReadyAction(ActorMsg{Ident: protocol.CMWideHit, X: 15, Y: 15, Dir: 2, MoveStart: start})
+	for now := int64(start + 16); now < start+176; now += 16 {
+		my.Run(now)
+	}
+	if !my.windingUpMelee() {
+		t.Fatal("动画提前到达半月命中帧")
+	}
+	my.Run(start + 176)
+	if my.windingUpMelee() || my.CurrentFrame-my.StartFrame != meleeImpactFrame {
+		t.Fatal("半月第二帧应在约 170ms 到达")
+	}
+	for now := int64(start + 192); now <= start+512; now += 16 {
+		my.Run(now)
+	}
+	if !my.IsIdle() {
+		t.Fatal("六帧半月动画应在约 510ms 完成")
+	}
+}
+
+// TestAttackFailureKeepsPosition 验证攻击被拒绝时不触发移动回滚。
+func TestAttackFailureKeepsPosition(t *testing.T) {
+	ps := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	h := &NetHandler{playScene: ps}
+	my := NewActor(1, 15, 15, 2)
+	ps.State.MySelf = my
+	my.ReadyAction(ActorMsg{Ident: protocol.CMHit, X: 15, Y: 15, Dir: 4})
+	h.handleControlMsg("+FAIL/1")
+	if my.CurrentAction != protocol.SMHit || my.Dir != 4 || !ps.ServerAcceptNextAction() {
+		t.Fatal("攻击失败不应引起动作中断、位置回滚或输入暂停")
 	}
 }
 

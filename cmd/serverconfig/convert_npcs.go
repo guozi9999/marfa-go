@@ -58,6 +58,9 @@ func ConvertNPCs(inputDir, outputDir string) error {
 	if err := copyNpcScripts(envirDir, outputDir, "Npc_def", "npc_scripts"); err != nil {
 		return fmt.Errorf("copying Npc_def: %w", err)
 	}
+	if err := writeAncientTeleportScripts(filepath.Join(outputDir, "npcs", "npc_scripts")); err != nil {
+		return err
+	}
 
 	// Copy MapQuest_def/*.txt
 	if err := copyNpcScripts(envirDir, outputDir, "MapQuest_def", "map_quest_scripts"); err != nil {
@@ -67,13 +70,21 @@ func ConvertNPCs(inputDir, outputDir string) error {
 	return nil
 }
 
-// fixVeteranTeleports 将原版老兵的跨城旧坐标改为目的城市传送员的落点。
+// fixVeteranTeleports 修正老兵的跨城落点，并为免费商店传送指定室内入口坐标。
 func fixVeteranTeleports(dir string) error {
 	for file, replacements := range map[string]map[string]string{
 		"9Bsender-0.txt": {
+			"map 0106":           "mapmove 0106 21 11",
+			"map 0103":           "mapmove 0103 17 24",
+			"map 0105":           "mapmove 0105 20 12",
 			"mapmove 11 136 368": "mapmove 11 AUTO 2000",
 			"mapmove 0 667 90":   "mapmove 2 AUTO 1000",
 			"mapmove 4 240 200":  "mapmove 4 AUTO 2000",
+		},
+		"9Msender-3.txt": {
+			"map 0149": "mapmove 0149 17 25",
+			"map 0159": "mapmove 0159 5 16",
+			"map 0158": "mapmove 0158 22 12",
 		},
 		"9dsender-4.txt":  {"map 0": "mapmove 0 AUTO 2000"},
 		"9nsender-11.txt": {"map 0": "mapmove 0 AUTO 2000"},

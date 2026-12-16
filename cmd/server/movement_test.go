@@ -82,7 +82,8 @@ func TestRushKillsPushedMonster(t *testing.T) {
 	mon := placeMonster(env, 2, 6, 5)
 	mon.WAbil.HP, mon.WAbil.MaxHP, mon.Exp = 1, 100, 1
 	p.ProcessMessage(SendMessage{Ident: protocol.CMSpell, Param1: 27, Param2: 0, Param3: 0}, server)
-	if p.CurrX != 6 || mon.CurrX != 7 || !mon.Death || mon.DeathTick == 0 || mon.WAbil.HP != 0 || p.WAbil.Exp != 1 {
+	if p.CurrX != 6 || mon.CurrX != 7 || !mon.Death || mon.DeathTick == 0 || mon.WAbil.HP != 0 ||
+		p.WAbil.Level != 2 || p.WAbil.Exp != 0 {
 		t.Fatalf("冲撞后玩家 X=%d，怪物 X=%d、生命=%d、死亡=%t、死亡时间=%d，经验=%d", p.CurrX, mon.CurrX, mon.WAbil.HP, mon.Death, mon.DeathTick, p.WAbil.Exp)
 	}
 }

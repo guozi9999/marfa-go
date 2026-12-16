@@ -1,4 +1,5 @@
 // 处理怪物状态、移动、攻击和玩家宠物跟随。
+// 本文件实现怪物对象、战斗行为与运行状态。
 package main
 
 import (
@@ -11,6 +12,9 @@ import (
 
 const LA_UNDEAD = 1
 
+// monsterDamageMultiplier 用于怪物攻击的直接伤害和绿毒伤害。
+const monsterDamageMultiplier = 2
+
 type MonsterObject struct {
 	*BaseObject
 	Race        byte
@@ -21,7 +25,8 @@ type MonsterObject struct {
 	AttackSpeed int64
 	Exp         int
 
-	AIBehavior int // 0=近战, 1=远程, 2=逃跑, 3=范围, 4=召唤, 5+=扩展
+	AIBehavior      int // 0=近战, 1=远程, 2=逃跑, 3=范围, 4=召唤, 5+=扩展
+	meleeDamageType int // 普攻的伤害类型，默认物理。
 
 	TargetID       int32
 	MasterID       int32 // 所属召唤者怪物 ID（0 = 野生）
@@ -38,8 +43,7 @@ type MonsterObject struct {
 	MeatQuality  int
 	BodyLeathery int  // 坚韧度：每次挖肉扣 5~20，耗尽出货（ObjBase.pas:17478-17495）
 	Skeleton     bool // m_boSkeleton：已被剔成骨架（ObjBase.pas:17486）
-	// 尸体内的掉落物（Delphi 动物的 m_ItemList，刷怪时 roll，
-	// UsrEngn.pas:1536-1605）；动物死亡不散落，挖肉皮量耗尽时入玩家背包。
+	// 动物死亡时结算的物品，挖肉皮量耗尽时入玩家背包。
 	CorpseItems []*protocol.UserItem
 
 	LastHiterID   int32
@@ -66,7 +70,6 @@ type MonsterObject struct {
 	lastThinkTick int64
 
 	FixedHide      bool  // 潜地状态（m_boFixedHideMode）
-	StoneMode      bool  // 石化伏击状态（m_boStoneMode）
 	StickMode      bool  // 固定模式（m_boStickMode，不可移动）
 	Animal         bool  // 动物标志（m_boAnimal）
 	spawnTick      int64 // 出生时间（自爆计时用）
@@ -285,7 +288,8 @@ func (o *MonsterObject) Feature() int32 {
 	return protocol.MakeMonsterFeature(o.RaceImg, 0, o.Appr)
 }
 
-func (o *MonsterObject) OnStruck(attackerID int32, now int64, userEngine *UserEngine) {
+// OnStruck 记录攻击者并尝试切换目标，按命中类型决定是否推迟攻击。
+func (o *MonsterObject) OnStruck(attackerID int32, now int64, userEngine *UserEngine, delayAttack bool) {
 	// Delphi TSoccerBall.Struck（ObjMon2.pas:359-366）：足球被踢沿攻击者朝向滚动，不记仇不索敌
 	if o.AIBehavior == AISoccerBall {
 		o.kickSoccerBall(attackerID, userEngine)
@@ -303,13 +307,13 @@ func (o *MonsterObject) OnStruck(attackerID int32, now int64, userEngine *UserEn
 		penaltyMin = cfg.GetStruckPenaltyMin()
 		targetSwitchChance = cfg.GetTargetSwitchChance()
 	}
-	penalty := int64(penaltyBase)
-	if lvl := int64(o.WAbil.Level) * 4; lvl < int64(penaltyLevel) {
-		penalty = int64(penaltyBase) - lvl
-	} else {
-		penalty = int64(penaltyMin)
+	if delayAttack {
+		penalty := penaltyMin
+		if lvl := int(o.WAbil.Level) * 4; lvl < penaltyLevel {
+			penalty = penaltyBase - lvl
+		}
+		o.HitTick += int64(penalty)
 	}
-	o.HitTick += penalty
 	// Delphi: 无目标 OR 当前目标相邻 OR 1/6随机 → 切换目标
 	switchTarget := o.TargetID == 0 || rand.Intn(targetSwitchChance) == 0
 	if !switchTarget && o.TargetID != 0 && userEngine != nil {
@@ -409,15 +413,9 @@ func (o *MonsterObject) Run(server *netserver.TCPServer, now int64, userEngine *
 		return
 	}
 
-	// Delphi: m_boStoneMode 石化伏击（TScultureMonster）
-	// 石化中只搜索目标，检测到玩家后解除石化
+	// 石化伏击期间只检查唤醒条件，解封后再进入常规索敌。
 	if o.StoneMode {
-		o.searchTarget(now, userEngine)
-		if o.TargetID != 0 {
-			o.StoneMode = false
-			o.SendRefMsg(RM_TURN, o.Dir, o.CurrX, o.CurrY, o.Name)
-			log.Logf(log.LevelInfo, "Monster", "%s released from petrification", o.Name)
-		}
+		o.checkStoneAwakening()
 		return
 	}
 
@@ -718,14 +716,16 @@ func (o *MonsterObject) calcMonsterDamage(target *BaseObject) int {
 	return damage
 }
 
-// calcMonsterMagicDamage — Delphi GetMagStruckDamage (ObjBase.pas:22441)：
-// DC 掷骰作为伤害源，目标 MAC 掷骰减伤（祖玛教主/蜈蚣王/触角神的魔法路径）。
+// calcMonsterMagicDamage 按魔御减伤。神兽普攻取魔法属性，原有怪物法术取攻击属性。
 func (o *MonsterObject) calcMonsterMagicDamage(target *BaseObject) int {
-	loDC := int(o.WAbil.DC & 0xFFFF)
-	hiDC := int(o.WAbil.DC >> 16)
-	attack := loDC
-	if hiDC > loDC {
-		attack = loDC + rand.Intn(hiDC-loDC+1)
+	power := o.WAbil.DC
+	if o.meleeDamageType == protocol.StruckMagic {
+		power = o.WAbil.MC
+	}
+	low, high := int(power&0xFFFF), int(power>>16)
+	attack := low
+	if high > low {
+		attack = low + rand.Intn(high-low+1)
 	}
 	if attack < 1 {
 		attack = 1
@@ -742,6 +742,14 @@ func (o *MonsterObject) calcMonsterMagicDamage(target *BaseObject) int {
 		damage = 1
 	}
 	return damage
+}
+
+// calcMeleeDamage 让玩家和怪物目标按同一种普攻类型结算减伤。
+func (o *MonsterObject) calcMeleeDamage(target *BaseObject) int {
+	if o.meleeDamageType == protocol.StruckMagic {
+		return o.calcMonsterMagicDamage(target)
+	}
+	return o.calcMonsterDamage(target)
 }
 
 // magicMeleeAttack — 相邻魔法近战（祖玛教主 Attack：DC 掷骰、魔法减伤路径）。
@@ -832,11 +840,12 @@ func (o *MonsterObject) applyMonsterDamageToPlayer(server *netserver.TCPServer, 
 	}
 	target.LastHiterID = o.ID
 	target.LastHiterTick = now
-	target.StruckTick = now
 	if o.AIBehavior == AILevelingSkeleton {
 		o.gainPetXP(damage / 10)
 	}
 
+	// 在攻防计算之后、护盾吸收之前放大本次伤害。
+	damage *= monsterDamageMultiplier
 	// Delphi: 魔法盾 1.5x MP 吸收 (ObjBase.pas:2455)
 	if target.StatusTimeArr[STATE_BUBBLEDEFENCE] > 0 || target.HasMagicShield {
 		mpCost := damage + damage/2
@@ -871,7 +880,7 @@ func (o *MonsterObject) applyMonsterDamageToPlayer(server *netserver.TCPServer, 
 	// Delphi 仅当伤害>0 才下发 SM_STRUCK（ObjBase.pas:5470）；
 	// 携带受击后 HP/MaxHP（ObjBase.pas:5508-5518）。
 	if damage > 0 && o.envir != nil {
-		o.envir.broadcastStruckMsg(target.BaseObject, target.ID, int(target.WAbil.HP), int(target.WAbil.MaxHP), damage, 0)
+		o.envir.broadcastStruckMsg(target.BaseObject, o.ID, int(target.WAbil.HP), int(target.WAbil.MaxHP), damage, o.meleeDamageType)
 		// 受击开启血条（Go 配置 showHPOnStruck，默认开启；
 		// Delphi 原版无此行为，仅心灵启示开启）。致死伤害不开。
 		if hp > 0 && o.engine != nil && o.engine.Config != nil && o.engine.Config.GetShowHPOnStruck() {
@@ -968,10 +977,38 @@ func (o *MonsterObject) meleeAttack(server *netserver.TCPServer, target *PlayObj
 		o.SendRefMsg(RM_HIT, o.Dir, o.CurrX, o.CurrY, "")
 		return
 	}
-	damage := o.calcMonsterDamage(target.BaseObject)
+	damage := o.calcMeleeDamage(target.BaseObject)
 	o.applyMonsterDamageToPlayer(server, target, damage, now)
 	o.FocusTick = now
 	o.SendRefMsg(RM_HIT, o.Dir, o.CurrX, o.CurrY, "")
+}
+
+// checkStoneAwakening 按 ObjMon.pas 的两格触发规则解封，普通石化怪唤醒七格内的同类。
+func (o *MonsterObject) checkStoneAwakening() {
+	if o.envir == nil {
+		return
+	}
+	for _, obj := range o.envir.GetRangeObjects(o.CurrX, o.CurrY, 2) {
+		p, ok := obj.(*PlayObject)
+		if !ok || p.Death || p.Ghost || p.AdminMode || p.ObMode || p.SuperManMode || (p.Hidden && o.CoolEye == 0) {
+			continue
+		}
+		o.meltStone()
+		if o.Race == 101 {
+			for _, nearby := range o.envir.GetRangeObjects(o.CurrX, o.CurrY, 7) {
+				if mon, ok := nearby.(*MonsterObject); ok && mon.Race == 101 && mon.StoneMode && !mon.Death && !mon.Ghost {
+					mon.meltStone()
+				}
+			}
+		}
+		return
+	}
+}
+
+// meltStone 清除伏击状态，并向视野内的玩家广播解封动作。
+func (o *MonsterObject) meltStone() {
+	o.StoneMode = false
+	o.envir.broadcastRefMsg(o.BaseObject, RM_DIGUP, o.ID, o.Dir, o.CurrX, o.CurrY)
 }
 
 func (o *MonsterObject) searchTarget(now int64, userEngine *UserEngine) {
@@ -1286,7 +1323,7 @@ func (o *MonsterObject) attackMonsterTarget(server *netserver.TCPServer, target 
 				spd = 1
 			}
 			if rand.Intn(spd) < o.HitPoint {
-				damage := o.calcMonsterDamage(target.BaseObject)
+				damage := o.calcMeleeDamage(target.BaseObject) * monsterDamageMultiplier
 				if int(target.WAbil.HP) <= damage {
 					target.WAbil.HP = 0
 				} else {
@@ -1294,7 +1331,7 @@ func (o *MonsterObject) attackMonsterTarget(server *netserver.TCPServer, target 
 				}
 				// Delphi: 物理被击动物肉质 -rand(300)（TAnimalObject.Struck，
 				// ObjBase.pas:2807-2811），怪物互殴同规则。
-				if damage > 0 && target.Animal {
+				if damage > 0 && target.Animal && o.meleeDamageType == protocol.StruckPhysical {
 					target.MeatQuality -= rand.Intn(300)
 					if target.MeatQuality < 0 {
 						target.MeatQuality = 0

@@ -1,3 +1,4 @@
+// 本文件定义并绘制怪物和地图物体的特化特效。
 package main
 
 // 特化怪物特效数据表（数据化方案，仿 magicEffectParams 模式）。
@@ -16,12 +17,12 @@ import (
 type EffectDirMode int
 
 const (
-	DirNone   EffectDirMode = iota // 帧索引无方向分量
-	Dir8x10                        // + dir*10（多数 8 方向特效）
-	Dir8x8                         // + dir*8（带刀卫士 AxeMon.pas:962-968）
-	Dir16x10                       // + fire16dir*10（僵尸1攻击指向目标 AxeMon.pas:970-982）
-	Dir10x4                        // + dir*4（魔龙教主死亡/黄泉教主）
-	Dir10x2                        // + dir*2（黄泉教主 STRUCK）
+	DirNone  EffectDirMode = iota // 帧索引无方向分量
+	Dir8x10                       // + dir*10（多数 8 方向特效）
+	Dir8x8                        // + dir*8（带刀卫士 AxeMon.pas:962-968）
+	Dir16x10                      // + fire16dir*10（僵尸1攻击指向目标 AxeMon.pas:970-982）
+	Dir10x4                       // + dir*4（魔龙教主死亡/黄泉教主）
+	Dir10x2                       // + dir*2（黄泉教主 STRUCK）
 )
 
 // WIL 文件选择特殊值；>=0 时为 resources.Mon 索引（Mon{N}.wil = Mon[N-1]）。
@@ -52,10 +53,10 @@ type ProjectileSpec struct {
 	RelFrame      int // 本体动画相对帧触发（2 或 4）
 	Wil           int
 	Base          int
-	FrameTime     int // 0=默认 50ms
-	CycleFrames   int // 飞行帧循环数（斧/虫 3 帧循环；0=不循环）
+	FrameTime     int  // 0=默认 50ms
+	CycleFrames   int  // 飞行帧循环数（斧/虫 3 帧循环；0=不循环）
 	ArrowDir      bool // 箭：帧索引用 Dir16（非 Dir16*10）
-	ExplosionBase int // 命中爆炸帧基址（0=无）
+	ExplosionBase int  // 命中爆炸帧基址（0=无）
 	GlobalTarget  bool
 }
 
@@ -96,6 +97,8 @@ type MonEffectSpec struct {
 	FlyAxeUsesCritical   bool // SM_FLYAXE 用 ActCritical（63）
 	LightingAttackShift  int  // SM_LIGHTING 用 ActAttack+偏移帧（63=+80）
 	HitUsesCritical      bool // SM_HIT 用 ActCritical（触龙神 33，HerbActor.pas:335-349）
+	StoneFrames          bool // ActDeath 存放石像和解封帧（AxeMon.pas:1178-1239）
+	StoneNoDir           bool // 石像定格和解封动画无方向偏移（AxeMon.pas:1178-1239）
 	// 物体类行为（HerbActor.pas）
 	DigUpUsesWalk   bool // SM_DIGUP 用 ActWalk 出现动画（食人花/矿石等 :155-166）
 	DigDownDeletes  bool // SM_DIGDOWN 用 ActDeath 且播完自删（:199-206）
@@ -109,8 +112,8 @@ type MonEffectSpec struct {
 	DoorTurnBehavior    bool // SM_TURN：dir<3 关闭破损帧 / dir>=3 开启定格（城门 :467-488）
 	TurnDirAdditive     bool // SM_TURN 帧索引用 +dir 而非 dir*(frame+skip)（城墙 :605-614）
 	BrokenOverlay       bool // 死亡时常驻碎片层（城墙 BrokenSurface 帧 8+dir :618-636）
-	Projectile      *ProjectileSpec
-	Cast            *CastSpec
+	Projectile          *ProjectileSpec
+	Cast                *CastSpec
 }
 
 // monEffectTable raceImg→特化规格。
@@ -134,14 +137,14 @@ var monEffectTable = map[int]*MonEffectSpec{
 	14: {DeathEffect: &EffectLayer{Wil: 2, Base: 340, SyncBody: true}},
 	15: {DeathEffect: &EffectLayer{Wil: 2, Base: 340, SyncBody: true},
 		Projectile: &ProjectileSpec{TriggerMsg: protocol.SMFlyAxe, RelFrame: 2, Wil: 2, Base: 447, CycleFrames: 3}}, // 飞斧 FLYOMAAXEBASE
-	16: {AttackEffect: &EffectLayer{Wil: 2, Base: 1444, DirMode: Dir8x10, SyncBody: true}},                       // 洞蛆喷气 KUDEGIGASBASE-1
-	17: {SuppressDraw: true},                                                                                      // TCatMon：特效不绘制
-	18: {DeathEffect: &EffectLayer{Wil: 2, Base: 2860, SyncBody: true}},                                          // 稻草人火焰
+	16: {AttackEffect: &EffectLayer{Wil: 2, Base: 1444, DirMode: Dir8x10, SyncBody: true}}, // 洞蛆喷气 KUDEGIGASBASE-1
+	17: {SuppressDraw: true},                                                               // TCatMon：特效不绘制
+	18: {DeathEffect: &EffectLayer{Wil: 2, Base: 2860, SyncBody: true}},                    // 稻草人火焰
 	19: {SuppressDraw: true},
-	20: {AttackEffect: &EffectLayer{Wil: 3, Base: 1800, DirMode: Dir8x10, SyncBody: true}, LightMin: 2}, // 火焰沃玛 COWMONFIREBASE
-	21: {AttackEffect: &EffectLayer{Wil: 3, Base: 1900, DirMode: Dir8x10, SyncBody: true}, LightMin: 2}, // 沃玛教主 COWMONLIGHTBASE
+	20: {AttackEffect: &EffectLayer{Wil: 3, Base: 1800, DirMode: Dir8x10, SyncBody: true}, LightMin: 2},               // 火焰沃玛 COWMONFIREBASE
+	21: {AttackEffect: &EffectLayer{Wil: 3, Base: 1900, DirMode: Dir8x10, SyncBody: true}, LightMin: 2},               // 沃玛教主 COWMONLIGHTBASE
 	22: {Projectile: &ProjectileSpec{TriggerMsg: protocol.SMFlyAxe, RelFrame: 2, Wil: 2, Base: 2967, CycleFrames: 3}}, // 暗黑战士荆棘 THORNBASE
-	24: {AttackEffect: &EffectLayer{Wil: 0, Base: 760, DirMode: Dir8x8, SyncBody: true}},                               // 带刀卫士 SUPERIORGUARDBASE
+	24: {AttackEffect: &EffectLayer{Wil: 0, Base: 760, DirMode: Dir8x8, SyncBody: true}},                              // 带刀卫士 SUPERIORGUARDBASE
 	30: {SuppressDraw: true},
 	31: {SuppressDraw: true},
 	32: {SuppressDraw: true},
@@ -152,10 +155,12 @@ var monEffectTable = map[int]*MonEffectSpec{
 		AttackEffect:         &EffectLayer{Wil: 4, Base: 350, DirMode: Dir16x10, SyncBody: true}, // ZOMBILIGHTINGBASE 指向目标
 		AttackEffectLighting: &EffectLayer{Wil: 4, Base: 350, DirMode: Dir16x10, SyncBody: true}},
 	45: {Projectile: &ProjectileSpec{TriggerMsg: protocol.SMFlyAxe, RelFrame: 4, Wil: WilEffect, Base: 272, FrameTime: 30, ArrowDir: true}}, // 弓箭手 ARCHERBASE2
-	49: {AttackEffect: &EffectLayer{Wil: 6, Base: 1680, DirMode: Dir8x10, FixedFrames: 9, SyncBody: true}},                                  // 祖玛教主 SCULPTUREFIREBASE 固定9帧
-	52: {AttackEffect: &EffectLayer{Wil: 3, Base: 3590, DirMode: Dir8x10, SyncBody: true}},                                                  // 楔蛾 MOTHPOISONGASBASE
-	53: {AttackEffect: &EffectLayer{Wil: 2, Base: 3590, DirMode: Dir8x10, SyncBody: true}},                                                  // 粪虫 DUNGPOISONGASBASE
-	55: {AttackEffect: &EffectLayer{Wil: 17, Base: 821, DirMode: Dir8x10, FixedFrames: 5, FrameTime: 100, SyncBody: false}},                 // 神兽 WARRIORELFFIREBASE+1（地图特效近似）
+	47: {StoneFrames: true},                                                                                                                 // 祖玛雕像和祖玛卫士的八方向石像
+	48: {StoneFrames: true, StoneNoDir: true},
+	49: {StoneFrames: true, StoneNoDir: true, AttackEffect: &EffectLayer{Wil: 6, Base: 1680, DirMode: Dir8x10, FixedFrames: 9, SyncBody: true}}, // 祖玛教主
+	52: {AttackEffect: &EffectLayer{Wil: 3, Base: 3590, DirMode: Dir8x10, SyncBody: true}},                                                      // 楔蛾 MOTHPOISONGASBASE
+	53: {AttackEffect: &EffectLayer{Wil: 2, Base: 3590, DirMode: Dir8x10, SyncBody: true}},                                                      // 粪虫 DUNGPOISONGASBASE
+	55: {AttackEffect: &EffectLayer{Wil: 17, Base: 821, DirMode: Dir8x10, FixedFrames: 5, FrameTime: 100, SyncBody: false}},                     // 神兽 WARRIORELFFIREBASE+1（地图特效近似）
 	60: {AttackEffectLighting: &EffectLayer{Wil: 18, Base: 430, DirMode: Dir8x10, SyncBody: true},
 		LightingUsesCritical: true}, // 虹魔蝎卫 SM_LIGHTING 用 ActCritical
 	61: {AttackEffect: &EffectLayer{Wil: 18, Base: 860, DirMode: Dir8x10, SyncBody: true}}, // 白野猪王
@@ -226,11 +231,11 @@ var monEffectTable = map[int]*MonEffectSpec{
 	13: {DigUpUsesWalk: true, DigDownDeletes: true, StandNoDir: true}, // 食人花 TKillingHerb
 	33: {AttackEffect: &EffectLayer{Wil: 14, Base: 100, FixedFrames: 10, FrameTime: 62, SyncBody: true, StartRel: 5},
 		HitUsesCritical: true, LockDir0: true, DigUpUsesWalk: true, DigDownDeletes: true}, // 触龙神
-	34: {LockDir0: true, DigUpUsesWalk: true, DigDownDeletes: true},                       // 赤月恶魔
-	35: {LockDir0: true, DigUpUsesWalk: true, DigDownDeletes: true},                       // 幻影蜘蛛
-	43: {StandNoDir: true, AllNoDir: true},                                                // 角蝇巢：所有动作无方向乘子（HerbActor.pas:238-292）
-	80: {DigUpUsesWalk: true, DigDownDeletes: true, StandNoDir: true},                     // 矿石 TMineMon
-	90: {LockDir0: true, BlendBody: true, FixedIdleFrames: true},                          // 龙身 TDragonBody
+	34: {LockDir0: true, DigUpUsesWalk: true, DigDownDeletes: true},   // 赤月恶魔
+	35: {LockDir0: true, DigUpUsesWalk: true, DigDownDeletes: true},   // 幻影蜘蛛
+	43: {StandNoDir: true, AllNoDir: true},                            // 角蝇巢：所有动作无方向乘子（HerbActor.pas:238-292）
+	80: {DigUpUsesWalk: true, DigDownDeletes: true, StandNoDir: true}, // 矿石 TMineMon
+	90: {LockDir0: true, BlendBody: true, FixedIdleFrames: true},      // 龙身 TDragonBody
 	// 城门/城墙（服务端 race 110/111，帧布局 Effect.wil nrace90 槽位）
 	98: {DeathEffect: &EffectLayer{Wil: WilEffect, Base: 240,
 		BaseByAppr: map[int]int{901: 224}, SyncBody: true}, // WALLLEFTBROKENEFFECTBASE=224/RIGHT=240
@@ -319,8 +324,8 @@ func (a *Actor) drawMonsterEffect(glState *engine.GLState, resources *engine.Res
 	if tex == 0 {
 		return
 	}
+	left, top, w, h := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height), 1)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-	glState.DrawQuad(tex, screenX+float32(img.HotX), screenY+float32(img.HotY),
-		float32(img.Width), float32(img.Height), proj)
+	glState.DrawQuad(tex, screenX+float32(left), screenY+float32(top), float32(w), float32(h), proj)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 }

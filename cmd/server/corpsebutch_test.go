@@ -1,3 +1,4 @@
+// 本文件验证怪物尸体、死亡掉落和挖肉行为。
 package main
 
 import (
@@ -184,6 +185,9 @@ func TestAnimalLootStaysInCorpse(t *testing.T) {
 	if !chicken.LootDropped || !scarecrow.LootDropped {
 		t.Fatal("死亡处理后 LootDropped 应置位")
 	}
+	if len(chicken.CorpseItems) != 1 || chicken.CorpseItems[0].WIndex != 57 {
+		t.Fatal("死亡处理应按掉落表填充尸体背包")
+	}
 	for _, gi := range env.GroundItems {
 		if gi.Name == "鸡肉" {
 			t.Fatal("鸡肉不应散落地面（应留尸体等挖肉）")
@@ -200,8 +204,7 @@ func TestAnimalLootStaysInCorpse(t *testing.T) {
 	}
 }
 
-// TestRollCorpseItems 刷怪时 roll 尸体背包（Delphi MonGetRandomItems，
-// UsrEngn.pas:1536-1605）：鸡 1/1 恰 1 件、耐久为 DuraMax 20%~100%、
+// TestRollCorpseItems 验证尸体掉落表：鸡 1/1 恰 1 件、耐久为 DuraMax 20%~100%、
 // 金币条目不入尸体、肉不做落地-2000 惩罚。
 func TestRollCorpseItems(t *testing.T) {
 	itemDB := newTestItemDB(
@@ -389,7 +392,7 @@ func TestMeatQualityDegradation(t *testing.T) {
 		mon.Animal = true
 		mon.MeatQuality = 5000
 		mon.WAbil.HP = 100
-		p.applyDamage(server, mon.BaseObject, 10, 0, false)
+		p.applyDamage(server, mon.BaseObject, 10, protocol.StruckPhysical)
 		loss := 5000 - mon.MeatQuality
 		if loss < 0 || loss >= 300 {
 			t.Errorf("物理肉质减量 = %d, want [0,300)", loss)
@@ -403,7 +406,7 @@ func TestMeatQualityDegradation(t *testing.T) {
 		mon.Animal = true
 		mon.MeatQuality = 5000
 		mon.WAbil.HP = 100
-		p.applyDamage(server, mon.BaseObject, 3, 0, true)
+		p.applyDamage(server, mon.BaseObject, 3, protocol.StruckMagic)
 		if mon.MeatQuality != 2000 {
 			t.Errorf("魔法后肉质 = %d, want 2000（5000-3*1000）", mon.MeatQuality)
 		}
@@ -416,7 +419,7 @@ func TestMeatQualityDegradation(t *testing.T) {
 		mon.Animal = true
 		mon.MeatQuality = 500
 		mon.WAbil.HP = 10000
-		p.applyDamage(server, mon.BaseObject, 3, 0, true)
+		p.applyDamage(server, mon.BaseObject, 3, protocol.StruckMagic)
 		if mon.MeatQuality != 0 {
 			t.Errorf("肉质应 clamp 到 0，实际 %d", mon.MeatQuality)
 		}
@@ -428,7 +431,7 @@ func TestMeatQualityDegradation(t *testing.T) {
 		mon := placeNamedMonster(env, "稻草人", 2, 83, 16, 15)
 		mon.MeatQuality = 5000
 		mon.WAbil.HP = 100
-		p.applyDamage(server, mon.BaseObject, 10, 0, false)
+		p.applyDamage(server, mon.BaseObject, 10, protocol.StruckPhysical)
 		if mon.MeatQuality != 5000 {
 			t.Fatal("非动物不应扣肉质")
 		}

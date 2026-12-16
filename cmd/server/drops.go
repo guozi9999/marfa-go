@@ -71,7 +71,7 @@ func createDropItem(itemDB *ItemDB, name string, nextItemID *int32, cfg *ServerC
 				}
 				// 命中时只生成属性或技能之一，符纸和毒粉属于消耗品。
 				chance := cfg.GetAddValueChance()
-				if chance > 0 && def.StdMode != 25 && getEquipSlot(def.StdMode) >= 0 && rand.Intn(chance) == 0 {
+				if chance > 0 && isMonsterDropEquipment(def) && rand.Intn(chance) == 0 {
 					ui.LootBonus = rollLootBonus(def, itemDB.lootSkillBonuses)
 				}
 				ui.MakeIndex = *nextItemID
@@ -79,6 +79,19 @@ func createDropItem(itemDB *ItemDB, name string, nextItemID *int32, cfg *ServerC
 		}
 	}
 	return looks, ui
+}
+
+// isMonsterDropEquipment 识别可穿戴的掉落装备，排除符纸和毒粉。
+func isMonsterDropEquipment(def *ItemDef) bool {
+	return def != nil && def.StdMode != 25 && getEquipSlot(def.StdMode) >= 0
+}
+
+// monsterDropWeight 返回 1/N 判定的命中格数，装备应用配置倍率，最高为必掉。
+func monsterDropWeight(entry DropEntry, itemDB *ItemDB, multiplier int) int {
+	if entry.Gold == 0 && itemDB != nil && isMonsterDropEquipment(itemDB.GetByName(entry.ItemName)) {
+		return min(multiplier, entry.Chance)
+	}
+	return min(1, entry.Chance)
 }
 
 // rollLootBonus 先等概率选择属性或技能，再从对应候选项抽取。
@@ -161,8 +174,9 @@ func (m *MonsterObject) DropLootWithTable(envir *Environment, nextItemID *int32,
 
 	if dt != nil {
 		drops := dt.GetDrops(m.Name)
+		multiplier := cfg.getGameplayRates().DropMultiplier
 		for _, entry := range drops {
-			if entry.Chance > 0 && rand.Intn(entry.Chance) == 0 {
+			if entry.Chance > 0 && rand.Intn(entry.Chance) < monsterDropWeight(entry, itemDB, multiplier) {
 				if entry.Gold > 0 {
 					gold := entry.Gold
 					if entry.Count > entry.Gold {

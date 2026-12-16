@@ -1,4 +1,4 @@
-// 本文件验证书店的技能书库存与商店入口的移动行为。
+// 本文件验证商店的库存、购买和入口移动行为。
 package main
 
 import (
@@ -78,6 +78,64 @@ func TestBookstoreStocksImplementedSkillBooks(t *testing.T) {
 }
 
 // TestShopDoorAndRunRoute 验证开门命中请求的门组，并在跑过入口时切图。
+// TestPharmacyAndGeneralStorePurchases 验证新品可购买，且原脚本库存不会被重复添加。
+func TestPharmacyAndGeneralStorePurchases(t *testing.T) {
+	itemDB := newTestItemDB(
+		ItemDef{Idx: 1, Name: "万年雪霜包", StdMode: 31, Price: 15200},
+		ItemDef{Idx: 2, Name: "比奇传送石", StdMode: 2, Price: 20000, DuraMax: 20000},
+		ItemDef{Idx: 3, Name: "盟重回城石", StdMode: 2, Price: 20000, DuraMax: 20000},
+		ItemDef{Idx: 4, Name: "随机传送石", StdMode: 2, Price: 20000, DuraMax: 50000},
+	)
+	for _, shop := range []struct {
+		id, mapName string
+		goods       []ScriptGoods
+		wantStock   []int
+	}{
+		{id: "4Mdu", mapName: "3", wantStock: []int{50, 0, 0, 0}},
+		{id: "7Bst", mapName: "0", goods: []ScriptGoods{{ItemName: "比奇传送石", Count: 8, RefillTime: 2}}, wantStock: []int{0, 8, 40, 40}},
+		{id: "4Edu", mapName: "D71653", wantStock: []int{0, 0, 0, 0}},
+	} {
+		t.Run(shop.id+"-"+shop.mapName, func(t *testing.T) {
+			p, server := newTestPlayer()
+			p.ItemDB = itemDB
+			p.Engine = &UserEngine{Config: &ServerConfig{}, nextItemID: 200000}
+			p.Gold = 100000
+			p.MapName = shop.mapName
+			npc := NewNpcObject("商人", 2, 0)
+			npc.IsMerchant, npc.MerchantID, npc.MapName = true, shop.id, shop.mapName
+			p.envir = &Environment{objIndex: map[int32]interface{}{npc.ID: npc}}
+			npc.InitGoodsFromScript(&NpcScript{
+				Capabilities: map[string]bool{"buy": true},
+				Goods:        shop.goods,
+			}, itemDB, p.Engine)
+			configCount := 0
+			for i, want := range shop.wantStock {
+				def := itemDB.Items[i]
+				stock := npc.GoodsList[def.Name]
+				if want == 0 {
+					if stock != nil {
+						t.Fatalf("意外上架 %s", def.Name)
+					}
+					continue
+				}
+				configCount++
+				if stock == nil || len(stock.Items) != want {
+					t.Fatalf("%s 库存未达到 %d", def.Name, want)
+				}
+				gold, itemCount := p.Gold, len(p.ItemList)
+				p.HandleBuyItem(SendMessage{Param1: int(npc.ID), Msg: def.Name}, server)
+				if len(p.ItemList) != itemCount+1 || int(p.ItemList[itemCount].WIndex) != def.Idx ||
+					p.Gold != gold-int(def.Price) || len(stock.Items) != want-1 {
+					t.Fatalf("%s 未正确结算背包、金币和库存", def.Name)
+				}
+			}
+			if len(npc.RefillConfig) != configCount {
+				t.Fatalf("补货条目数 = %d，预期 %d", len(npc.RefillConfig), configCount)
+			}
+		})
+	}
+}
+
 func TestShopDoorAndRunRoute(t *testing.T) {
 	p, server := newTestPlayer()
 	p.Engine = &UserEngine{Config: &ServerConfig{}}

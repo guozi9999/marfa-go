@@ -3,10 +3,10 @@ package main
 
 import (
 	"fmt"
-	"image"
 	"math"
 	"math/rand"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,6 +17,7 @@ import (
 	"github.com/pyq0109/mirgo/internal/mapformat"
 	"github.com/pyq0109/mirgo/internal/protocol"
 	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/pyq0109/mirgo/internal/worldexpansion"
 )
 
 const (
@@ -41,6 +42,13 @@ type FloatingText struct {
 	X, Y      float32
 	Color     [4]float32
 	StartTime int64
+}
+
+// meleeImpact 保存已结算的近战命中反馈，等本地挥刀到达命中帧再播放。
+type meleeImpact struct {
+	target, attacker *Actor
+	damage           int
+	kind             int32
 }
 
 // pendingChangeFace — SMChangeFace 变身暂存（Delphi ClMain.pas:4268-4278）。
@@ -95,6 +103,7 @@ type PlayScene struct {
 	sendMove              func(ident int, dir int)
 	sendOpenDoor          func(doorID, x, y int)
 	sendAttack            func(ident int, dir int)
+	sendLockedAttack      func(ident, dir int, targetID int32) bool
 	sendPickup            func()
 	sendButch             func(targetID int32)
 	sendChat              func(text string)
@@ -151,6 +160,7 @@ type PlayScene struct {
 
 	groundItems   map[int32]*GroundItemInfo
 	floatingTexts []FloatingText
+	meleeImpacts  []meleeImpact
 	// SMChangeFace 变身等待队列（Delphi m_nWaitForRecogId，PlayScn.pas:916-923）：
 	// 等旧 actor 动作结束后再应用新外观。
 	pendingFaces []pendingChangeFace
@@ -165,7 +175,9 @@ type PlayScene struct {
 
 	actionFailLockUntil int64
 
-	lastHitTick int64
+	lastHitTick         int64
+	lockedMeleeTarget   int32
+	lastLockedMeleeTick int64
 
 	// UI 框架（DWinCtl 移植）：面板、按钮、网格、模态框。
 	ui            *UIManager
@@ -176,6 +188,11 @@ type PlayScene struct {
 	bagLayout     bagLayout
 	bagHoverItem  *BagItem // 背包窗口内信息区当前悬停的物品（FState:4465）
 	hudState      *UIControl
+	combatAssist  *UIControl
+	gapThrust     bool // 锁定怪物后优先隔一格刺杀
+	smartWideHit  bool // 半月只在正前方和剑气范围内都有怪物时使用
+	assistItems   assistItemSettings
+	protection    assistProtection
 	stateSlotBtns [13]*UIControl
 	stateMagBtns  [5]*UIControl
 	statePageUp   *UIControl
@@ -221,7 +238,7 @@ type PlayScene struct {
 	npcSelectTag             string
 	npcLastClickTag          string
 	npcLastClickAt           time.Time
-	npcScrollOffset          int // 对话文本滚动偏移
+	npcPage                  int // NPC 对话当前页，从 0 开始
 	menuTop                  int
 	menuIndex                int
 	curDetailItem            string // 详细列表当前物品名（Delphi CurDetailItem）
@@ -352,6 +369,7 @@ func NewPlayScene(gl *engine.GLState, resources *engine.ResourceManager, mapDir 
 	s.buildGuildPanels()
 	s.buildAbilPanel()
 	s.buildFriendPanel()
+	s.buildCombatAssist()
 	s.ui.Validate() // 建树后一次性审计布局一致性 (UIAudit 日志)
 	return s
 }
@@ -617,7 +635,7 @@ func (s *PlayScene) loadMap(mapName string, loaded *mapformat.MapData) error {
 	if !sameMap {
 		if loaded == nil {
 			var err error
-			loaded, err = mapformat.Parse(filepath.Join(s.mapDir, mapName+".map"))
+			loaded, err = mapformat.Parse(filepath.Join(s.mapDir, worldexpansion.Terrain(mapName)+".map"))
 			if err != nil {
 				return fmt.Errorf("load map %s: %w", mapName, err)
 			}
@@ -627,6 +645,7 @@ func (s *PlayScene) loadMap(mapName string, loaded *mapformat.MapData) error {
 		s.mapData = m
 	}
 	s.clearMapObjects()
+	s.stopLockedMelee()
 	if !sameMap {
 		s.events = NewEventManager()
 	}
@@ -672,6 +691,7 @@ func (s *PlayScene) Open() {
 }
 
 func (s *PlayScene) Close() {
+	s.stopLockedMelee()
 	gActiveUI = nil
 	gSound.SilenceSound()
 	if s.gray != nil {
@@ -700,6 +720,9 @@ func (s *PlayScene) Close() {
 	s.chatInput = ""
 	s.chatScroll = 0
 	s.itemMove.End()
+	s.gapThrust, s.smartWideHit = false, false
+	s.assistItems = assistItemSettings{}
+	s.protection = newAssistProtection()
 
 	s.State.Reset()
 	log.Logf(log.LevelInfo, "PlayScene", "closed")
@@ -710,6 +733,7 @@ func (s *PlayScene) clearMapObjects() {
 	s.effects = NewEffectManager()
 	clear(s.groundItems)
 	s.floatingTexts = nil
+	s.meleeImpacts = nil
 	s.pendingFaces = nil
 	s.focusActor = nil
 }
@@ -749,11 +773,21 @@ func (s *PlayScene) Update(dt float64) {
 	}
 
 	s.State.Actors.Update(now, moveTick)
+	if len(s.meleeImpacts) > 0 && !s.State.MySelf.windingUpMelee() {
+		for _, impact := range s.meleeImpacts {
+			if s.State.Actors.Get(impact.target.RecogID) == impact.target {
+				s.showStruckFeedback(impact.target, impact.attacker, impact.damage, impact.kind)
+			}
+		}
+		clear(s.meleeImpacts)
+		s.meleeImpacts = s.meleeImpacts[:0]
+	}
 	s.spawnActorEffects()
 	s.effects.Update(now)
 	s.events.Update(now)
 	s.pumpSellQuery()
 	s.checkNpcWalkAway()
+	s.updateProtection(now)
 
 	// 自动捡物：每 50ms 捡脚下物品（Delphi ClMain.pas:2443-2466，
 	// 原版按 ShowItem.boAutoPickup 过滤；Go 无配置表，捡脚下全部）。
@@ -797,6 +831,17 @@ func (s *PlayScene) Update(dt float64) {
 	}
 
 	my := s.State.MySelf
+	attack := s.targetCret
+	if attack != nil && (my == nil || my.Death || my.OnHorse || attack.Death ||
+		s.State.Actors.Get(attack.RecogID) != attack) {
+		s.targetCret = nil
+		attack = nil
+	}
+	if s.lockedMeleeTarget != 0 && (attack == nil || attack.RecogID != s.lockedMeleeTarget ||
+		!s.shouldAttack(attack) || !s.inMeleeRange(attack) || !s.ServerAcceptNextAction() ||
+		(!my.IsIdle() && !my.isMeleeAction())) {
+		s.stopLockedMelee()
+	}
 	if my != nil && !my.Death && s.sendMove != nil {
 		// 右键更早进入持续跑动，让远处路线受阻时能尽快绕行。
 		holdDelay := int64(300)
@@ -814,19 +859,15 @@ func (s *PlayScene) Update(dt float64) {
 		}
 
 		// 追击每次使用目标的最新坐标，避免继续走向旧位置。
-		if a := s.targetCret; a != nil && moveTick {
-			if a.Death || s.State.Actors.Get(a.RecogID) != a || my.OnHorse {
-				s.targetCret = nil
-			} else if s.shouldAttack(a) {
-				dist := max(absInt(my.CurrX-a.CurrX), absInt(my.CurrY-a.CurrY))
-				if s.inMeleeRange(a) {
-					s.attackTarget(a)
-				} else {
-					// ClMain.AttackTarget：取来路方向的反向一格，相距两格时走近。
-					dir := dirToward(my.CurrX, my.CurrY, a.CurrX, a.CurrY)
-					dx, dy := dirOffset((dir + 4) % 8)
-					s.tryMoveStep(a.CurrX+dx, a.CurrY+dy, dist > 2)
-				}
+		if a := s.targetCret; a != nil && s.shouldAttack(a) {
+			dist := max(absInt(my.CurrX-a.CurrX), absInt(my.CurrY-a.CurrY))
+			if s.inMeleeRange(a) {
+				s.attackTarget(a)
+			} else if moveTick {
+				// ClMain.AttackTarget：取来路方向的反向一格，相距两格时走近。
+				dir := dirToward(my.CurrX, my.CurrY, a.CurrX, a.CurrY)
+				dx, dy := dirOffset((dir + 4) % 8)
+				s.tryMoveStep(a.CurrX+dx, a.CurrY+dy, dist > 2)
 			}
 		}
 	}
@@ -840,6 +881,21 @@ func (s *PlayScene) Update(dt float64) {
 				s.sendAttack(protocol.CMHit+1, my.Dir)
 			}
 		}
+	}
+}
+
+// showStruckFeedback 播放已确认的伤害飘字、受击音效和人物魔法盾效果。
+func (s *PlayScene) showStruckFeedback(target, attacker *Actor, damage int, kind int32) {
+	if damage == 0 {
+		s.addFloatingText(target.CurrX, target.CurrY, "闪避", 0.85, 0.85, 0.85)
+		return
+	}
+	s.addFloatingText(target.CurrX, target.CurrY, strconv.Itoa(damage), 1.0, 0.3, 0.3)
+	target.playStruckSound(attacker, kind == protocol.StruckMagic)
+	if target.Type == ActorHuman {
+		target.StruckEffectUntil = time.Now().UnixMilli() + 240
+	} else if target.Type == ActorMonster && kind != protocol.StruckMelee && target.HP > 0 && !target.Death {
+		target.UpdateMsg(protocol.SMStruck, target.CurrX, target.CurrY, 0, 0, 0, 0)
 	}
 }
 
@@ -938,7 +994,10 @@ func (s *PlayScene) stepMouseTarget() {
 // tryMoveStep 尝试一次走、跑或开门。仍在执行上一个动作时返回 false，供单击稍后重试。
 func (s *PlayScene) tryMoveStep(tx, ty int, run bool) bool {
 	my := s.State.MySelf
-	if !my.IsIdle() || !s.ServerAcceptNextAction() {
+	now := time.Now().UnixMilli()
+	interruptSpell := my.CurrentAction == protocol.SMSpell && my.LastFrameTick != 0 &&
+		now >= my.SpellMoveUntil && my.MsgCount() == 0
+	if (!my.IsIdle() && !interruptSpell) || !s.ServerAcceptNextAction() {
 		return false
 	}
 	if tx == my.CurrX && ty == my.CurrY {
@@ -984,7 +1043,11 @@ func (s *PlayScene) tryMoveStep(tx, ty int, run bool) bool {
 			ident, tiles = protocol.CMHorseRun, 3
 		}
 	}
-	now := time.Now().UnixMilli()
+	if interruptSpell {
+		my.CurrentAction = 0
+		my.UseMagic = false
+		my.CurEffFrame = 0
+	}
 	my.UpdateMsg(ident, my.CurrX+tiles*dx, my.CurrY+tiles*dy, dir, 0, 0, now)
 	s.ActionLock = true
 	s.ActionLockTime = now
@@ -1067,7 +1130,6 @@ func (s *PlayScene) Render(glState *engine.GLState, proj [16]float32) {
 	}
 	uiProj := engine.OrthoProj(ScreenWidth, ScreenHeight)
 	s.renderMinimap(uiProj)
-	s.renderWorldMapButton(uiProj)
 	s.RenderUI(uiProj)
 	if s.showWorldMap {
 		s.renderWorldMap(uiProj)
@@ -1197,7 +1259,7 @@ func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, vi
 		s.events.RenderRow(s.gl, s.resources, proj, y)
 
 		for _, gi := range s.groundItems {
-			if gi.Y == y && gi.X >= fStartX && gi.X <= fEndX {
+			if gi.Y == y && gi.X >= fStartX && gi.X <= fEndX && s.groundItemVisible(gi) {
 				s.drawGroundItemIcon(gi, proj)
 			}
 		}
@@ -1256,7 +1318,7 @@ func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, vi
 // 故从 renderFrontWithActors 移出，由 Render 在晚层特效之后调用。
 func (s *PlayScene) renderGroundItemFlash(fStartX, fStartY, fEndX, fEndY int, proj [16]float32) {
 	for _, gi := range s.groundItems {
-		if gi.X < fStartX || gi.X > fEndX || gi.Y < fStartY || gi.Y > fEndY {
+		if gi.X < fStartX || gi.X > fEndX || gi.Y < fStartY || gi.Y > fEndY || !s.groundItemVisible(gi) {
 			continue
 		}
 		s.drawGroundItemFlashName(gi, proj)
@@ -1384,9 +1446,18 @@ func (s *PlayScene) drawActorLabels(proj [16]float32) {
 		}
 
 		centerX := worldX + engine.TileWidth/2
+		// 名字和血条共用固定朝向的站姿精灵，避免高度随动作帧变化。
+		standFrame := HA.ActStand.Start
+		if a.MonAction != nil {
+			standFrame = a.MonAction.ActStand.Start
+		}
+		standImage := a.bodyImageAtFrame(s.resources, standFrame)
 		y := worldY - 47
-		if img := a.GetBodyImage(s.resources); img != nil {
-			y = min(y, worldY+float32(img.HotY)-4)
+		nameY := worldY - 24
+		if standImage != nil && standImage.Height > 0 {
+			_, top, _, height := a.spriteBounds(float64(standImage.HotX), float64(standImage.HotY), float64(standImage.Width), float64(standImage.Height), 1)
+			y = min(y, worldY+float32(top)-4)
+			nameY = worldY + float32(top+height/2)
 		}
 		hp, maxHP := a.HP, a.MaxHP
 		if a == s.State.MySelf {
@@ -1407,15 +1478,6 @@ func (s *PlayScene) drawActorLabels(proj [16]float32) {
 			}
 		}
 		if s.text != nil && a.UserName != "" {
-			// 名字与血条共用格子中线。高度取固定站姿，避免转身、待机和攻击时跳动。
-			standFrame := HA.ActStand.Start
-			if a.MonAction != nil {
-				standFrame = a.MonAction.ActStand.Start
-			}
-			nameY := worldY - 24
-			if img := a.bodyImageAtFrame(s.resources, standFrame); img != nil && img.Height > 0 {
-				nameY = worldY + float32(img.HotY) + float32(img.Height)/2
-			}
 			x := centerX - float32(s.text.MeasureText(a.UserName))/2
 			textY := nameY - float32(s.text.LineHeight())/2
 			r, g, b := nameColorRGB(a.NameColor)
@@ -1731,7 +1793,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 	// Delphi VCL OnKeyDown 只收 press + OS 自动重复, 不收 release。
 	// release 漏进 UI 会让 EditBox 退格一次删两字符、对话框 Enter
 	// press+release 双触发 (丢金币等网络动作发两次)。
-	if action == 0 {
+	if action == 0 || (key == combatAssistKey && action != 1) {
 		return
 	}
 	if s.showWorldMap {
@@ -1930,14 +1992,8 @@ func (s *PlayScene) OnKey(key int, action int) {
 			s.State.StatePage = 3
 			s.State.ShowEquip = !s.State.ShowEquip
 			return
-		case 301: // F12 — 选项/声音（ClMain:1509+）
-			if gSound != nil {
-				if gSound.ToggleSFX() {
-					s.AddChatMessage("[音乐打开]")
-				} else {
-					s.AddChatMessage("[音乐关闭]")
-				}
-			}
+		case combatAssistKey:
+			s.openCombatAssist()
 			return
 		}
 
@@ -1946,7 +2002,15 @@ func (s *PlayScene) OnKey(key int, action int) {
 		// Delphi KeyPreview 使聊天输入时 F 键依然生效，此处不门控。
 		if key >= 290 && key <= 297 {
 			now := time.Now().UnixMilli()
-			if now-s.lastSpellTick >= 500 {
+			interval := int64(protocol.SpellIntervalMillis)
+			// 装备可能附带其他职业技能，按最快可用间隔发送，由服务端按技能判定。
+			if s.State.magicInterval > 0 && s.State.taoistInterval > 0 {
+				interval = min(s.State.magicInterval, s.State.taoistInterval)
+				if s.State.Job == 0 {
+					interval = min(interval, protocol.SpellIntervalMillis)
+				}
+			}
+			if now-s.lastSpellTick >= interval {
 				k := byte('1' + (key - 290))
 				if s.ctrlDown {
 					k = byte('E' + (key - 290))
@@ -2119,7 +2183,7 @@ func (s *PlayScene) OnMouseMove(x, y float64) {
 	s.focusItemID = 0
 	var hoverNames []string
 	for _, gi := range s.groundItems {
-		if gi.X != tx || gi.Y != ty {
+		if gi.X != tx || gi.Y != ty || !s.groundItemVisible(gi) {
 			continue
 		}
 		if s.groundItemPixelHit(gi, wx, wy) {
@@ -2172,11 +2236,6 @@ func (s *PlayScene) OnMouse(x, y float64, button int, action int, mods int) {
 		return
 	}
 
-	if button == 0 && image.Pt(ix, iy).In(worldMapButton) && !s.ui.blocksWorldClick(ix, iy) {
-		s.openWorldMap()
-		return
-	}
-
 	const (
 		modShift = 0x0001
 		modCtrl  = 0x0002
@@ -2218,6 +2277,7 @@ func (s *PlayScene) OnMouse(x, y float64, button int, action int, mods int) {
 		log.Logf(log.LevelDebug, "Mouse", "play right-click world=(%.1f,%.1f) tile=(%d,%d)", wx, wy, tx, ty)
 		s.mouseDownTick = time.Now().UnixMilli()
 		s.leftHeld, s.rightHeld = false, true
+		s.stopLockedMelee()
 		s.targetCret = nil
 		s.autoDig = false
 		s.targetX, s.targetY, s.targetRun = tx, ty, true
@@ -2266,6 +2326,7 @@ func (s *PlayScene) OnMouse(x, y float64, button int, action int, mods int) {
 		now := time.Now().UnixMilli()
 		s.mouseDownTick = now
 		s.leftHeld, s.rightHeld = false, false
+		s.stopLockedMelee()
 		s.targetCret = nil
 		s.autoDig = false
 		s.targetX, s.targetY = -1, -1
@@ -2424,8 +2485,7 @@ func (s *PlayScene) findTargetActor(wx, wy float64, liveOnly bool) *Actor {
 }
 
 // actorPixelHit 像素级命中（Delphi CheckSelect，Actor.pas:1947-1961）：
-// 目标像素及其上下左右 4 邻域均非透明才算命中。body 图左上角 =
-// tile 锚点 + 热点（与 drawBody 一致）。
+// 目标像素及其上下左右 4 邻域均非透明才算命中，缩放边界与绘制共用。
 func (s *PlayScene) actorPixelHit(a *Actor, wx, wy float64) bool {
 	scale := float64(a.ScrollHideScale())
 	if scale <= 0 {
@@ -2437,9 +2497,10 @@ func (s *PlayScene) actorPixelHit(a *Actor, wx, wy float64) bool {
 	}
 	worldX := float64(a.Rx*engine.TileWidth) + a.ShiftX
 	worldY := float64(a.Ry*engine.TileHeight) + a.ShiftY
-	px := int(math.Floor(wx - (worldX + float64(img.HotX))))
-	top := worldY + float64(img.HotY) + float64(img.Height)*(1-scale)
-	py := int(math.Floor((wy - top) / scale))
+	left, top, _, _ := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height), scale)
+	spriteScale := a.spriteScale()
+	px := int(math.Floor((wx - worldX - left) / spriteScale))
+	py := int(math.Floor((wy - worldY - top) / (spriteScale * scale)))
 	opaque := func(x, y int) bool {
 		if x < 0 || x >= img.Width || y < 0 || y >= img.Height {
 			return false
@@ -2473,21 +2534,17 @@ func (s *PlayScene) actorHitTest(a *Actor, wx, wy float64) bool {
 		hotX, hotY = -engine.TileWidth/2, -70
 	}
 
-	left := worldX + hotX
-	top := worldY + hotY + h*(1-scale)
-	h *= scale
+	left, top, w, h := a.spriteBounds(hotX, hotY, w, h, scale)
+	left += worldX
+	top += worldY
 	right := left + w
 	bottom := top + h
 
-	// Delphi PlayScn.pas:1803-1806：超出 40×70 的精灵裁去居中边距，
+	// Delphi PlayScn.pas:1803-1806：超出 40×70 的原始精灵裁去居中边距，
 	// 避免点中大片透明区域。
-	var centx, centy float64
-	if w > 40 {
-		centx = (w - 40) / 2
-	}
-	if h > 70 {
-		centy = (h - 70) / 2
-	}
+	spriteScale := a.spriteScale()
+	centx := max(0, (w-40*spriteScale)/2)
+	centy := max(0, (h-70*spriteScale)/2)
 
 	return wx >= left+centx && wx <= right-centx && wy >= top+centy && wy <= bottom-centy
 }
@@ -2501,21 +2558,46 @@ func (s *PlayScene) shouldAttack(a *Actor) bool {
 		(a.Race != 0 && a.Race != protocol.RCGuard && !strings.Contains(a.UserName, "("))
 }
 
-// attackTarget 在攻击距离内按动作和出刀间隔发送攻击消息（ClMain:2128-2165）。
+// stopLockedMelee 取消服务端的连续出刀。
+func (s *PlayScene) stopLockedMelee() {
+	if s.lockedMeleeTarget != 0 {
+		s.sendLockedAttack(protocol.CMHit, 0, protocol.CancelLockedMelee)
+		s.lockedMeleeTarget = 0
+	}
+}
+
+// attackTarget 刷新服务端锁定目标，挥刀动画播完时再开始下一次动画。
 func (s *PlayScene) attackTarget(a *Actor) {
 	my := s.State.MySelf
-	if !s.inMeleeRange(a) {
+	if s.sendLockedAttack == nil || !s.inMeleeRange(a) ||
+		(!my.IsIdle() && !my.isMeleeAction()) || !s.ServerAcceptNextAction() {
 		return
 	}
 	now := time.Now().UnixMilli()
-	if !my.IsIdle() || !s.ServerAcceptNextAction() || !s.canNextHit() {
+	if s.lockedMeleeTarget == a.RecogID && !my.IsIdle() && now-s.lastLockedMeleeTick < 30 {
 		return
 	}
-	s.lastHitTick = now
 	dir := dirToward(my.CurrX, my.CurrY, a.CurrX, a.CurrY)
-	hitMsg := s.attackHitType()
-	if s.sendAttack != nil {
-		s.sendAttack(hitMsg, dir)
+	if s.gapThrust && s.canLongHit && s.State.Job == 0 && s.sendMove != nil &&
+		s.State.UseItems[protocol.UWeapon] != nil && a.Type == ActorMonster &&
+		max(absInt(my.CurrX-a.CurrX), absInt(my.CurrY-a.CurrY)) == 1 {
+		dx, dy := dirOffset(dir)
+		x, y := my.CurrX-dx, my.CurrY-dy
+		if s.CanWalk(x, y) {
+			s.stopLockedMelee()
+			s.tryMoveStep(x, y, false)
+			return
+		}
+	}
+	hitMsg := s.attackHitType(dir)
+	if s.sendLockedAttack(hitMsg, dir, a.RecogID) {
+		s.lockedMeleeTarget = a.RecogID
+		s.lastLockedMeleeTick = now
+		s.lastHitTick = now
+		if my.IsIdle() {
+			my.LockEndFrame = false
+			my.ReadyAction(ActorMsg{Ident: hitMsg, X: my.CurrX, Y: my.CurrY, Dir: dir, MoveStart: now})
+		}
 	}
 }
 
@@ -2530,7 +2612,7 @@ func (s *PlayScene) inMeleeRange(a *Actor) bool {
 
 // attackHitType 命中目标时的特殊攻击优先级链（ClMain.pas:2139-2161）。
 // 基础 = StdMode=6 武器 → CM_HEAVYHIT，否则 CM_HIT；链上命中则覆盖。
-func (s *PlayScene) attackHitType() int {
+func (s *PlayScene) attackHitType(dir int) int {
 	// 烈火蓄力时已扣除魔法值，出刀只检查蓄力标记和武器。
 	if s.canFireHit && s.State.UseItems[protocol.UWeapon] != nil {
 		return protocol.CMFireHit
@@ -2545,8 +2627,8 @@ func (s *PlayScene) attackHitType() int {
 		s.canTwnHit = false
 		return protocol.CMTwinHit
 	}
-	// 半月弯刀（MP≥3，目标分支无范围检查）
-	if s.canWideHit && s.State.MP >= 3 {
+	// 智能半月仅在剑气能扫到额外怪物时选择半月。
+	if s.canWideHit && s.State.MP >= 3 && (!s.smartWideHit || s.smartWideHitInRange(dir)) {
 		return protocol.CMWideHit
 	}
 	// 十字斩（MP≥6，目标分支无范围检查）
@@ -2574,7 +2656,8 @@ func (s *PlayScene) swingHitType(dir int) int {
 	if s.canLongHit && s.State.UseItems[protocol.UWeapon] != nil {
 		hitMsg = protocol.CMLongHit
 	}
-	if s.canWideHit && s.State.MP >= 3 && s.targetInFrontSideRange(dir) {
+	if s.canWideHit && s.State.MP >= 3 &&
+		((s.smartWideHit && s.smartWideHitInRange(dir)) || (!s.smartWideHit && s.targetInFrontSideRange(dir))) {
 		hitMsg = protocol.CMWideHit
 	}
 	if s.canCrsHit && s.State.MP >= 6 && s.targetInFrontSideRange(dir) {
@@ -2634,7 +2717,7 @@ func (s *PlayScene) canNextHit() bool {
 	if s.State.HandWeight > s.State.MaxHandWeight {
 		nextHitTime += 1500
 	}
-	return now-s.lastHitTick >= nextHitTime
+	return now-s.lastHitTick >= protocol.ScaleActionInterval(nextHitTime, s.State.attackSpeed)
 }
 
 func dirToward(fromX, fromY, toX, toY int) int {
@@ -2704,10 +2787,6 @@ func (s *PlayScene) OnScroll(offX, offY float64) {
 		} else if offY < 0 {
 			s.turnShopPage(1)
 		}
-	case s.hudNpc:
-		maxVisible, _ := npcDialogRows(panel.Height, len(s.npcLines))
-		maxScroll := max(0, len(s.npcLines)-maxVisible)
-		s.npcScrollOffset = min(max(0, s.npcScrollOffset-int(offY)), maxScroll)
 	case s.hudBottom, root:
 		// 聊天记录绘制在底栏上，也可能位于底栏贴图的透明区域。
 		if x >= chatBoardX && x <= chatBoardX+474 && y >= chatBoardTop && y < chatBoardTop+chatLineH*ViewChatLine {

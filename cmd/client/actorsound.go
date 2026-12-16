@@ -1,3 +1,4 @@
+// 本文件负责角色动作、脚步和受击音效。
 package main
 
 import (
@@ -7,16 +8,31 @@ import (
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
+// meleeImpactFrame 是人物挥击音效与近战命中反馈共用的动画帧。
+const meleeImpactFrame = 2
+
+// windingUpMelee 判断挥刀是否还没有到达命中帧。
+func (a *Actor) windingUpMelee() bool {
+	return a != nil && a.CurrentFrame-a.StartFrame < meleeImpactFrame && a.isMeleeAction()
+}
+
+// isMeleeAction 判断当前动作是否为近战挥刀。
+func (a *Actor) isMeleeAction() bool {
+	switch a.CurrentAction {
+	case protocol.SMHit, protocol.SMHeavyHit, protocol.SMBigHit, protocol.SMPowerHit,
+		protocol.SMLongHit, protocol.SMWideHit, protocol.SMFireHit, protocol.SMCrsHit, protocol.SMTwinHit:
+		return true
+	}
+	return false
+}
+
 // initSoundDefaults 设置声音字段默认值（Delphi Actor.pas:1258-1266）。
 func (a *Actor) initSoundDefaults() {
 	a.FootStepSound = -1
-	a.StruckSound = sStruckBodyLongstick // Delphi 默认 s_struck_body_longstick
-	a.StruckWeaponSound = -1
 	a.AppearSound = -1
 	a.NormalSound = -1
 	a.AttackSound = -1
 	a.WeaponSound = -1
-	a.ScreamSound = -1
 	a.DieSound = -1
 	a.Die2Sound = -1
 	a.MagicStartSound = -1
@@ -44,12 +60,10 @@ func (a *Actor) setSoundHuman(mapData *mapformat.MapData) {
 		}
 	}
 
-	// 惨叫/死亡按性别（Actor.pas:2242-2248）
+	// 死亡声按性别（Actor.pas:2242-2248）。
 	if a.Sex == 0 {
-		a.ScreamSound = sManStruck
 		a.DieSound = sManDie
 	} else {
-		a.ScreamSound = sWomStruck
 		a.DieSound = sWomDie
 	}
 
@@ -59,15 +73,6 @@ func (a *Actor) setSoundHuman(mapData *mapformat.MapData) {
 		protocol.SMPowerHit, protocol.SMLongHit, protocol.SMWideHit,
 		protocol.SMFireHit, protocol.SMCrsHit, protocol.SMTwinHit:
 		a.WeaponSound = weaponSoundIdx(a.Weapon)
-	}
-
-	// 受击声（Actor.pas:2264-2294）
-	if a.CurrentAction == protocol.SMStruck {
-		if a.MagicStruckSound >= 1 {
-			// 魔法受击声优先，跳过普通受击声
-		} else {
-			a.calcStruckSound()
-		}
 	}
 
 	// 魔法三段声（Actor.pas:2297-2302）
@@ -100,17 +105,6 @@ func (a *Actor) calcFootstep(mapData *mapformat.MapData) int {
 	return base
 }
 
-func (a *Actor) calcStruckSound() {
-	// 需要找攻击者（Actor.pas:2269-2294）
-	// HiterCode 由 SM_STRUCK 消息的 State 字段携带
-	if a.HiterCode == 0 {
-		return
-	}
-	// 攻击者信息需要从 ActorManager 查找，但 Actor 不持有 manager 引用。
-	// 简化处理：使用默认受击声（不区分武器/护甲）。
-	// 完整实现需要在 SM_STRUCK 消息中携带攻击者武器信息。
-}
-
 func (a *Actor) setSoundMonster() {
 	// 外观公式（Actor.pas:2323-2332）
 	if a.Race == 50 { // NPC 类跳过
@@ -118,16 +112,35 @@ func (a *Actor) setSoundMonster() {
 	}
 	base := 200 + a.Appearance*10
 	a.AppearSound = base     // +0 出现
-	a.NormalSound = base + 1  // +1 平时
-	a.AttackSound = base + 2  // +2 攻击
-	a.WeaponSound = base + 3  // +3 武器
-	a.ScreamSound = base + 4  // +4 惨叫
-	a.DieSound = base + 5     // +5 死亡
-	a.Die2Sound = base + 6    // +6 死亡2
+	a.NormalSound = base + 1 // +1 平时
+	a.AttackSound = base + 2 // +2 攻击
+	a.WeaponSound = base + 3 // +3 武器
+	a.DieSound = base + 5    // +5 死亡
+	a.Die2Sound = base + 6   // +6 死亡2
+}
 
-	// 怪物受击声（Actor.pas:2305-2321）
-	if a.CurrentAction == protocol.SMStruck {
-		a.StruckSound = sStruckBodyFist // 怪物默认肉体受击
+// playStruckSound 根据本次命中的攻击者选择音效，与受击动作队列独立。
+func (a *Actor) playStruckSound(attacker *Actor, magic bool) {
+	impact := sStruckBodyFist
+	if magic && a.MagicStruckSound > 0 {
+		impact = a.MagicStruckSound
+	} else if !magic && attacker != nil && attacker.Type == ActorHuman {
+		impact = struckBodySoundIdx(attacker.Weapon)
+		if a.Type == ActorHuman && a.Dress/2 == 3 {
+			impact = struckArmorSoundIdx(attacker.Weapon)
+		}
+		gSound.PlaySound(struckWeaponSoundIdx(attacker.Weapon))
+	}
+	gSound.PlaySound(impact)
+
+	if a.Type == ActorHuman {
+		if a.Sex == 0 {
+			gSound.PlaySound(sManStruck)
+		} else {
+			gSound.PlaySound(sWomStruck)
+		}
+	} else if a.Type == ActorMonster && a.Race != 50 {
+		gSound.PlaySound(200 + a.Appearance*10 + 4)
 	}
 }
 
@@ -137,17 +150,6 @@ func (a *Actor) RunSound() {
 	a.SetSound(a.MapRef)
 
 	switch a.CurrentAction {
-	case protocol.SMStruck:
-		if a.StruckWeaponSound >= 0 {
-			gSound.PlaySound(a.StruckWeaponSound)
-		}
-		if a.StruckSound >= 0 {
-			gSound.PlaySound(a.StruckSound)
-		}
-		if a.ScreamSound >= 0 {
-			gSound.PlaySound(a.ScreamSound)
-		}
-
 	case protocol.SMNowDeath:
 		if a.DieSound >= 0 {
 			gSound.PlaySound(a.DieSound)
@@ -190,7 +192,7 @@ func (a *Actor) RunActSound(frameOffset int) {
 func (a *Actor) runActSoundHuman(frame int) {
 	switch a.CurrentAction {
 	case protocol.SMThrow, protocol.SMHit, protocol.SMHeavyHit, protocol.SMBigHit:
-		if frame == 2 {
+		if frame == meleeImpactFrame {
 			if a.WeaponSound >= 0 {
 				gSound.PlaySound(a.WeaponSound)
 			}
@@ -198,7 +200,7 @@ func (a *Actor) runActSoundHuman(frame int) {
 		}
 
 	case protocol.SMPowerHit:
-		if frame == 2 {
+		if frame == meleeImpactFrame {
 			if a.WeaponSound >= 0 {
 				gSound.PlaySound(a.WeaponSound)
 			}
@@ -211,7 +213,7 @@ func (a *Actor) runActSoundHuman(frame int) {
 		}
 
 	case protocol.SMLongHit:
-		if frame == 2 {
+		if frame == meleeImpactFrame {
 			if a.WeaponSound >= 0 {
 				gSound.PlaySound(a.WeaponSound)
 			}
@@ -220,7 +222,7 @@ func (a *Actor) runActSoundHuman(frame int) {
 		}
 
 	case protocol.SMWideHit:
-		if frame == 2 {
+		if frame == meleeImpactFrame {
 			if a.WeaponSound >= 0 {
 				gSound.PlaySound(a.WeaponSound)
 			}
@@ -229,7 +231,7 @@ func (a *Actor) runActSoundHuman(frame int) {
 		}
 
 	case protocol.SMFireHit, protocol.SMCrsHit, protocol.SMTwinHit:
-		if frame == 2 {
+		if frame == meleeImpactFrame {
 			if a.WeaponSound >= 0 {
 				gSound.PlaySound(a.WeaponSound)
 			}

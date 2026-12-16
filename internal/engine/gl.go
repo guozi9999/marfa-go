@@ -1,3 +1,4 @@
+// 本文件封装 OpenGL 纹理和四边形绘制。
 package engine
 
 import (
@@ -193,10 +194,20 @@ func (s *GLState) DrawQuad(texID uint32, x, y, w, h float32, proj [16]float32) {
 
 // DrawQuadTint 绘制带颜色着色的带纹理四边形（frag_color = texture * color）。
 func (s *GLState) DrawQuadTint(texID uint32, x, y, w, h float32, r, g, b, a float32, proj [16]float32) {
+	s.drawTextureQuad(texID, x, y, w, h, r, g, b, a, 1, proj)
+}
+
+// DrawQuadGray 绘制灰度纹理，保留原始像素透明度。
+func (s *GLState) DrawQuadGray(texID uint32, x, y, w, h, a float32, proj [16]float32) {
+	s.drawTextureQuad(texID, x, y, w, h, 1, 1, 1, a, 2, proj)
+}
+
+// drawTextureQuad 以指定采样模式绘制整张纹理。
+func (s *GLState) drawTextureQuad(texID uint32, x, y, w, h float32, r, g, b, a float32, textureMode int32, proj [16]float32) {
 	s.setModel(x, y, w, h, proj)
 	gl.Uniform2f(s.TextureShader.UVScaleLoc, 1, 1)
 	gl.Uniform2f(s.TextureShader.UVOffLoc, 0, 0)
-	gl.Uniform1i(s.TextureShader.UseTexLoc, 1)
+	gl.Uniform1i(s.TextureShader.UseTexLoc, textureMode)
 	gl.Uniform4f(s.TextureShader.ColorLoc, r, g, b, a)
 	s.bindTexture(texID)
 	gl.DrawArrays(gl.TRIANGLES, 0, 6)

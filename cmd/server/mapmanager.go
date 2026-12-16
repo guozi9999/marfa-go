@@ -1,3 +1,4 @@
+// 本文件管理地图加载、属性和传送路线。
 package main
 
 import (
@@ -23,6 +24,7 @@ type MapRoute struct {
 type MapManager struct {
 	mapDir           string
 	teleportLandings map[*Environment][2]int // 地图目录和无坐标 NPC 传送共用的落点
+	expansionEntries map[*Environment][2]int // 新增公开地图的直达落点
 	maps             map[string]*Environment
 	routes           []MapRoute
 	mu               sync.RWMutex
@@ -83,9 +85,11 @@ func (m *MapManager) InitMapFlags(configDir string) {
 	}
 	var raw struct {
 		Maps []struct {
-			Index string   `json:"index"`
-			Name  string   `json:"name"`
-			Props []string `json:"props"`
+			Index  string   `json:"index"`
+			Name   string   `json:"name"`
+			Props  []string `json:"props"`
+			Source string   `json:"source"`
+			Entry  *[2]int  `json:"entry"`
 		} `json:"maps"`
 	}
 	if err := parseJSONC(data, &raw); err != nil {
@@ -95,13 +99,30 @@ func (m *MapManager) InitMapFlags(configDir string) {
 
 	matched := 0
 	mined := 0
+	m.expansionEntries = make(map[*Environment][2]int)
 	for _, mi := range raw.Maps {
 		env := m.FindMap(mi.Index)
+		if env == nil && mi.Source != "" {
+			source := m.FindMap(mi.Source)
+			if source != nil {
+				data, err := mapformat.Parse(filepath.Join(m.mapDir, source.Name+".map"))
+				if err != nil {
+					log.Logf(log.LevelWarn, "MapManager", "无法加载地图 %s 的地形 %s: %v", mi.Index, mi.Source, err)
+					continue
+				}
+				env = NewEnvironment(mi.Index, data)
+				m.maps[strings.ToLower(mi.Index)] = env
+			}
+		}
 		if env == nil {
 			continue
 		}
 		env.DisplayName = mi.Name
 		env.Flag = parseMapFlag(mi.Props)
+		if mi.Entry != nil && env.CanWalkEx(mi.Entry[0], mi.Entry[1], true) &&
+			m.FindRoute(env.Name, mi.Entry[0], mi.Entry[1]) == nil {
+			m.expansionEntries[env] = *mi.Entry
+		}
 		if env.Flag.Mine || env.Flag.Mine2 {
 			env.InitMineEvents()
 			mined++

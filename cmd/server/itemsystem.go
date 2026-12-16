@@ -933,6 +933,10 @@ func (p *PlayObject) RecalcAbilitys() {
 			case def.StdMode == 22 || def.StdMode == 23: // 戒指（抗毒）
 				p.AntiPoison += int(def.ACMax)
 				p.PoisonRecover += int(def.MACMax)
+				if def.StdMode == 23 {
+					// 狂风戒指等 23 类戒指用 AC/MAC 表示攻速加减（ItmUnit.pas:659-666）。
+					p.HitSpeed += int(def.AC) - int(def.MAC)
+				}
 			case def.StdMode == 62: // 腰带（负重）
 				p.WAbil.MaxHandWeight += uint16(def.ACMax)
 				p.WAbil.MaxWeight += uint16(def.MAC)

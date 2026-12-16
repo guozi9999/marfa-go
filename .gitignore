@@ -57,7 +57,7 @@ compile_commands.json
 .screenshots/
 
 # IDE / Editor
-.vscode/
+
 .idea/
 *.swp
 *.swo

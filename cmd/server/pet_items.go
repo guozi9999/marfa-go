@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
 // raiseSlaveRank 按现有逐级成长公式一次结算至目标等级。
@@ -15,9 +16,13 @@ func (o *MonsterObject) raiseSlaveRank(rank int) bool {
 	}
 	bonus := 3 * (rank*(rank+1) - o.slaveRank*(o.slaveRank+1)) / 2
 	o.WAbil.Level = uint16(min(65535, int(o.WAbil.Level)+rank-o.slaveRank))
-	o.WAbil.DC = makeLong(
-		min(65535, int(o.WAbil.DC&0xFFFF)+bonus),
-		min(65535, int(o.WAbil.DC>>16)+bonus),
+	power := &o.WAbil.DC
+	if o.meleeDamageType == protocol.StruckMagic {
+		power = &o.WAbil.MC
+	}
+	*power = makeLong(
+		min(65535, int(*power&0xFFFF)+bonus),
+		min(65535, int(*power>>16)+bonus),
 	)
 	o.MaxHP = min(65535, int(o.WAbil.MaxHP)+bonus*10)
 	o.WAbil.MaxHP, o.WAbil.HP = uint16(o.MaxHP), uint16(o.MaxHP)

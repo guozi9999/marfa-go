@@ -12,6 +12,23 @@ import (
 	"github.com/pyq0109/mirgo/internal/wil"
 )
 
+// TestMonsterSpriteAndHitScale 验证怪物放大后的边界和点击范围，以及城墙的原尺寸。
+func TestMonsterSpriteAndHitScale(t *testing.T) {
+	monster := &Actor{Type: ActorMonster, Race: 19}
+	left, top, w, h := monster.spriteBounds(-20, -60, 40, 60, 1)
+	if left != -24 || top != -72 || w != 48 || h != 72 {
+		t.Fatalf("怪物精灵边界 = (%v,%v,%v,%v)", left, top, w, h)
+	}
+	s := &PlayScene{resources: &engine.ResourceManager{}}
+	if !s.actorHitTest(monster, 0, -76) || s.actorHitTest(monster, 0, -85) {
+		t.Fatal("怪物点击范围应跟随放大后的包围盒")
+	}
+	wall := &Actor{Type: ActorMonster, Race: 98}
+	if s.actorHitTest(wall, 0, -76) || wall.spriteScale() != 1 {
+		t.Fatal("城墙应按原尺寸绘制和命中")
+	}
+}
+
 // TestObjectsCacheLazyInit 防 "assignment to entry in nil map" 回归：
 // frontImageData 直接把 s.objectsCaches[area] 传给 getTex 写入
 // （sceneplay.go），getObjectsLoader 必须保证该 area 的缓存 map 已创建，
@@ -102,11 +119,17 @@ func TestChaseFollowsCurrentTarget(t *testing.T) {
 					t.Fatalf("相距两格应沿来路走近，动作=%d 方向=%d", ident, dir)
 				}
 			}
-			s.sendAttack = func(ident, dir int) {
-				hits++
-				if ident != protocol.CMHit || dir != 2 {
-					t.Fatalf("相邻时应朝向怪物攻击，动作=%d 方向=%d", ident, dir)
+			var stops int
+			s.sendLockedAttack = func(ident, dir int, targetID int32) bool {
+				if targetID == protocol.CancelLockedMelee {
+					stops++
+					return true
 				}
+				hits++
+				if ident != protocol.CMHit || dir != 2 || targetID != monster.RecogID {
+					t.Fatalf("相邻时应锁定怪物攻击，动作=%d 方向=%d 目标=%d", ident, dir, targetID)
+				}
+				return true
 			}
 			x, y := float64(5*engine.TileWidth), float64(3*engine.TileHeight-12)
 			s.OnMouse(x, y, 0, 1, 0)
@@ -121,7 +144,7 @@ func TestChaseFollowsCurrentTarget(t *testing.T) {
 			// 模拟服务器确认走完一步后，怪物的最新状态。
 			s.State.MySelf = NewActor(1, 4, 3, 2)
 			s.ActionLock = false
-			s.lastMoveTick = 0
+			s.lastMoveTick = time.Now().UnixMilli()
 			switch state {
 			case "死亡":
 				monster.Death = true
@@ -135,7 +158,43 @@ func TestChaseFollowsCurrentTarget(t *testing.T) {
 			if state == "相邻" && hits != 1 || state != "相邻" && (hits != 0 || s.targetCret != nil) {
 				t.Fatalf("%s时攻击或目标状态错误，攻击次数=%d", state, hits)
 			}
+			if state == "相邻" {
+				my := s.State.MySelf
+				my.CurrentFrame++
+				frame := my.CurrentFrame
+				s.lastLockedMeleeTick -= 30
+				s.attackTarget(monster)
+				if hits != 2 || my.CurrentFrame != frame {
+					t.Fatalf("连砍续发应保留当前动画帧，攻击次数=%d 动画帧=%d", hits, my.CurrentFrame)
+				}
+				monster.Death = true
+				s.Update(0)
+				if stops != 1 {
+					t.Fatalf("目标死亡应取消连砍，取消次数=%d", stops)
+				}
+			}
 		})
+	}
+}
+
+// TestMoveAfterSpell 验证施法停顿为 10 毫秒，结束后可以打断动画移动。
+func TestMoveAfterSpell(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.mapData = &mapformat.MapData{Width: 12, Height: 12, CellInfos: make([]mapformat.CellInfo, 144)}
+	my := NewActor(1, 4, 4, 2)
+	my.IsSelf = true
+	s.State.MySelf = my
+	var moves int
+	s.sendMove = func(ident, dir int) { moves++ }
+	my.ReadyAction(ActorMsg{Ident: protocol.SMSpell, X: 4, Y: 4, Dir: 2})
+	start := time.Now().Add(time.Second).UnixMilli()
+	my.Run(start)
+	if my.SpellMoveUntil != start+10 || s.tryMoveStep(5, 4, false) || moves != 0 {
+		t.Fatal("施法开始后应停顿 10 毫秒")
+	}
+	my.SpellMoveUntil = time.Now().UnixMilli()
+	if !s.tryMoveStep(5, 4, false) || moves != 1 || my.CurrentAction != 0 {
+		t.Fatal("停顿结束后应立即允许走路，即使施法动画还未播完")
 	}
 }
 

@@ -26,12 +26,15 @@ const fragmentShader = `#version 330 core
 in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform vec4 u_color;
-uniform bool u_use_tex;
+uniform int u_use_tex;
 out vec4 frag_color;
 void main() {
-    if (u_use_tex) {
+    if (u_use_tex != 0) {
         vec4 t = texture(u_tex, v_uv);
         if (t.a < 0.01) discard;
+        if (u_use_tex == 2) {
+            t.rgb = vec3(dot(t.rgb, vec3(0.299, 0.587, 0.114)));
+        }
         frag_color = vec4(t.rgb * u_color.rgb, t.a * u_color.a);
     } else {
         frag_color = u_color;

@@ -1,6 +1,28 @@
+// 本文件定义客户端与服务端共用的消息格式和编号。
 package protocol
 
 import "fmt"
+
+// CancelLockedMelee 是近战消息 Recog 字段中的取消锁定标记。
+const CancelLockedMelee int32 = -1
+
+// SpellIntervalMillis 是客户端的施法按键间隔、移动停顿和服务端默认施法间隔。
+const SpellIntervalMillis = 10
+
+// ScaleActionInterval 按速度百分比换算间隔，零值沿用原速度。
+func ScaleActionInterval(interval, speed int64) int64 {
+	if speed == 0 || speed == 100 {
+		return interval
+	}
+	return max(1, interval*100/speed)
+}
+
+// SMStruck 消息体的 LTag2 区分命中反馈方式。
+const (
+	StruckPhysical = iota // 物理伤害
+	StruckMagic           // 魔法伤害
+	StruckMelee           // 玩家出刀命中，怪物继续当前动作
+)
 
 // DefaultMessage 是所有客户端-服务端通信的核心消息结构。
 // 大小：12 字节（并非某些文档所说的 16——16 是编码后的大小）
@@ -18,8 +40,8 @@ type DefaultMessage struct {
 
 // 角色管理
 const (
-	CMQueryUsername = 80
-	CMQueryBagItems = 81
+	CMQueryUsername  = 80
+	CMQueryBagItems  = 81
 	CMQueryUserState = 82
 
 	CMQueryChr     = 100
@@ -31,58 +53,58 @@ const (
 
 // 游戏操作
 const (
-	CMDropItem           = 1000
-	CMPickup             = 1001
-	CMOpenDoor           = 1002
-	CMTakeOnItem         = 1003
-	CMTakeOffItem        = 1004
-	CMEat                = 1006
-	CMButch              = 1007
-	CMMagicKeyChange     = 1008
-	CMSoftClose          = 1009
-	CMClickNPC           = 1010
-	CMMerchantDlgSelect  = 1011
-	CMMerchantQuerySellPrice = 1012
-	CMUserSellItem       = 1013
-	CMUserBuyItem        = 1014
-	CMUserGetDetailItem  = 1015
-	CMDropGold           = 1016
-	CMLoginNoticeOK      = 1018
-	CMGroupMode          = 1019
-	CMCreateGroup        = 1020
-	CMAddGroupMember     = 1021
-	CMDelGroupMember     = 1022
-	CMUserRepairItem     = 1023
+	CMDropItem                = 1000
+	CMPickup                  = 1001
+	CMOpenDoor                = 1002
+	CMTakeOnItem              = 1003
+	CMTakeOffItem             = 1004
+	CMEat                     = 1006
+	CMButch                   = 1007
+	CMMagicKeyChange          = 1008
+	CMSoftClose               = 1009
+	CMClickNPC                = 1010
+	CMMerchantDlgSelect       = 1011
+	CMMerchantQuerySellPrice  = 1012
+	CMUserSellItem            = 1013
+	CMUserBuyItem             = 1014
+	CMUserGetDetailItem       = 1015
+	CMDropGold                = 1016
+	CMLoginNoticeOK           = 1018
+	CMGroupMode               = 1019
+	CMCreateGroup             = 1020
+	CMAddGroupMember          = 1021
+	CMDelGroupMember          = 1022
+	CMUserRepairItem          = 1023
 	CMMerchantQueryRepairCost = 1024
-	CMDealTry            = 1025
-	CMDealAddItem        = 1026
-	CMDealDelItem        = 1027
-	CMDealCancel         = 1028
-	CMDealChgGold        = 1029
-	CMDealEnd            = 1030
-	CMUserStorageItem    = 1031
+	CMDealTry                 = 1025
+	CMDealAddItem             = 1026
+	CMDealDelItem             = 1027
+	CMDealCancel              = 1028
+	CMDealChgGold             = 1029
+	CMDealEnd                 = 1030
+	CMUserStorageItem         = 1031
 	CMUserTakeBackStorageItem = 1032
-	CMWantMinimap        = 1033
-	CMUserMakeDrugItem   = 1034
-	CMOpenGuildDlg       = 1035
-	CMGuildHome          = 1036
-	CMGuildMemberList    = 1037
-	CMGuildAddMember     = 1038
-	CMGuildDelMember     = 1039
-	CMGuildUpdateNotice  = 1040
-	CMGuildUpdateRankInfo = 1041
-	CMAdjustBonus        = 1043
-	CMGuildAlly          = 1044
-	CMGuildBreakAlly     = 1045
-	CMChangeAttackMode   = 1046
-	CMGuildWar           = 1047
-	CMMineDig            = 1048
-	CMWhisper            = 1049
-	CMLogout             = 1050
-	CMExitGame           = 1051
-	CMAddFriend          = 1052
-	CMDelFriend          = 1053
-	CMQueryFriends       = 1054
+	CMWantMinimap             = 1033
+	CMUserMakeDrugItem        = 1034
+	CMOpenGuildDlg            = 1035
+	CMGuildHome               = 1036
+	CMGuildMemberList         = 1037
+	CMGuildAddMember          = 1038
+	CMGuildDelMember          = 1039
+	CMGuildUpdateNotice       = 1040
+	CMGuildUpdateRankInfo     = 1041
+	CMAdjustBonus             = 1043
+	CMGuildAlly               = 1044
+	CMGuildBreakAlly          = 1045
+	CMChangeAttackMode        = 1046
+	CMGuildWar                = 1047
+	CMMineDig                 = 1048
+	CMWhisper                 = 1049
+	CMLogout                  = 1050
+	CMExitGame                = 1051
+	CMAddFriend               = 1052
+	CMDelFriend               = 1053
+	CMQueryFriends            = 1054
 )
 
 // 登录/账号
@@ -192,18 +214,18 @@ const (
 
 // 状态/信息（40-54）
 const (
-	SMHear             = 40
-	SMFeatureChanged   = 41
-	SMUsername         = 42
-	SMWinExp           = 44
-	SMLevelUp          = 45
-	SMDayChanging      = 46
-	SMLogon            = 50
-	SMNewMap           = 51
-	SMAbility          = 52
+	SMHear               = 40
+	SMFeatureChanged     = 41
+	SMUsername           = 42
+	SMWinExp             = 44
+	SMLevelUp            = 45
+	SMDayChanging        = 46
+	SMLogon              = 50
+	SMNewMap             = 51
+	SMAbility            = 52
 	SMHealthSpellChanged = 53
-	SMMapDescription   = 54
-	SMSpell2           = 117
+	SMMapDescription     = 54
+	SMSpell2             = 117
 )
 
 // 系统消息（100-104）
@@ -271,31 +293,31 @@ const (
 	SMSendUseItems  = 621
 	SMWeightChanged = 622
 
-	SMClearObjects = 633
-	SMChangeMap    = 634
-	SMEatOK        = 635
-	SMEatFail      = 636
-	SMButch        = 637
-	SMMagicFire    = 638
-	SMMagicFireFail = 639
-	SMMagicLvExp   = 640
-	SMDuraChange   = 642
-	SMMerchantSay  = 643
-	SMMerchantDlgClose = 644
-	SMSendGoodsList    = 645
-	SMSendUserSell     = 646
-	SMSendBuyPrice     = 647
-	SMUserSellItemOK   = 648
-	SMUserSellItemFail = 649
-	SMBuyItemSuccess   = 650
-	SMBuyItemFail      = 651
+	SMClearObjects        = 633
+	SMChangeMap           = 634
+	SMEatOK               = 635
+	SMEatFail             = 636
+	SMButch               = 637
+	SMMagicFire           = 638
+	SMMagicFireFail       = 639
+	SMMagicLvExp          = 640
+	SMDuraChange          = 642
+	SMMerchantSay         = 643
+	SMMerchantDlgClose    = 644
+	SMSendGoodsList       = 645
+	SMSendUserSell        = 646
+	SMSendBuyPrice        = 647
+	SMUserSellItemOK      = 648
+	SMUserSellItemFail    = 649
+	SMBuyItemSuccess      = 650
+	SMBuyItemFail         = 651
 	SMSendDetailGoodsList = 652
-	SMGoldChanged      = 653
-	SMChangeLight      = 654
-	SMLampChangeDura   = 655
-	SMChangeNameColor  = 656
-	SMCharStatusChanged = 657
-	SMSendNotice       = 658
+	SMGoldChanged         = 653
+	SMChangeLight         = 654
+	SMLampChangeDura      = 655
+	SMChangeNameColor     = 656
+	SMCharStatusChanged   = 657
+	SMSendNotice          = 658
 
 	// 组队操作（659-667）
 	SMGroupModeChanged = 659
@@ -330,24 +352,24 @@ const (
 	SMDealSuccess       = 687
 
 	// 仓库操作（700-707）
-	SMSendUserStorageItem      = 700
-	SMStorageOK                = 701
-	SMStorageFull              = 702
-	SMStorageFail              = 703
-	SMSaveItemList             = 704
-	SMTakeBackStorageItemOK    = 705
-	SMTakeBackStorageItemFail  = 706
+	SMSendUserStorageItem        = 700
+	SMStorageOK                  = 701
+	SMStorageFull                = 702
+	SMStorageFail                = 703
+	SMSaveItemList               = 704
+	SMTakeBackStorageItemOK      = 705
+	SMTakeBackStorageItemFail    = 706
 	SMTakeBackStorageItemFullBag = 707
 
 	SMAreaState = 766
 	SMMyStatus  = 708
 
-	SMDelItems           = 709
-	SMReadMinimapOK      = 710
-	SMReadMinimapFail    = 711
+	SMDelItems                 = 709
+	SMReadMinimapOK            = 710
+	SMReadMinimapFail          = 711
 	SMSendUserMakeDrugItemList = 712
-	SMMakeDrugSuccess    = 713
-	SMMakeDrugFail       = 714
+	SMMakeDrugSuccess          = 713
+	SMMakeDrugFail             = 714
 
 	// SMStdItems 在登录时一次性下发物品定义数据库（Go 的闭环做法；
 	// Delphi 则在每条物品消息中内嵌 TStdItem）。
@@ -866,6 +888,8 @@ func MsgName(ident uint16) string {
 		return "SM_ITEMUPDATE"
 	case SMMonsterSay:
 		return "SM_MONSTERSAY"
+	case SMPlayerActionSpeed:
+		return "SM_PLAYER_ACTION_SPEED"
 	default:
 		return fmt.Sprintf("UNKNOWN(%d)", ident)
 	}
@@ -892,7 +916,7 @@ const (
 	SMBreakWeapon       = 1102
 	SMInstanceHealGuage = 1103
 	SMChangeFace        = 1104
-	SMVersionFail    = 1106
+	SMVersionFail       = 1106
 	// SMLogoutOK/SMExitOK 为 Go 自创常量, Delphi 协议中不存在 (Grobal2.pas
 	// 全树无 SM_LOGOUT*; 原版 1100-1106 段只有 OPENHEALTH~VERSION_FAIL,
 	// 1107/1108 为空位, 无线格式冲突)。
@@ -901,21 +925,23 @@ const (
 	// 2535-2540)。Go 单端口持久连接无法"断连重来", 改为同步确认消息:
 	// 客户端以它为回选角并重新查角的时机, 等价于原版"断开→重连 SelGate→
 	// 连接建立即查角" (ClMain.pas:2561-2568, 2745-2748)。
-	SMLogoutOK       = 1107
-	SMExitOK         = 1108
-	SMFriendList     = 1109
-	SMAddFriendOK    = 1110
-	SMAddFriendFail  = 1111
-	SMDelFriendOK    = 1112
-	SMDelFriendFail  = 1113
-	SMFriendOnline   = 1114
-	SMFriendOffline  = 1115
+	SMLogoutOK      = 1107
+	SMExitOK        = 1108
+	SMFriendList    = 1109
+	SMAddFriendOK   = 1110
+	SMAddFriendFail = 1111
+	SMDelFriendOK   = 1112
+	SMDelFriendFail = 1113
+	SMFriendOnline  = 1114
+	SMFriendOffline = 1115
 )
 
 // 物品/怪物更新（1500+）
 const (
-	SMItemUpdate  = 1500
-	SMMonsterSay  = 1501
+	SMItemUpdate = 1500
+	SMMonsterSay = 1501
+	// SMPlayerActionSpeed 同步移动、近战倍率及法师、道士施法间隔。
+	SMPlayerActionSpeed = 1502
 )
 
 // ============================================================================

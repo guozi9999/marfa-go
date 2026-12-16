@@ -1,3 +1,4 @@
+// 本文件处理动物尸体的物品、肉质和挖肉操作。
 package main
 
 import (
@@ -34,20 +35,16 @@ func initMeatQuality(mon *MonsterObject) {
 	}
 }
 
-// rollCorpseItems 刷怪时把掉落表 roll 进尸体背包（Delphi MonGetRandomItems，
-// UsrEngn.pas:1536-1605，AddBaseObject 内调用 :1951）。动物死亡不散落，
-// 物品留尸体由 CM_BUTCH 挖出（ObjBase.pas:20982-20998 not m_boAnimal）。
+// rollCorpseItems 在动物死亡时按当前掉率生成尸体物品，由 CM_BUTCH 挖出。
 // 金币条目跳过：Delphi 金币 roll 进 m_nGold（:1563-1565），但动物死亡
 // 不 ScatterGolds、挖肉只取 m_ItemList，玩家永远拿不到，本就是死数据。
 func (e *UserEngine) rollCorpseItems(mon *MonsterObject) {
 	if e.DropTables == nil || e.ItemDB == nil {
 		return
 	}
+	multiplier := e.Config.getGameplayRates().DropMultiplier
 	for _, entry := range e.DropTables.GetDrops(mon.Name) {
-		if entry.Chance <= 0 || rand.Intn(entry.Chance) != 0 {
-			continue
-		}
-		if entry.Gold > 0 {
+		if entry.Gold > 0 || entry.Chance <= 0 || rand.Intn(entry.Chance) >= monsterDropWeight(entry, e.ItemDB, multiplier) {
 			continue
 		}
 		_, ui := createDropItem(e.ItemDB, entry.ItemName, &e.nextItemID, e.Config, false)

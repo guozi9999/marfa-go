@@ -40,7 +40,7 @@ func TestBroadcastStruckMsgCarriesHP(t *testing.T) {
 	observer.CurrX, observer.CurrY = 21, 20
 	env.AddObject(21, 20, OS_MOVINGOBJECT, observer)
 
-	env.broadcastStruckMsg(victim.BaseObject, victim.ID, int(victim.WAbil.HP), int(victim.WAbil.MaxHP), 40, 1)
+	env.broadcastStruckMsg(victim.BaseObject, observer.ID, int(victim.WAbil.HP), int(victim.WAbil.MaxHP), 40, 1)
 
 	msg, ok := observer.GetMsg()
 	if !ok {
@@ -51,6 +51,9 @@ func TestBroadcastStruckMsgCarriesHP(t *testing.T) {
 	}
 	if msg.SourceID != victim.ID {
 		t.Errorf("SourceID = %d, want 受害者 ID %d", msg.SourceID, victim.ID)
+	}
+	if msg.TargetID != observer.ID {
+		t.Errorf("TargetID = %d，期望攻击者 ID %d", msg.TargetID, observer.ID)
 	}
 	if msg.Param1 != 60 || msg.Param2 != 100 || msg.Param3 != 40 || msg.Dir != 1 {
 		t.Errorf("Param1/2/3/Dir = %d/%d/%d/%d, want 60/100/40/1",

@@ -101,11 +101,6 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		server.SendRaw(p.Session.ID, "#+FIR!")
 		return
 	}
-	// Delphi: 受击硬直阻止施法（ObjBase.pas:25234）。
-	if now-p.StruckTick < p.Engine.Config.GetStruckTime() {
-		p.sendMagicFail(server)
-		return
-	}
 	if !isImplementedActiveSpell(magID) {
 		p.sysMsg(server, def.MagName+"暂未实现。")
 		return
@@ -220,9 +215,18 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 	}
 
 	// 失败的目标、蓝量和耗材校验不占用施法间隔。
+	requestTick := msg.SpellRequestTick
+	if requestTick == 0 {
+		requestTick = now
+	}
 	spellTick := p.SpellTick
-	if !p.checkActionSpeed(now, p.Engine.Config.GetSpellInterval(), &spellTick, server) ||
-		!p.checkActionTransition(now, protocol.CMSpell, dir, server) {
+	spellInterval := p.Engine.Config.playerSpellInterval(def.Job)
+	if spellInterval > p.Engine.Config.GetSpellInterval() && requestTick-spellTick < spellInterval && !p.TestSpeedMode {
+		p.sendMagicFail(server)
+		return
+	}
+	if !p.checkActionSpeed(requestTick, spellInterval, &spellTick, server) ||
+		!p.checkActionTransition(requestTick, protocol.CMSpell, dir, server) {
 		return
 	}
 	p.SpellTick = spellTick
@@ -392,7 +396,7 @@ func (p *PlayObject) castWarriorSpell(server *netserver.TCPServer, magID, power,
 						p.envir.broadcastRefMsg(t.BaseObject, RM_WALK, t.ID, pushX, pushY, p.Dir)
 						// 伤害
 						dmg := rand.Intn(power+1) + power/2
-						p.applyDamage(server, t.BaseObject, dmg, p.Dir, false)
+						p.applyDamage(server, t.BaseObject, dmg, protocol.StruckPhysical)
 						pushed = true
 					}
 				case *PlayObject:
@@ -473,13 +477,13 @@ func (p *PlayObject) castWarriorSpell(server *netserver.TCPServer, magID, power,
 						damage = 0
 					}
 					if damage > 0 {
-						p.applyDamage(server, t.BaseObject, damage, p.Dir, false)
+						p.applyDamage(server, t.BaseObject, damage, protocol.StruckPhysical)
 					}
 				}
 			case *PlayObject:
 				if !t.Ghost && !t.Death && t.ID != p.ID {
 					damage := power
-					p.applyDamage(server, t.BaseObject, damage, p.Dir, false)
+					p.applyDamage(server, t.BaseObject, damage, protocol.StruckPhysical)
 				}
 			}
 		}
@@ -572,7 +576,7 @@ func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx
 			mon.TargetID = 0
 			mon.LastHiterID = 0
 			mon.PlayerMasterID = p.ID
-			p.sysMsg(server, "已收服"+mon.Name+"。")
+			p.sysMsg(server, "已收服"+mon.displayName()+"。")
 		} else {
 			p.sysMsg(server, "诱惑之光未能收服目标。")
 		}
@@ -582,7 +586,7 @@ func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx
 			levelDiff := int(p.WAbil.Level) - int(mon.WAbil.Level)
 			skillLevel := p.findMagic(magID).Level
 			if levelDiff-1+rand.Intn(2) > 0 && rand.Intn(100) < skillLevel*7+15+levelDiff {
-				p.applyDamage(server, mon.BaseObject, int(mon.WAbil.HP), p.Dir, true)
+				p.applyDamage(server, mon.BaseObject, int(mon.WAbil.HP), protocol.StruckMagic)
 				break
 			}
 		}
@@ -726,7 +730,7 @@ func (p *PlayObject) castTaoistSpell(server *netserver.TCPServer, magID, power, 
 						mon.CurrX, mon.CurrY = pushX, pushY
 						p.envir.AddObject(pushX, pushY, OS_MOVINGOBJECT, mon)
 						damage := power / 3
-						p.applyDamage(server, mon.BaseObject, damage, p.Dir, true)
+						p.applyDamage(server, mon.BaseObject, damage, protocol.StruckMagic)
 					}
 				}
 			}
@@ -807,6 +811,14 @@ func (p *PlayObject) summonPet(magID, x, y int) {
 	pet.envir = p.envir
 	pet.WAbil.Level = p.WAbil.Level
 	pet.WAbil.DC = uint32(petDC)
+	switch magID {
+	case 17:
+		pet.WAbil.DC = makeLong(300, 300)
+	case 30:
+		pet.WAbil.DC = 0
+		pet.WAbil.MC = makeLong(300, 300)
+		pet.meleeDamageType = protocol.StruckMagic
+	}
 	pet.HitPoint, pet.SpeedPoint = hit, speed
 	if magID == 41 {
 		pet.WAbil.MAC = uint32(3 + level/3)
@@ -832,7 +844,7 @@ func (p *PlayObject) doSpellDamageAt(server *netserver.TCPServer, damage, tx, ty
 func (p *PlayObject) doSpellDamage(server *netserver.TCPServer, damage int, target *BaseObject) {
 	damage -= getRPow(int(target.WAbil.MAC))
 	if damage > 0 {
-		p.applyDamage(server, target, damage, p.Dir, true)
+		p.applyDamage(server, target, damage, protocol.StruckMagic)
 	}
 }
 

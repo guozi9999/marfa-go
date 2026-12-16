@@ -70,7 +70,7 @@ serverconfig/        # 已 gitignore — 转换后的配置文件
 - WIL 懒加载：`Load()` 只读索引，`GetImage(idx)` 按需解码（全局字节预算 LRU 淘汰，默认 128MB，`wil.SetCacheLimit` 可调），像素拷入 GPU 后调 `ReleasePixels()` 归还，`Close()` 关闭句柄并清空缓存
 - 服务端 `Send()` 不编码 body，调用方自行 `protocol.EncodeString()`/`EncodeBuffer()`
 - 特化怪物/物体特效走数据化：在 `cmd/client/moneffect.go` 的 `monEffectTable`（raceImg→特效规格）加表项，不逐类硬编码 Delphi AxeMon/HerbActor 类；服务端配套消息路由在 playobject.go（RM_FLYAXE/RM_LIGHTING/RM_DIGUP/RM_DIGDOWN/RM_ALIVE）
-- 动物系怪物（race 51/52/53/84，Animal=true）死亡不散落物品：掉落物刷怪时 roll 进 `CorpseItems` 尸体背包，靠 CM_BUTCH 挖肉出货；尸体可见性与骨架化由 SearchViewRange/newVisibleEntryMsg 统一处理
+- 动物系怪物（race 51/52/53/84，Animal=true）死亡时按当前掉率结算物品，放入 `CorpseItems` 尸体背包，靠 CM_BUTCH 挖肉出货。尸体可见性与骨架化由 SearchViewRange/newVisibleEntryMsg 统一处理。
 
 ## 资源目录（位于 `D:\cq\mir2-code\`，不进项目仓库）
 
