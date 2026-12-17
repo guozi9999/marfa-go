@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"math/rand"
 	"path/filepath"
@@ -28,10 +29,11 @@ const (
 var debugRenderFrame int
 
 type GroundItemInfo struct {
-	ID    int32
-	X, Y  int
-	Looks int
-	Name  string
+	nextPickup int64 // 自动拾取失败时，稍后再试同一个地面物品。
+	ID         int32
+	X, Y       int
+	Looks      int
+	Name       string
 	// FlashTime 记录落地时刻，驱动每物品独立的闪光相位
 	// （Delphi DropItem.FlashTime，PlayScn.pas:1352-1357）。
 	FlashTime int64
@@ -105,12 +107,14 @@ type PlayScene struct {
 	sendAttack            func(ident int, dir int)
 	sendLockedAttack      func(ident, dir int, targetID int32) bool
 	sendPickup            func()
+	sendPickupItem        func(int32)
 	sendButch             func(targetID int32)
 	sendChat              func(text string)
 	sendSpell             func(magID int, x, y int, targetID int32)
 	sendRefreshBag        func()
 	sendNpcClick          func(npcID int)
 	sendDealCancel        func()
+	sendPackedDrug        func(makeIndex int32, drug uint16)
 	sendUseItem           func(makeIndex int32)                         // CMEat，通过 MakeIndex 定位物品
 	sendBuyItem           func(npcID int32, makeIndex int, name string) // CMUserBuyItem（Delphi SendBuyItem）
 	sendGetDetailItem     func(npcID int32, offset int, name string)    // CMUserGetDetailItem（装备子菜单）
@@ -175,9 +179,8 @@ type PlayScene struct {
 
 	actionFailLockUntil int64
 
-	lastHitTick         int64
-	lockedMeleeTarget   int32
-	lastLockedMeleeTick int64
+	lastHitTick       int64
+	lockedMeleeTarget int32
 
 	// UI 框架（DWinCtl 移植）：面板、按钮、网格、模态框。
 	ui            *UIManager
@@ -193,6 +196,14 @@ type PlayScene struct {
 	smartWideHit  bool // 半月只在正前方和剑气范围内都有怪物时使用
 	assistItems   assistItemSettings
 	protection    assistProtection
+	assistOptions assistOptions
+	assistHunt    assistHunt
+	assistFile    string
+	restoreSwords bool
+	assistMap     uint16
+	assistRange   int
+	nextAutoSpell int64
+	fireReadyAt   int64
 	stateSlotBtns [13]*UIControl
 	stateMagBtns  [5]*UIControl
 	statePageUp   *UIControl
@@ -352,6 +363,7 @@ func NewPlayScene(gl *engine.GLState, resources *engine.ResourceManager, mapDir 
 		ui:             NewUIManager(gl, resources, nil),
 
 		showAllItemNames: true,
+		assistOptions:    defaultAssistOptions(),
 	}
 	// 手持物品时点击空白处将物品丢到地面
 	// （FState.pas:1865-1886 DBackgroundBackgroundClick）。
@@ -645,6 +657,9 @@ func (s *PlayScene) loadMap(mapName string, loaded *mapformat.MapData) error {
 		s.mapData = m
 	}
 	s.clearMapObjects()
+	s.stopAssistHunt()
+	s.assistMap = 0
+	s.assistRange = 0
 	s.stopLockedMelee()
 	if !sameMap {
 		s.events = NewEventManager()
@@ -691,6 +706,7 @@ func (s *PlayScene) Open() {
 }
 
 func (s *PlayScene) Close() {
+	s.stopAssistHunt()
 	s.stopLockedMelee()
 	gActiveUI = nil
 	gSound.SilenceSound()
@@ -723,6 +739,12 @@ func (s *PlayScene) Close() {
 	s.gapThrust, s.smartWideHit = false, false
 	s.assistItems = assistItemSettings{}
 	s.protection = newAssistProtection()
+	s.assistFile = ""
+	s.restoreSwords = false
+	s.assistMap = 0
+	s.nextAutoSpell = 0
+	s.fireReadyAt = 0
+	s.canFireHit = false
 
 	s.State.Reset()
 	log.Logf(log.LevelInfo, "PlayScene", "closed")
@@ -789,19 +811,9 @@ func (s *PlayScene) Update(dt float64) {
 	s.checkNpcWalkAway()
 	s.updateProtection(now)
 
-	// 自动捡物：每 50ms 捡脚下物品（Delphi ClMain.pas:2443-2466，
-	// 原版按 ShowItem.boAutoPickup 过滤；Go 无配置表，捡脚下全部）。
-	if s.autoPickup && s.sendPickup != nil && s.State.MySelf != nil &&
-		!s.State.MySelf.Death && now-s.lastAutoPickupTick >= 50 {
-		s.lastAutoPickupTick = now
-		my := s.State.MySelf
-		for _, gi := range s.groundItems {
-			if gi.X == my.CurrX && gi.Y == my.CurrY {
-				s.sendPickup()
-				break
-			}
-		}
-	}
+	s.updateAssistHunt(now)
+	s.updateAssistPickup(now)
+	s.updateAssistSpell(now)
 
 	// SMInstanceHealGuage 瞬时血条到期关闭（Delphi ClMain.pas:4303-4313）
 	for _, a := range s.State.Actors.All() {
@@ -824,6 +836,7 @@ func (s *PlayScene) Update(dt float64) {
 	}
 
 	if s.State.MySelf != nil && s.cam != nil && s.mapData != nil {
+		s.cam.Zoom = float64(max(75, s.assistOptions.Zoom)) / 100
 		my := s.State.MySelf
 		wx := float64(my.Rx)*engine.TileWidth + my.ShiftX + engine.TileWidth/2
 		wy := float64(my.Ry)*engine.TileHeight + my.ShiftY + engine.TileHeight/2
@@ -859,7 +872,7 @@ func (s *PlayScene) Update(dt float64) {
 		}
 
 		// 追击每次使用目标的最新坐标，避免继续走向旧位置。
-		if a := s.targetCret; a != nil && s.shouldAttack(a) {
+		if a := s.targetCret; a != nil && !s.assistHunt.active && s.shouldAttack(a) {
 			dist := max(absInt(my.CurrX-a.CurrX), absInt(my.CurrY-a.CurrY))
 			if s.inMeleeRange(a) {
 				s.attackTarget(a)
@@ -869,6 +882,10 @@ func (s *PlayScene) Update(dt float64) {
 				dx, dy := dirOffset((dir + 4) % 8)
 				s.tryMoveStep(a.CurrX+dx, a.CurrY+dy, dist > 2)
 			}
+		}
+		if a := s.targetCret; a != nil && s.assistHunt.melee && s.shouldAttack(a) && s.inMeleeRange(a) &&
+			huntContains(image.Pt(a.CurrX, a.CurrY), s.assistHunt.center, s.assistOptions.HuntRadius) {
+			s.attackTarget(a)
 		}
 	}
 
@@ -1477,7 +1494,7 @@ func (s *PlayScene) drawActorLabels(proj [16]float32) {
 				s.text.DrawTextOutline(label, x, y, 1, 1, 1, 1, 0, 0, 0, 1, proj)
 			}
 		}
-		if s.text != nil && a.UserName != "" {
+		if s.text != nil && a.UserName != "" && !s.assistOptions.HideNames {
 			x := centerX - float32(s.text.MeasureText(a.UserName))/2
 			textY := nameY - float32(s.text.LineHeight())/2
 			r, g, b := nameColorRGB(a.NameColor)
@@ -1819,6 +1836,10 @@ func (s *PlayScene) OnKey(key int, action int) {
 			s.itemMove.Cancel(s.State)
 			return
 		}
+		if s.assistHunt.active {
+			s.stopAssistHunt()
+			return
+		}
 		if s.targetCret != nil || s.targetX >= 0 || s.leftHeld || s.rightHeld { // Esc 停止追击或移动
 			s.leftHeld, s.rightHeld = false, false
 			s.targetCret = nil
@@ -1936,6 +1957,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 			if s.ctrlDown {
 				// Ctrl+Z — 切换显示所有地面物品名（ClMain:1564-1567，不门控）
 				s.showAllItemNames = !s.showAllItemNames
+				s.saveAssistSettings()
 			} else if !s.chatMode {
 				// Z — 拾取物品（裸 Z 聊天时不响应，ClMain:1568）
 				if s.sendPickup != nil {
@@ -1949,6 +1971,10 @@ func (s *PlayScene) OnKey(key int, action int) {
 			}
 			return
 		case 88: // Alt+X — 登出（ClMain:1575-1593）
+			if s.ctrlDown && s.altDown {
+				s.toggleAssistHunt()
+				return
+			}
 			if s.altDown {
 				s.tryLogout()
 			}
@@ -1962,6 +1988,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 			// 原版在 ShowItem 配置对话框，Go 闭环以快捷键替代）。
 			if s.ctrlDown {
 				s.autoPickup = !s.autoPickup
+				s.saveAssistSettings()
 				state := "关闭"
 				if s.autoPickup {
 					state = "开启"
@@ -2036,6 +2063,11 @@ func (s *PlayScene) OnKey(key int, action int) {
 								}
 							}
 						}
+						// 鼠标未指向目标时，优先使用仍在视野内的已锁定怪物。
+						if target := s.targetCret; targetID == 0 && target != nil && target.Type == ActorMonster &&
+							!target.Death && !target.Burrowed && s.State.Actors.Get(target.RecogID) == target {
+							targetID = target.RecogID
+						}
 						s.sendSpell(magID, tx, ty, targetID)
 						s.lastSpellTick = now
 					}
@@ -2048,13 +2080,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 		// 数字 1-6 使用腰带物品。Delphi EatItem 仅接受 StdMode<=3
 		//（药品类，ClMain.pas:1950）。
 		if !s.chatMode && key >= 49 && key <= 54 {
-			if item := s.State.BeltItems[key-49]; item != nil && item.Def != nil &&
-				item.Def.StdMode <= 3 && s.sendUseItem != nil {
-				if idx := itemUseSoundIdx(item.Def.StdMode); idx >= 0 {
-					gSound.PlaySound(idx)
-				}
-				s.sendUseItem(item.MakeIndex)
-			}
+			s.useBeltSlot(key - 49)
 			return
 		}
 	}
@@ -2234,6 +2260,10 @@ func (s *PlayScene) OnMouse(x, y float64, button int, action int, mods int) {
 
 	if action != 1 {
 		return
+	}
+	if s.assistHunt.active && (button == 0 || button == 1) &&
+		y < MapSurfaceH && !s.ui.blocksWorldClick(ix, iy) {
+		s.stopAssistHunt()
 	}
 
 	const (
@@ -2566,38 +2596,32 @@ func (s *PlayScene) stopLockedMelee() {
 	}
 }
 
-// attackTarget 刷新服务端锁定目标，挥刀动画播完时再开始下一次动画。
+// attackTarget 在攻击间隔和挥刀动画结束后，向锁定目标发起一次攻击。
 func (s *PlayScene) attackTarget(a *Actor) {
 	my := s.State.MySelf
 	if s.sendLockedAttack == nil || !s.inMeleeRange(a) ||
-		(!my.IsIdle() && !my.isMeleeAction()) || !s.ServerAcceptNextAction() {
+		!my.IsIdle() || !s.ServerAcceptNextAction() || !s.canNextHit() {
 		return
 	}
 	now := time.Now().UnixMilli()
-	if s.lockedMeleeTarget == a.RecogID && !my.IsIdle() && now-s.lastLockedMeleeTick < 30 {
-		return
-	}
 	dir := dirToward(my.CurrX, my.CurrY, a.CurrX, a.CurrY)
-	if s.gapThrust && s.canLongHit && s.State.Job == 0 && s.sendMove != nil &&
+	if s.gapThrust && !(s.assistOptions.CloseFire && s.canFireHit) && s.canLongHit && s.State.Job == 0 && s.sendMove != nil &&
 		s.State.UseItems[protocol.UWeapon] != nil && a.Type == ActorMonster &&
 		max(absInt(my.CurrX-a.CurrX), absInt(my.CurrY-a.CurrY)) == 1 {
 		dx, dy := dirOffset(dir)
 		x, y := my.CurrX-dx, my.CurrY-dy
-		if s.CanWalk(x, y) {
+		if (!s.assistHunt.active || huntContains(image.Pt(x, y), s.assistHunt.center, s.assistOptions.HuntRadius)) && s.CanWalk(x, y) {
 			s.stopLockedMelee()
 			s.tryMoveStep(x, y, false)
 			return
 		}
 	}
-	hitMsg := s.attackHitType(dir)
+	hitMsg := s.attackHitTypeForRange(dir, max(absInt(my.CurrX-a.CurrX), absInt(my.CurrY-a.CurrY)) <= 1)
 	if s.sendLockedAttack(hitMsg, dir, a.RecogID) {
 		s.lockedMeleeTarget = a.RecogID
-		s.lastLockedMeleeTick = now
 		s.lastHitTick = now
-		if my.IsIdle() {
-			my.LockEndFrame = false
-			my.ReadyAction(ActorMsg{Ident: hitMsg, X: my.CurrX, Y: my.CurrY, Dir: dir, MoveStart: now})
-		}
+		my.LockEndFrame = false
+		my.ReadyAction(ActorMsg{Ident: hitMsg, X: my.CurrX, Y: my.CurrY, Dir: dir, MoveStart: now})
 	}
 }
 
@@ -2607,14 +2631,20 @@ func (s *PlayScene) inMeleeRange(a *Actor) bool {
 	dx, dy := absInt(my.CurrX-a.CurrX), absInt(my.CurrY-a.CurrY)
 	dist := max(dx, dy)
 	return dist <= 1 || (s.canLongHit && s.State.UseItems[protocol.UWeapon] != nil &&
+		!(s.assistOptions.CloseFire && s.canFireHit) &&
 		dist == 2 && (dx == 0 || dy == 0 || dx == dy))
 }
 
 // attackHitType 命中目标时的特殊攻击优先级链（ClMain.pas:2139-2161）。
 // 基础 = StdMode=6 武器 → CM_HEAVYHIT，否则 CM_HIT；链上命中则覆盖。
 func (s *PlayScene) attackHitType(dir int) int {
+	return s.attackHitTypeForRange(dir, true)
+}
+
+// attackHitTypeForRange 保留近身烈火直到锁定目标进入一格范围。
+func (s *PlayScene) attackHitTypeForRange(dir int, adjacent bool) int {
 	// 烈火蓄力时已扣除魔法值，出刀只检查蓄力标记和武器。
-	if s.canFireHit && s.State.UseItems[protocol.UWeapon] != nil {
+	if s.canFireHit && (!s.assistOptions.CloseFire || adjacent) && s.State.UseItems[protocol.UWeapon] != nil {
 		return protocol.CMFireHit
 	}
 	// 攻杀剑术（一次性）

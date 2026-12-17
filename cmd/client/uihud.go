@@ -459,26 +459,19 @@ func (s *PlayScene) beltClick(slot int) {
 		// :3883-3897). 从背包拿起的物品保留其背包格位 (服务端模型);
 		// 腰带只保存引用.
 		if s.itemMove.Index >= 0 && s.itemMove.Item.Def != nil && s.itemMove.Item.Def.StdMode <= 3 {
-			if old := st.BeltItems[slot]; old != nil {
-				// 目标格已占用: 交换, 原格物品换到光标上
-				// (FState:3887-3891). 腰带是背包引用, 同拾取一样
-				// 把旧物品从背包移除; 取消时 Index 格为空可复原
-				// (Delphi 取消经 AddItemBag 放回, :1829-1834).
-				held := s.itemMove.Item
-				oldCopy := *old
-				st.BeltItems[slot] = &held
-				bagSlot := st.FindBagItemByMakeIndex(oldCopy.MakeIndex)
-				if bagSlot >= 0 {
-					st.BagItems[bagSlot] = nil
-				}
-				s.itemMove.Item = oldCopy
-				s.itemMove.Index = bagSlot
-				s.itemMove.FromBelt = slot
+			held := s.itemMove.Item
+			old := st.BeltItems[slot]
+			st.BagItems[s.itemMove.Index] = &held
+			st.BeltItems[slot] = &held
+			st.beltTypes[slot] = held.Idx
+			if old != nil {
+				bagSlot := st.FindBagItemByMakeIndex(old.MakeIndex)
+				st.BagItems[bagSlot] = nil
+				s.itemMove.Begin(bagSlot, old)
 			} else {
-				it := s.itemMove.Item
-				st.BeltItems[slot] = &it
 				s.itemMove.End()
 			}
+			s.saveAssistSettings()
 		}
 		return
 	}
@@ -491,6 +484,7 @@ func (s *PlayScene) beltClick(slot int) {
 	s.itemMove.Begin(bagSlot, item)
 	s.itemMove.FromBelt = slot
 	st.BeltItems[slot] = nil
+	st.beltTypes[slot] = 0
 	if bagSlot >= 0 {
 		st.BagItems[bagSlot] = nil
 	}
@@ -505,8 +499,25 @@ func (s *PlayScene) beltDblClick(slot int) {
 		if s.itemMove.FromBelt == slot && s.itemMove.Item.Def != nil {
 			stdMode := s.itemMove.Item.Def.StdMode
 			if stdMode <= 4 || stdMode == 31 {
-				s.useHeldItem(s.itemMove.Item)
-				s.itemMove.End()
+				item := s.itemMove.Item
+				s.itemMove.Cancel(s.State)
+				s.useHeldItem(item)
+			}
+		}
+		return
+	}
+	s.useBeltSlot(slot)
+}
+
+// useBeltSlot 优先用散药，已耗尽的格位可以直接使用同种药包。
+func (s *PlayScene) useBeltSlot(slot int) {
+	if s.State.BeltItems[slot] == nil {
+		if drug := s.State.beltTypes[slot]; drug != 0 && s.sendPackedDrug != nil {
+			for _, it := range s.State.BagItems {
+				if it != nil && s.State.packDrugs[it.Idx] == drug {
+					s.sendPackedDrug(it.MakeIndex, drug)
+					return
+				}
 			}
 		}
 		return

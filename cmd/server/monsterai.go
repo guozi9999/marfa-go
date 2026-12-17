@@ -276,20 +276,7 @@ func (o *MonsterObject) calcMagicCastDamage(target *BaseObject) int {
 			if def.MaxPower > def.Power {
 				power = def.Power + rand.Intn(def.MaxPower-def.Power+1)
 			}
-			if power < 1 {
-				power = 1
-			}
-			loMAC := int(target.WAbil.MAC & 0xFFFF)
-			hiMAC := int(target.WAbil.MAC >> 16)
-			antiMagic := loMAC
-			if hiMAC > loMAC {
-				antiMagic = loMAC + rand.Intn(hiMAC-loMAC+1)
-			}
-			damage := power - antiMagic
-			if damage < 1 {
-				damage = 1
-			}
-			return damage
+			return max(0, power-getRPow(int(target.WAbil.MAC)))
 		}
 	}
 	return o.calcMonsterMagicDamage(target)
@@ -331,23 +318,19 @@ func (o *MonsterObject) runPoisonAI(server *netserver.TCPServer, target *PlayObj
 		}
 		o.HitTick = now
 		o.Dir = dirToward(o.CurrX, o.CurrY, target.CurrX, target.CurrY)
-		damage := o.calcMonsterDamage(target.BaseObject)
-		o.applyMonsterDamageToPlayer(server, target, damage, now)
-		if rand.Intn(3) == 0 {
-			target.MakePoison(POISON_DECHEALTH, 80, 3*monsterDamageMultiplier)
+		spd := target.SpeedPoint
+		if spd < 1 {
+			spd = 1
 		}
-		if rand.Intn(4) == 0 {
-			target.MakePoison(POISON_DAMAGEARMOR, 80, 0)
+		if rand.Intn(spd) < o.HitPoint {
+			damage := o.calcMonsterMagicDamage(target.BaseObject)
+			o.applyMonsterDamageToPlayer(server, target, damage, now)
+			// Delphi TGasAttackMonster：命中后按抗毒属性概率造成短暂石化。
+			if rand.Intn(target.AntiPoison+20) == 0 {
+				target.MakePoison(POISON_STONE, 5, 0)
+			}
 		}
 		o.SendRefMsg(RM_HIT, o.Dir, o.CurrX, o.CurrY, "")
-		o.FocusTick = now
-		return
-	}
-	if dist <= 4 && o.StatusTimeArr[POISON_LOCKSPELL] <= 0 && o.envir.CanFlyLine(o.CurrX, o.CurrY, target.CurrX, target.CurrY) && now-o.HitTick > o.AttackSpeed*2 {
-		o.HitTick = now
-		o.Dir = dirToward(o.CurrX, o.CurrY, target.CurrX, target.CurrY)
-		target.MakePoison(POISON_DECHEALTH, 60, 3*monsterDamageMultiplier)
-		o.SendRefMsg(RM_SPELL, o.Dir, o.CurrX, o.CurrY, "")
 		o.FocusTick = now
 		return
 	}
@@ -365,7 +348,7 @@ func (o *MonsterObject) runGuardAI(server *netserver.TCPServer, now int64) {
 	if vr <= 0 {
 		vr = 12
 	}
-	vr += o.CoolEye
+	// 守卫的反隐判定使用 CoolEye，扫描范围使用视野半径。
 	var best *PlayObject
 	bestDist := 999999
 	for _, obj := range o.envir.GetRangeObjects(o.CurrX, o.CurrY, vr) {
@@ -581,22 +564,7 @@ func (o *MonsterObject) runFireballAI(server *netserver.TCPServer, target *PlayO
 			o.HitTick = now
 			o.Dir = dirToward(o.CurrX, o.CurrY, target.CurrX, target.CurrY)
 			// MC 伤害，MAC 减伤（Delphi GetMagStruckDamage）
-			loMC := int(o.WAbil.MC & 0xFFFF)
-			hiMC := int(o.WAbil.MC >> 16)
-			damage := loMC
-			if hiMC > loMC {
-				damage = loMC + rand.Intn(hiMC-loMC+1)
-			}
-			loMAC := int(target.WAbil.MAC & 0xFFFF)
-			hiMAC := int(target.WAbil.MAC >> 16)
-			antiMagic := loMAC
-			if hiMAC > loMAC {
-				antiMagic = loMAC + rand.Intn(hiMAC-loMAC+1)
-			}
-			damage -= antiMagic
-			if damage < 1 {
-				damage = 1
-			}
+			damage := max(0, getRPow(int(o.WAbil.MC))-getRPow(int(target.WAbil.MAC)))
 			o.applyMonsterDamageToPlayer(server, target, damage, now)
 			o.FocusTick = now
 			o.SendRefMsg(RM_SPELL, o.Dir, o.CurrX, o.CurrY, "")
@@ -636,7 +604,7 @@ func (o *MonsterObject) runSpitAI(server *netserver.TCPServer, target *PlayObjec
 							o.applyMonsterDamageToPlayer(server, p, damage, now)
 							// Delphi: THighRiskSpider(118) 为非毒变种
 							if o.spitPoison && rand.Intn(3) == 0 {
-								p.MakePoison(POISON_DECHEALTH, 60, 3*monsterDamageMultiplier)
+								p.MakePoison(POISON_DECHEALTH, 60, 3)
 							}
 						}
 					}
@@ -719,7 +687,7 @@ func (o *MonsterObject) runCentiKingAI(server *netserver.TCPServer, target *Play
 				o.applyMonsterDamageToPlayer(server, p, damage, now)
 				if rand.Intn(4) == 0 {
 					if rand.Intn(3) != 0 {
-						p.MakePoison(POISON_DECHEALTH, 60, 3*monsterDamageMultiplier)
+						p.MakePoison(POISON_DECHEALTH, 60, 3)
 					} else {
 						p.MakePoison(POISON_STONE, 5, 0)
 					}
@@ -998,38 +966,8 @@ func (o *MonsterObject) runBoneKingAI(server *netserver.TCPServer, e *UserEngine
 // halfPhysHalfMag — Delphi HitMagAttackTarget(nPower div 2, nPower div 2)：
 // 一半走物理减伤（AC），一半走魔法减伤（MAC）。
 func halfPhysHalfMag(target *BaseObject, power int) int {
-	if power < 2 {
-		return 1
-	}
 	half := power / 2
-
-	loAC := int(target.WAbil.AC & 0xFFFF)
-	hiAC := int(target.WAbil.AC >> 16)
-	armor := loAC
-	if hiAC > loAC {
-		armor = loAC + rand.Intn(hiAC-loAC+1)
-	}
-	phys := half - armor
-	if phys < 0 {
-		phys = 0
-	}
-
-	loMAC := int(target.WAbil.MAC & 0xFFFF)
-	hiMAC := int(target.WAbil.MAC >> 16)
-	antiMagic := loMAC
-	if hiMAC > loMAC {
-		antiMagic = loMAC + rand.Intn(hiMAC-loMAC+1)
-	}
-	mag := half - antiMagic
-	if mag < 0 {
-		mag = 0
-	}
-
-	damage := phys + mag
-	if damage < 1 {
-		damage = 1
-	}
-	return damage
+	return meleeDamage(target, half) + max(0, half-getRPow(int(target.WAbil.MAC)))
 }
 
 // runTouchPoisonAI — Delphi TGreenMonster/TRedMonster（ObjMon3.pas:1269-1339）：
@@ -1049,7 +987,7 @@ func (o *MonsterObject) runTouchPoisonAI(server *netserver.TCPServer, target *Pl
 			// Delphi 30s；Go 玩家状态每 100ms -1 → ×10。
 			// 注：Go 绿毒每 tick 结算与 Delphi 每 2.5s 结算的速率差异是既有问题。
 			if kind == POISON_DECHEALTH {
-				target.MakePoison(POISON_DECHEALTH, 300, monsterDamageMultiplier)
+				target.MakePoison(POISON_DECHEALTH, 300, 1)
 			} else {
 				target.MakePoison(POISON_DAMAGEARMOR, 300, 0)
 			}
@@ -1082,7 +1020,7 @@ func (o *MonsterObject) runKhazardAI(server *netserver.TCPServer, target *PlayOb
 			}
 			// Delphi Random(1)=0 恒真，判定只剩 Random(AntiPoison+7)<=6
 			if rand.Intn(anti+7) <= 6 {
-				target.MakePoison(POISON_DECHEALTH, 350, monsterDamageMultiplier)
+				target.MakePoison(POISON_DECHEALTH, 350, 1)
 				return // Delphi Exit：跳过本 tick 基类 AI
 			}
 		}

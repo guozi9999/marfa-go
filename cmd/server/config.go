@@ -390,6 +390,14 @@ func (c *ServerConfig) GetZenLimit() int64 {
 	return 50
 }
 
+// GetMonLimit 返回怪物处理单轮时间预算，单位为毫秒。
+func (c *ServerConfig) GetMonLimit() int64 {
+	if c.Server.Limits.MonLimit > 0 {
+		return int64(c.Server.Limits.MonLimit)
+	}
+	return 30
+}
+
 func (c *ServerConfig) GetMonGenRate() int {
 	if c.Game.MonGenRate > 0 {
 		return c.Game.MonGenRate
@@ -483,7 +491,7 @@ func (c *ServerConfig) GetSpellInterval() int64 {
 	if c.Game.SpellInterval > 0 {
 		return c.Game.SpellInterval
 	}
-	return protocol.SpellIntervalMillis
+	return 600
 }
 
 func (c *ServerConfig) GetDigUpInterval() int64 {
@@ -497,7 +505,8 @@ func (c *ServerConfig) GetMagicAttackRange() int {
 	if c.Game.MagicAttackRange > 0 {
 		return c.Game.MagicAttackRange
 	}
-	return 12
+	// Delphi g_Config.nMagicAttackRage 默认值为 8。
+	return 8
 }
 
 func (c *ServerConfig) GetServerHostPort() (string, int) {

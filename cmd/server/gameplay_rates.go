@@ -68,11 +68,6 @@ func (c *ServerConfig) playerSpellInterval(job int) int64 {
 	return c.GetSpellInterval()
 }
 
-// playerLockedMeleeInterval 返回锁定目标时的近战结算间隔。
-func (c *ServerConfig) playerLockedMeleeInterval() int64 {
-	return protocol.ScaleActionInterval(lockedMeleeInterval, c.getGameplayRates().AttackSpeed)
-}
-
 // sendPlayerActionSpeed 在登录和保存配置后同步角色速度。
 func (c *ServerConfig) sendPlayerActionSpeed(server *netserver.TCPServer, sessionID int64) {
 	rates := c.getGameplayRates()

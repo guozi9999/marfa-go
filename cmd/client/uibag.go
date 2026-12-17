@@ -313,6 +313,9 @@ func (s *PlayScene) bagGridSelect(col, row int) {
 			target := st.BagItems[idx]
 			held := s.itemMove.Item
 			st.BagItems[mi], st.BagItems[idx] = target, &held
+			if s.itemMove.FromBelt >= 0 {
+				s.saveAssistSettings()
+			}
 		}
 		s.itemMove.End()
 	}
@@ -340,8 +343,8 @@ func (s *PlayScene) bagGridDblClick(col, row int) {
 	if s.itemMove.Index == idx {
 		item := s.itemMove.Item
 		if item.Def != nil && (item.Def.StdMode <= 4 || item.Def.StdMode == 31) {
+			s.itemMove.Cancel(s.State)
 			s.useHeldItem(item)
-			s.itemMove.End()
 		} else {
 			// 武器等不能直接使用的物品，双击时放回原格。
 			s.itemMove.Cancel(s.State)
@@ -381,7 +384,7 @@ func (s *PlayScene) takeOnTargetSlot(stdMode byte) int {
 
 // useHeldItem 使用手持物品 (Delphi EatItem -1 分支,
 // ClMain.pas:1975-1999)。StdMode=4 且 Shape<100 的技能书先弹学习
-// 确认; 取消时物品放回背包首个空位 (ClMain.pas:1984-1987)。
+// 确认; 确认前保留原格，收到服务端删除消息后再移除。
 func (s *PlayScene) useHeldItem(item BagItem) {
 	if item.Def == nil || s.sendUseItem == nil {
 		return
@@ -403,8 +406,6 @@ func (s *PlayScene) useHeldItem(item BagItem) {
 			[]ModalResult{MrYes, MrNo}, DlgNormal, func(mr ModalResult) {
 				if mr == MrYes {
 					send()
-				} else {
-					returnItemToBag(s.State, item)
 				}
 			})
 		return

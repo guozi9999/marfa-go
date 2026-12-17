@@ -969,9 +969,7 @@ func (a *Actor) Run(now int64) {
 			return
 		}
 		ft := a.FrameTime
-		if !a.IsSelf && a.UseMagic {
-			ft = ft * 10 / 18
-		} else if a.MsgMuch {
+		if a.MsgMuch && !a.UseMagic {
 			ft = ft * 2 / 3
 		}
 		if a.IsSelf && a.Type == ActorHuman && a.isMeleeAction() {
@@ -1713,8 +1711,8 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 		a.drawWingLayer(glState, resources, screenX, screenY, tintR, tintG, tintB, useTint, alpha, scrollScale, proj)
 	}
 
-	// D2 Layer 7: 魔法盾泡泡（STATE_BUBBLEDEFENCEUP = 0x00020000）
-	if a.State&0x00020000 != 0 && resources.Magic != nil {
+	// D2 Layer 7: 魔法盾泡泡（GetCharStatus 的 STATE_BUBBLEDEFENCEUP = 0x00100000）
+	if a.State&0x00100000 != 0 && resources.Magic != nil {
 		var bubbleBase int
 		if a.CurrentAction == protocol.SMStruck || a.StruckEffectUntil > time.Now().UnixMilli() {
 			bubbleBase = 3900 // MAGBUBBLESTRUCKBASE

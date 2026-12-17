@@ -46,6 +46,7 @@ type MapFlag struct {
 	NoRandomMove   bool   // NORANDOMMOVE: 禁止随机传送
 	NoPositionMove bool   // NOPOSITIONMOVE: 禁止坐标传送
 	NoDrug         bool   // NODRUG: 禁止使用药水
+	NoHangup       bool   // NOHANGUP: 客户端内挂停止打怪
 	NeedHole       bool   // NEEDHOLE
 	NoDropItem     bool   // NODROPITEM
 	NoThrowItem    bool   // NOTHROWITEM
@@ -372,29 +373,21 @@ func (e *Environment) RawMap() *mapformat.MapData {
 	return e.rawMap
 }
 
+// getMonsterByBase 通过地图对象索引取回该基础对象所属的怪物。
 func (e *Environment) getMonsterByBase(base *BaseObject) *MonsterObject {
-	for i := range e.Cells {
-		for _, o := range e.Cells[i].ObjList {
-			if o.Type != OS_MOVINGOBJECT {
-				continue
-			}
-			if mon, ok := o.Obj.(*MonsterObject); ok && mon.BaseObject == base {
-				return mon
-			}
+	if base != nil {
+		if mon, ok := e.objIndex[base.ID].(*MonsterObject); ok && mon.BaseObject == base {
+			return mon
 		}
 	}
 	return nil
 }
 
+// getPlayerByBase 通过地图对象索引取回该基础对象所属的玩家。
 func (e *Environment) getPlayerByBase(base *BaseObject) *PlayObject {
-	for i := range e.Cells {
-		for _, o := range e.Cells[i].ObjList {
-			if o.Type != OS_MOVINGOBJECT {
-				continue
-			}
-			if p, ok := o.Obj.(*PlayObject); ok && p.BaseObject == base {
-				return p
-			}
+	if base != nil {
+		if p := e.getPlayerByID(base.ID); p != nil && p.BaseObject == base {
+			return p
 		}
 	}
 	return nil

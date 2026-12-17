@@ -122,8 +122,8 @@ func TestGameplayEditorSave(t *testing.T) {
 		t.Fatal("保存后仍在使用旧倍率")
 	}
 	if cfg := engine.Config; cfg.GetWalkInterval() != 300 || cfg.GetRunInterval() != 300 ||
-		cfg.GetHitIntervalTime() != 2800 || cfg.playerLockedMeleeInterval() != 20 ||
-		cfg.playerSpellInterval(1) != 40 || cfg.playerSpellInterval(2) != 5 {
+		cfg.GetHitIntervalTime() != 2800 ||
+		cfg.playerSpellInterval(1) != 2400 || cfg.playerSpellInterval(2) != 300 {
 		t.Fatal("运行中的角色动作未读取已保存的速度")
 	}
 	if live := engine.MonGenList[0]; live.Count != 4 || live.ZenTime != 60000 || live.LastTick != 0 ||

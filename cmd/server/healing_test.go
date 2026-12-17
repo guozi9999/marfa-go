@@ -30,6 +30,7 @@ func TestTaoistHealingTargets(t *testing.T) {
 	caster.envir = env
 	caster.CurrX, caster.CurrY = 5, 5
 	caster.Job = 2
+	caster.WAbil.MP = 1
 	caster.MagicDB = &MagicDB{byID: map[int]*MagicDef{2: {Job: 2, Power: 10}}}
 	caster.learnMagic(2, 0, '1')
 	caster.WAbil.HP, caster.WAbil.MaxHP = 40, 100

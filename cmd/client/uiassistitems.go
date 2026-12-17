@@ -12,10 +12,15 @@ const assistItemRows = 6
 // assistItemSettings 保存当前角色会话中的地面物品显示设置。
 type assistItemSettings struct {
 	hideAll bool
-	hidden  map[string]bool
+	rules   map[string]assistItemRule
 	query   string
 	names   []string
 	page    int
+}
+
+// assistItemRule 将显示、普通拾取、挂机拾取和拾取优先级分开配置。
+type assistItemRule struct {
+	Hidden, SkipPickup, HuntPickup, Priority bool
 }
 
 // assistButton 创建内挂页共用的文字按钮，保持焦点在面板上。
@@ -50,10 +55,10 @@ func (s *PlayScene) buildAssistItems(page *UIControl) {
 	}
 	s.assistButton(page, "地面物品", 12, 3, 128, 26, func() string {
 		return stateText("地面物品", !items.hideAll)
-	}, func() { items.hideAll = !items.hideAll })
+	}, func() { items.hideAll = !items.hideAll; s.saveAssistSettings() })
 	s.assistButton(page, "物品名称", 146, 3, 128, 26, func() string {
 		return stateText("物品名称", s.showAllItemNames)
-	}, func() { s.showAllItemNames = !s.showAllItemNames })
+	}, func() { s.showAllItemNames = !s.showAllItemNames; s.saveAssistSettings() })
 	s.assistButton(page, "搜索物品", 280, 3, 82, 26, func() string { return "搜索物品" }, func() {
 		s.ui.CloseModal(s.combatAssist)
 		ShowInput(s, "输入物品名称，可模糊搜索", func(ok bool, value string) {
@@ -69,31 +74,48 @@ func (s *PlayScene) buildAssistItems(page *UIControl) {
 		s.refreshAssistItems()
 	})
 	for row := range assistItemRows {
-		s.assistButton(page, fmt.Sprintf("物品%d", row), 12, 36+row*29, 408, 25, func() string {
+		y := 36 + row*29
+		s.assistButton(page, fmt.Sprintf("物品%d", row), 12, y, 188, 25, func() string {
 			index := items.page*assistItemRows + row
 			if index < len(items.names) {
-				name := items.names[index]
-				return stateText(name, !items.hidden[name])
+				name := []rune(items.names[index])
+				if len(name) > 12 {
+					return string(name[:11]) + "…"
+				}
+				return string(name)
 			}
 			if row == 0 {
 				return "没有匹配的物品"
 			}
 			return ""
-		}, func() {
-			index := items.page*assistItemRows + row
-			if index >= len(items.names) {
-				return
-			}
-			if items.hidden == nil {
-				items.hidden = make(map[string]bool)
-			}
-			name := items.names[index]
-			if items.hidden[name] {
-				delete(items.hidden, name)
-			} else {
-				items.hidden[name] = true
-			}
-		})
+		}, func() {})
+		for column, labels := range [][2]string{{"显示", "隐藏"}, {"普捡", "禁捡"}, {"挂捡×", "挂捡√"}, {"普通", "优先"}} {
+			s.assistButton(page, fmt.Sprintf("物品%d列%d", row, column), 204+column*54, y, 52, 25, func() string {
+				index := items.page*assistItemRows + row
+				if index >= len(items.names) {
+					return ""
+				}
+				rule := items.rules[items.names[index]]
+				if [...]bool{rule.Hidden, rule.SkipPickup, rule.HuntPickup, rule.Priority}[column] {
+					return labels[1]
+				}
+				return labels[0]
+			}, func() {
+				index := items.page*assistItemRows + row
+				if index >= len(items.names) {
+					return
+				}
+				name := items.names[index]
+				rule := items.rules[name]
+				field := [...]*bool{&rule.Hidden, &rule.SkipPickup, &rule.HuntPickup, &rule.Priority}[column]
+				*field = !*field
+				if items.rules == nil {
+					items.rules = make(map[string]assistItemRule)
+				}
+				items.rules[name] = rule
+				s.saveAssistSettings()
+			})
+		}
 	}
 	s.assistButton(page, "物品上页", 12, 214, 70, 26, func() string { return "上一页" }, func() {
 		items.page = max(0, items.page-1)
@@ -127,7 +149,7 @@ func (s *PlayScene) refreshAssistItems() {
 			names[item.Name] = true
 		}
 	}
-	for name := range items.hidden {
+	for name := range items.rules {
 		if strings.Contains(strings.ToLower(name), query) {
 			names[name] = true
 		}
@@ -142,5 +164,34 @@ func (s *PlayScene) refreshAssistItems() {
 
 // groundItemVisible 统一决定地面物品图标、闪光、名称和悬停提示是否显示。
 func (s *PlayScene) groundItemVisible(item *GroundItemInfo) bool {
-	return !s.assistItems.hideAll && !s.assistItems.hidden[item.Name]
+	return !s.assistItems.hideAll && !s.assistItems.rules[item.Name].Hidden
+}
+
+// updateAssistPickup 只请求当前格上符合拾取规则的指定物品。
+func (s *PlayScene) updateAssistPickup(now int64) {
+	my := s.State.MySelf
+	if my == nil || my.Death || s.sendPickupItem == nil || s.State.InDeal ||
+		s.ui.Modal != nil ||
+		(!s.autoPickup && !s.assistHunt.active) || now-s.lastAutoPickupTick < 300 {
+		return
+	}
+	var best *GroundItemInfo
+	for _, item := range s.groundItems {
+		if item.X != my.CurrX || item.Y != my.CurrY || now < item.nextPickup {
+			continue
+		}
+		rule := s.assistItems.rules[item.Name]
+		if (s.assistHunt.active && !rule.HuntPickup) || (!s.assistHunt.active && rule.SkipPickup) {
+			continue
+		}
+		if best == nil || (rule.Priority && !s.assistItems.rules[best.Name].Priority) ||
+			(rule.Priority == s.assistItems.rules[best.Name].Priority && item.ID < best.ID) {
+			best = item
+		}
+	}
+	if best != nil {
+		best.nextPickup = now + 3000
+		s.lastAutoPickupTick = now
+		s.sendPickupItem(best.ID)
+	}
 }

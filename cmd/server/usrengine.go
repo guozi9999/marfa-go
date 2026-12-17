@@ -1,3 +1,4 @@
+// 用户引擎管理角色、地图对象及世界 tick。
 package main
 
 import (
@@ -15,6 +16,8 @@ import (
 type UserEngine struct {
 	PlayObjectList map[int32]*PlayObject
 	mu             sync.RWMutex
+	fakePlayers    map[string]*fakePlayer
+	fakePlayerPath string
 
 	Config *ServerConfig
 
@@ -33,6 +36,7 @@ type UserEngine struct {
 	nextMonsterID int32
 	nextItemID    int32
 	currMonGen    int // round-robin 刷怪器索引
+	currMonster   int // 下次继续处理的怪物位置
 
 	MagicDB *MagicDB
 	Parties map[int32]*Party
@@ -103,6 +107,7 @@ type DenyEntry struct {
 func NewUserEngine(db *storage.Database, mapMgr *MapManager) *UserEngine {
 	return &UserEngine{
 		PlayObjectList: make(map[int32]*PlayObject),
+		fakePlayers:    make(map[string]*fakePlayer),
 		db:             db,
 		mapMgr:         mapMgr,
 		nextMonsterID:  100000,
@@ -175,14 +180,7 @@ func (e *UserEngine) clearMapMonsters(env *Environment) {
 }
 
 func (e *UserEngine) ProcessHumans(server *netserver.TCPServer) {
-	e.mu.RLock()
-	players := make([]*PlayObject, 0, len(e.PlayObjectList))
-	for _, p := range e.PlayObjectList {
-		players = append(players, p)
-	}
-	e.mu.RUnlock()
-
-	for _, player := range players {
+	for _, player := range e.allPlayers() {
 		player.Operate(server)
 	}
 }
@@ -210,7 +208,13 @@ func (e *UserEngine) ProcessMineRegen(now int64) {
 func (e *UserEngine) GetPlayerCount() int {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return len(e.PlayObjectList)
+	count := 0
+	for _, player := range e.PlayObjectList {
+		if !player.isFakePlayer {
+			count++
+		}
+	}
+	return count
 }
 
 func (e *UserEngine) GetPlayerByName(name string) *PlayObject {
@@ -232,7 +236,12 @@ func (e *UserEngine) SaveAllPlayers(db *storage.Database) {
 	}
 	e.mu.RUnlock()
 	for _, p := range players {
-		saveCharacterData(db, p)
+		if !p.isFakePlayer {
+			saveCharacterData(db, p)
+		}
+	}
+	if err := e.saveFakePlayers(); err != nil {
+		log.Logf(log.LevelError, "FakePlayer", "存档失败：%v", err)
 	}
 }
 

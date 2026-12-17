@@ -636,13 +636,17 @@ func TestTeleportStones(t *testing.T) {
 					mapChanged = int(msg.Param) == p.CurrX && int(msg.Tag) == p.CurrY
 				case protocol.SMEatOK:
 					useOK = true
-				case protocol.SMEatFail:
-					useFail = true
 				case protocol.SMSysMessage:
 					notified = true
 				case protocol.SMBagItems:
-					if mapChanged != tc.changed || useOK != tc.changed || useFail == tc.changed || notified == tc.changed || int(msg.Recog) != len(p.ItemList) {
-						t.Fatalf("切图 %t，成功 %t，失败 %t，提示 %t，背包物品数 %d", mapChanged, useOK, useFail, notified, msg.Recog)
+					t.Fatal("使用物品不应全量刷新背包")
+				case protocol.SMEatFail, protocol.SMDelItem, protocol.SMDuraChange:
+					useFail = msg.Ident == protocol.SMEatFail
+					if mapChanged != tc.changed || useOK != tc.changed || useFail == tc.changed || notified == tc.changed {
+						t.Fatalf("切图 %t，成功 %t，失败 %t，提示 %t", mapChanged, useOK, useFail, notified)
+					}
+					if useOK && (msg.Recog != 500 || (msg.Ident == protocol.SMDelItem) != (tc.wantDura == 0) || msg.Param != tc.wantDura) {
+						t.Fatalf("传送石增量错误 %+v", msg)
 					}
 					return
 				}
@@ -678,7 +682,7 @@ func TestSpecialItemFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		p.ProcessMessage(SendMessage{Ident: protocol.CMEat, Param1: 500}, server)
-		for _, ident := range []uint16{protocol.SMSysMessage, protocol.SMEatFail, protocol.SMBagItems} {
+		for _, ident := range []uint16{protocol.SMSysMessage, protocol.SMEatFail} {
 			frame, err := reader.ReadString('!')
 			if err != nil || len(frame) < protocol.DefBlockSize+2 || frame[0] != '#' {
 				t.Fatalf("读取使用失败回包 %q: %v", frame, err)
@@ -872,5 +876,31 @@ func TestRingSkillRemoval(t *testing.T) {
 				t.Fatal("穿脱戒指改变了本职业原有技能")
 			}
 		})
+	}
+}
+
+// TestLastPotionUnpacks 验证只在最后一瓶用尽后拆一包同类药。
+func TestLastPotionUnpacks(t *testing.T) {
+	p, srv := newTestPlayer()
+	p.Engine = &UserEngine{Config: &ServerConfig{}, nextItemID: 100}
+	p.ItemDB = newTestItemDB(ItemDef{Idx: 1, Name: "红药", AC: 10, Weight: 1}, ItemDef{Idx: 2, Name: "红药包", StdMode: 31, Shape: 100})
+	p.ItemDB.UnbindList[100] = "红药"
+	first, _ := p.GiveItem(1)
+	last, _ := p.GiveItem(1)
+	p.GiveItem(2)
+	p.HandleEatItem(SendMessage{Param1: int(first.MakeIndex)}, srv)
+	if len(p.ItemList) != 2 || p.ItemList[1].WIndex != 2 {
+		t.Fatal("提前拆包")
+	}
+	p.HandleEatItem(SendMessage{Param1: int(last.MakeIndex)}, srv)
+	if len(p.ItemList) != 6 || p.IncHealth != 20 || p.WAbil.Weight != 6 {
+		t.Fatal("用药或拆包结算错误")
+	}
+
+	p.ItemList = nil
+	pack, _ := p.GiveItem(2)
+	p.HandleEatItem(SendMessage{Param1: int(pack.MakeIndex), Param2: 1}, srv)
+	if len(p.ItemList) != 5 || p.IncHealth != 30 || p.WAbil.Weight != 5 {
+		t.Fatal("仅剩药包时未服用一瓶")
 	}
 }

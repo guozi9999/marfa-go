@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pyq0109/mirgo/internal/netserver"
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
@@ -173,6 +174,88 @@ func TestMonsterSpawnRefill(t *testing.T) {
 	engine.processMonsterSpawns(nil, 60001)
 	if len(engine.Monsters) != 8 || len(entry.LiveList) != 6 || entry.LiveList[5].ID == dead.ID {
 		t.Fatal("重生间隔到期后没有正确补怪")
+	}
+}
+
+// TestMonsterProcessingResumesAtCursor 验证续跑和回收时不会跳过换入的怪物。
+func TestMonsterProcessingResumesAtCursor(t *testing.T) {
+	engine := NewUserEngine(nil, NewMapManager(""))
+	engine.NoMonGen = true
+	first := NewMonsterObject("首只", 1, 0, 0, 0, 100, 1000, 1500, 0)
+	expired := NewMonsterObject("已过期", 2, 0, 0, 0, 100, 1000, 1500, 0)
+	last := NewMonsterObject("末尾", 3, 0, 0, 0, 100, 1000, 1500, 0)
+	first.AIBehavior, last.AIBehavior = AISoccerBall, AISoccerBall
+	expired.Ghost, expired.ghostTick = true, 1
+	engine.Monsters = []*MonsterObject{first, expired, last}
+	engine.currMonster = 1
+	server := &netserver.TCPServer{}
+	const now = int64(400000)
+
+	engine.ProcessMonsters(server, now)
+	if first.runTick != 0 || last.runTick != now || len(engine.Monsters) != 2 || engine.currMonster != 0 {
+		t.Fatalf("应从游标续跑并回收已过期对象，首只=%d，末尾=%d，数量=%d，游标=%d", first.runTick, last.runTick, len(engine.Monsters), engine.currMonster)
+	}
+	engine.ProcessMonsters(server, now+1)
+	if first.runTick != now+1 || last.runTick != now {
+		t.Fatal("下一轮应从头开始，怪物 AI 冷却仍需生效")
+	}
+}
+
+// TestMonsterProcessingPrioritizesVisibleActors 验证视野内的怪物可以先于全局游标执行。
+func TestMonsterProcessingPrioritizesVisibleActors(t *testing.T) {
+	env := newTestEnv(40, 40)
+	engine := NewUserEngine(nil, NewMapManager(""))
+	engine.NoMonGen = true
+	player := newButchPlayer(env, 1, 5, 5)
+	engine.AddPlayer(player)
+	nearby := placeMonster(env, 2, 6, 5)
+	distant := placeMonster(env, 3, 30, 30)
+	current := placeMonster(env, 4, 29, 30)
+	nearby.AIBehavior, distant.AIBehavior, current.AIBehavior = AISoccerBall, AISoccerBall, AISoccerBall
+	engine.Monsters = []*MonsterObject{nearby, distant, current}
+	engine.currMonster = 2
+	const now = int64(1000)
+
+	engine.ProcessMonsters(&netserver.TCPServer{}, now)
+	if nearby.runTick != now || distant.runTick != 0 || current.runTick != now {
+		t.Fatalf("视野内怪物=%d，远处怪物=%d，游标处怪物=%d", nearby.runTick, distant.runTick, current.runTick)
+	}
+}
+
+// TestSpawnedMonsterAttacksAcrossMapNameCasing 验证同一地图中的玩家可被主动追击和攻击。
+func TestSpawnedMonsterAttacksAcrossMapNameCasing(t *testing.T) {
+	env := newTestEnv(20, 20)
+	env.Name = "d601"
+	maps := NewMapManager("")
+	maps.maps[env.Name] = env
+	engine := NewUserEngine(nil, maps)
+	engine.NoMonGen = true
+	engine.Config = &ServerConfig{}
+
+	player, server := newTestPlayer()
+	player.Engine, player.envir, player.MapName = engine, env, env.Name
+	player.CurrX, player.CurrY = 7, 5
+	player.SpeedPoint = 1
+	player.WAbil.HP, player.WAbil.MaxHP = 100, 100
+	env.AddObject(player.CurrX, player.CurrY, OS_MOVINGOBJECT, player)
+	engine.AddPlayer(player)
+
+	def := &MonsterDef{Name: "主动怪", Race: 81, HP: 100, Hit: 1, DC: 10, DCMax: 10}
+	engine.MonsterDB = &MonsterDB{byName: map[string]*MonsterDef{def.Name: def}}
+	const spawnTick int64 = 10_000
+	monster := engine.SpawnMonster(&MonGenEntry{MapName: "D601", MonName: def.Name, X: 5, Y: 5}, server, spawnTick)
+	if monster == nil {
+		t.Fatal("未生成怪物")
+	}
+
+	now := spawnTick + max(engine.Config.GetSearchNoTarget()+1, monster.WalkSpeed)
+	engine.ProcessMonsters(server, now)
+	if monster.TargetID != player.ID || monster.CurrX != 6 {
+		t.Fatalf("怪物应主动追击同图玩家，目标=%d，坐标=(%d,%d)", monster.TargetID, monster.CurrX, monster.CurrY)
+	}
+	engine.ProcessMonsters(server, now+monster.AttackSpeed)
+	if player.WAbil.HP != 90 {
+		t.Fatalf("怪物应主动命中同图玩家，玩家生命值=%d", player.WAbil.HP)
 	}
 }
 

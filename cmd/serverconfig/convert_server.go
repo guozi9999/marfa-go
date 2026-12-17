@@ -384,7 +384,7 @@ func ConvertServer(inputDir, outputDir string) error {
 			TurnInterval:       int64(getINIInt(setup, "Setup", "TurnIntervalTime", 300)),
 			SpellInterval:      int64(getINIInt(setup, "Setup", "SpellIntervalTime", 600)),
 			DigUpInterval:      int64(getINIInt(setup, "Setup", "DigUpIntervalTime", 1000)),
-			MagicAttackRange:   getINIInt(setup, "Setup", "MagicAttackRange", 12),
+			MagicAttackRange:   getINIInt(setup, "Setup", "MagicAttackRage", getINIInt(setup, "Setup", "MagicAttackRange", 8)),
 			// 以下为 Go 服务端专属参数（Delphi 无对应 INI 键）
 			TickInterval:        100,
 			SaveInterval:        300,
@@ -607,7 +607,7 @@ var serverComments = map[string]string{
 	"server.limits":            "容量限制",
 	"server.limits.maxPlayers": "服务器容量上限（Delphi [Server] UserFull）",
 	"server.limits.humLimit":   "单地图玩家数上限（Delphi HumLimit；服务端暂未消费，保留）",
-	"server.limits.monLimit":   "单地图怪物数上限（Delphi MonLimit；服务端暂未消费，保留）",
+	"server.limits.monLimit":   "怪物处理单轮时间预算 ms（Delphi MonLimit；同时受主循环心跳间隔约束）",
 
 	// --- database ---
 	"database":      "数据库设置",
@@ -704,7 +704,7 @@ var serverComments = map[string]string{
 	"combat.fireHitWindow":     "烈火剑法蓄力状态有效窗口 ms（窗口内下次普攻附带火系加成）",
 	"combat.fireHitCooldown":   "烈火剑法触发冷却 ms",
 	"combat.twinHitCooldown":   "双刀斩（TwinHit）冷却 ms",
-	"combat.magicShieldRatio":  "魔法盾额外耗蓝百分比：受击耗蓝 = 伤害 × (1 + ratio/100)",
+	"combat.magicShieldRatio":  "装备护盾耗蓝百分比，150 表示每点伤害消耗 1.5 点魔法值",
 	"combat.redPoisonBonus":    "红毒增伤：伤害额外附加 伤害/ratio",
 	"combat.paralysisDenom":    "麻痹抗性判定分母：rand(抗性 + denom) == 0 时麻痹生效",
 	"combat.paralysisDuration": "麻痹持续时间（内部时间单位）",

@@ -40,6 +40,48 @@ func isImplementedActiveSpell(magID int) bool {
 // HandleSpellFull 校验施法请求并结算技能和消耗。
 func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServer) {
 	magID := msg.Param1
+	// CMSpell.Param 的高位标记内挂施法，技能沿用正常消耗和伤害结算。
+	auto := magID&0x8000 != 0
+	huntAttack := false
+	if auto {
+		magID &= 0x7fff
+		msg.Param1 = magID
+		if p.Death || p.Ghost || p.OnHorse || p.envir == nil {
+			return
+		}
+		switch magID {
+		case 26:
+			now := time.Now().UnixMilli()
+			if (p.FireHitActive && now-p.FireHitTick < p.Engine.Config.GetFireHitWindow()) ||
+				now-p.FireHitTick < p.Engine.Config.GetFireHitCooldown() || p.UseItems[protocol.UWeapon] == nil {
+				return
+			}
+		case 31:
+			if p.StatusTimeArr[STATE_BUBBLEDEFENCE] > 0 || p.HasMagicShield {
+				return
+			}
+		case 2:
+			if msg.TargetID != p.ID || p.WAbil.MaxHP == 0 || int(p.WAbil.HP)*100 > int(p.WAbil.MaxHP)*60 || p.IncHealing > 0 {
+				return
+			}
+		case 17, 30, 41, 55:
+			p.cleanSlaveList()
+			if len(p.SlaveIDs) != 0 {
+				return
+			}
+		case 1, 5, 11, 13, 44, 45:
+			if p.envir.Flag.Safe || p.envir.Flag.NoHangup || IsSafeZone(p.envir, p.CurrX, p.CurrY) {
+				return
+			}
+			mon, ok := p.envir.getObjectByID(msg.TargetID).(*MonsterObject)
+			if !ok || mon.Death || mon.Ghost || mon.Hidden || (magID != 11 && p.findAttackTarget(mon.CurrX, mon.CurrY) != mon.BaseObject) {
+				return
+			}
+			huntAttack = true
+		default:
+			return
+		}
+	}
 	switch magID {
 	case 3, 4, 7:
 		// 基本剑术、精神力战法和攻杀剑术由属性或出刀流程结算。
@@ -49,10 +91,18 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		if p.Job != 0 || p.findMagic(magID) == nil {
 			return
 		}
+		// 内挂面板用坐标标记显式设置，技能快捷键仍使用切换行为。
+		set := msg.Param2 == 0xffff
 		switch magID {
 		case 12:
+			if set && p.longHitDisabled == (msg.Param3 == 0) {
+				return
+			}
 			p.toggleSwordSkill(server, &p.longHitDisabled, "刺杀剑法", "LNG")
 		case 25:
+			if set && p.wideHitDisabled == (msg.Param3 == 0) {
+				return
+			}
 			p.toggleSwordSkill(server, &p.wideHitDisabled, "半月弯刀", "WID")
 		case 40:
 			p.toggleSwordSkill(server, &p.twinHitDisabled, "双龙斩", "TWN")
@@ -60,7 +110,9 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		return
 	}
 	if !p.CanCast() {
-		p.sendMagicFail(server)
+		if !auto {
+			p.sendMagicFail(server)
+		}
 		return
 	}
 	equipmentMagic := p.findEquipmentMagic(magID)
@@ -80,6 +132,12 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 
 	now := time.Now().UnixMilli()
 	cost := def.spellCost(pm.Level)
+	if auto && int(p.WAbil.MP) < cost {
+		if huntAttack {
+			server.SendRaw(p.Session.ID, "#+AHM!")
+		}
+		return
+	}
 	if magID == 26 {
 		// 烈火蓄力使用独立冷却，不占用施法动作或依赖鼠标指向。
 		if p.UseItems[protocol.UWeapon] == nil {
@@ -163,6 +221,12 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 			reagentSlot, poisonKind = p.findSpellReagent(reagentCost, poison)
 		}
 		if need > 0 && reagentSlot < 0 {
+			if auto {
+				if huntAttack {
+					server.SendRaw(p.Session.ID, "#+AHM!")
+				}
+				return
+			}
 			if poison {
 				p.sysMsg(server, "缺少毒药，无法施法。")
 			} else {
@@ -255,14 +319,11 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 	case 2:
 		ability = p.WAbil.SC
 	}
-	abilityPower := int(ability & 0xffff)
-	if upper := int(ability >> 16); upper > abilityPower {
-		abilityPower += rand.Intn(upper - abilityPower + 1)
-	}
 	if magID == 2 || magID == 29 {
-		abilityPower *= 2
+		power += 2 * getRPow(int(ability))
+	} else if def.Job == 1 || def.Job == 2 {
+		power = p.rollAttackPower(power, ability)
 	}
-	power += abilityPower
 
 	switch def.Job {
 	case 0:
@@ -280,7 +341,10 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 				p.sysMsg(server, "瞬息移动失败。")
 			}
 		} else {
-			p.castMageSpell(server, magID, power, targetX, targetY)
+			if magID == 31 {
+				p.bubbleLevel = pm.Level
+			}
+			p.castMageSpell(server, magID, power, targetX, targetY, msg.TargetID)
 		}
 	case 2:
 		if healingTarget != nil {
@@ -304,8 +368,7 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 	log.Logf(log.LevelInfo, "Magic", "%s cast %s (id=%d, power=%d)", p.Name, def.MagName, magID, power)
 }
 
-// autoLockMagicTarget 为法师和道士的攻击型单体魔法锁定最近活怪。
-// 已指定怪物格子时沿用原目标，空点或点到其他对象时在魔法射程内选最近目标。
+// autoLockMagicTarget 优先使用明确选中的怪物，否则寻找技能能命中的最近怪物。
 func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int, int) {
 	if !autoTargetMagic(magID) || p.envir == nil {
 		return tx, ty
@@ -314,29 +377,48 @@ func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int
 	if mon, ok := p.envir.getObjectByID(targetID).(*MonsterObject); ok && !mon.Death && !mon.Ghost && !mon.Hidden {
 		return mon.CurrX, mon.CurrY
 	}
-	if target := p.findAttackTarget(tx, ty); target != nil {
-		if p.envir.getMonsterByBase(target) != nil {
-			return tx, ty
+	if magID == 11 && targetID != 0 {
+		if player, ok := p.envir.getObjectByID(targetID).(*PlayObject); ok && !player.Death && !player.Ghost && !player.Hidden {
+			return player.CurrX, player.CurrY
 		}
+		return tx, ty
 	}
+	if target := p.findAttackTarget(tx, ty); target != nil && !target.Hidden && p.envir.getMonsterByBase(target) != nil {
+		return tx, ty
+	}
+	attackRange := p.Engine.Config.GetMagicAttackRange()
+	lineSpell := magID == 9 || magID == 10
+	switch magID {
+	case 9:
+		attackRange = min(attackRange, 4)
+	case 10:
+		attackRange = min(attackRange, 8)
+	}
+	needsClearPath := magID == 1 || magID == 5 || magID == 10 || magID == 13 || magID == 44 || magID == 45
 	bestX, bestY := tx, ty
-	bestDist := p.Engine.Config.GetMagicAttackRange() + 1
-	for _, obj := range p.envir.GetRangeObjects(p.CurrX, p.CurrY, p.Engine.Config.GetMagicAttackRange()) {
+	bestDist := attackRange + 1
+	for _, obj := range p.envir.GetRangeObjects(p.CurrX, p.CurrY, attackRange) {
 		mon, ok := obj.(*MonsterObject)
-		if !ok || mon.Death || mon.Ghost || mon.Hidden {
+		if !ok || mon.Death || mon.Ghost || mon.Hidden || mon.PlayerMasterID != 0 || mon.IsSafeZoneGuard {
 			continue
 		}
-		d := max(absInt(mon.CurrX-p.CurrX), absInt(mon.CurrY-p.CurrY))
-		if d < bestDist {
-			bestX, bestY, bestDist = mon.CurrX, mon.CurrY, d
+		dx, dy := absInt(mon.CurrX-p.CurrX), absInt(mon.CurrY-p.CurrY)
+		dist := max(dx, dy)
+		if dist >= bestDist || (lineSpell && (dist == 0 || (dx != 0 && dy != 0 && dx != dy))) ||
+			(needsClearPath && !p.magCanHitTarget(mon.CurrX, mon.CurrY)) ||
+			(magID == 10 && !p.envir.CanWalkEx(mon.CurrX, mon.CurrY, true)) ||
+			p.findAttackTarget(mon.CurrX, mon.CurrY) != mon.BaseObject {
+			continue
 		}
+		bestX, bestY, bestDist = mon.CurrX, mon.CurrY, dist
 	}
 	return bestX, bestY
 }
 
+// autoTargetMagic 判断技能是否可在未选中目标时自动瞄准怪物。
 func autoTargetMagic(magID int) bool {
 	switch magID {
-	case 1, 5, 9, 10, 11, 32, 44, 45, 6, 13, 20:
+	case 1, 5, 6, 9, 10, 11, 13, 20, 32, 44, 45:
 		return true
 	default:
 		return false
@@ -506,10 +588,11 @@ func (p *PlayObject) sendRushMovement(server *netserver.TCPServer, msg SendMessa
 	p.sendMovementToClient(server, protocol.SMRushKung, msg)
 }
 
-func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx, ty int) {
+// castMageSpell 处理法师技能的伤害和特效。
+func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx, ty int, selectedID int32) {
 	// Delphi: 弹道魔法遮挡检测 (ObjBase.pas:24055-24089)
 	switch magID {
-	case 1, 5, 11, 44, 45:
+	case 1, 5, 44, 45:
 		if !p.magCanHitTarget(tx, ty) {
 			p.sendMagicFire(server, magID, tx, ty, 0)
 			return
@@ -534,39 +617,64 @@ func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx
 		})
 		p.sendMagicFire(server, magID, tx, ty, targetID)
 		return
-	case 10: // 疾光电影沿施法方向贯穿八格，遇地形阻挡时停止结算伤害。
+	case 9, 10:
+		// 直线技能在出手时确定被击对象，整条射线同时命中。
 		dx, dy := dirToOffset(p.Dir)
-		for step := 1; step <= 8; step++ {
+		distance := 4
+		if magID == 10 {
+			distance = 8
+		}
+		fireTick := time.Now().UnixMilli() + 600
+		for step := 1; step <= distance; step++ {
 			x, y := p.CurrX+dx*step, p.CurrY+dy*step
 			if !p.envir.CanWalkEx(x, y, true) {
 				break
 			}
-			p.doSpellDamageAt(server, power, x, y)
+			target := p.findAttackTarget(x, y)
+			if target == nil || rand.Intn(10) < target.AntiMagic {
+				continue
+			}
+			if magID == 10 {
+				power = int(math.RoundToEven(float64(power) * 1.5))
+			}
+			p.PendingMagics = append(p.PendingMagics, PendingMagic{MagID: magID, Power: power, TargetID: target.ID, Envir: p.envir, FireTick: fireTick})
 		}
-		tx, ty = p.CurrX+dx, p.CurrY+dy
-	case 11, 45: // 雷电术和灭天火对亡灵有额外伤害。
-		if target := p.findAttackTarget(tx, ty); target != nil && rand.Intn(10) >= target.AntiMagic {
+		if magID == 10 {
+			tx, ty = p.CurrX+dx, p.CurrY+dy
+		}
+	case 11, 45:
+		// 雷电术和灭天火在落点播放特效，延迟结算原目标。
+		var target *BaseObject
+		if magID == 11 && selectedID != 0 {
+			switch obj := p.envir.getObjectByID(selectedID).(type) {
+			case *MonsterObject:
+				target = obj.BaseObject
+			case *PlayObject:
+				target = obj.BaseObject
+			}
+		} else {
+			target = p.findAttackTarget(tx, ty)
+		}
+		if player := p.envir.getPlayerByBase(target); player != nil &&
+			(!p.canMeleeAttackTarget(target) || p.IsProtectTarget(player)) {
+			target = nil
+		}
+		if target != nil && target.ID != p.ID && !target.Death && !target.Ghost && !target.Hidden &&
+			rand.Intn(10) >= target.AntiMagic {
 			if mon := p.envir.getMonsterByBase(target); mon != nil && mon.LifeAttrib == LA_UNDEAD {
 				power = int(math.RoundToEven(float64(power) * 1.5))
 			}
-			p.doSpellDamage(server, power, target)
+			p.PendingMagics = append(p.PendingMagics, PendingMagic{
+				MagID: magID, Power: power, TargetX: tx, TargetY: ty,
+				TargetID: target.ID, Envir: p.envir, FireTick: time.Now().UnixMilli() + 600,
+			})
 		}
-	case 9:
-		dx, dy := dirToOffset(p.Dir)
-		for i := 1; i <= 4; i++ {
-			p.doSpellDamageAt(server, power, p.CurrX+dx*i, p.CurrY+dy*i)
+	case 23, 24, 33, 47, 1012, 58:
+		// 范围法术先显示特效，落地时再查找覆盖范围内的目标。
+		if magID == 24 {
+			tx, ty = p.CurrX, p.CurrY
 		}
-	case 23, 33:
-		p.doSpellDamageAreaAt(server, power, tx, ty, 2)
-	case 24:
-		// 地狱雷光沿用当前技能倍率。
-		p.doSpellDamageAreaAt(server, power/2, tx, ty, 3)
-	case 47, 1012: // 火龙气焰（Delphi SKILL_47，当前配置编号 1012）。
-		// 目标点 3×3 MC 伤害，半径 nFireBoomRage 默认 1（M2Share.pas:2077）。
-		// 伤害公式与爆裂火焰(23)相同，DB 动画号不同。
-		p.doSpellDamageAreaAt(server, power, tx, ty, 1)
-	case 58: // 流星火雨伤害选中格和相邻八格，对应落火覆盖范围。
-		p.doSpellDamageAreaAt(server, power, tx, ty, 1)
+		p.PendingMagics = append(p.PendingMagics, PendingMagic{MagID: magID, Power: power, TargetX: tx, TargetY: ty, Envir: p.envir, FireTick: time.Now().UnixMilli() + 600})
 	case 20: // 诱惑之光只收服符合条件的野怪。
 		mon, ok := p.envir.GetMovingObject(tx, ty).(*MonsterObject)
 		if ok && !mon.Death && !mon.Ghost && mon.PlayerMasterID == 0 && mon.MasterID == 0 &&
@@ -592,7 +700,10 @@ func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx
 		}
 		p.sysMsg(server, "圣言术未能消灭目标。")
 	case 31:
-		p.MakePoison(STATE_BUBBLEDEFENCE, 600, 0)
+		// 魔法盾基础持续 36 秒，每级增加 6 秒，按 10 毫秒计量。
+		p.bubbleTick = time.Now().UnixMilli()
+		p.StatusTimeArr[STATE_BUBBLEDEFENCE] = int16(3600 + 600*p.bubbleLevel)
+		p.broadcastCharacterStatus()
 	case 8:
 		for dy := -1; dy <= 1; dy++ {
 			for dx := -1; dx <= 1; dx++ {
@@ -849,11 +960,18 @@ func (p *PlayObject) doSpellDamage(server *netserver.TCPServer, damage int, targ
 }
 
 // doSpellDamageAreaAt 对范围内各格的目标分别结算魔御与伤害。
-func (p *PlayObject) doSpellDamageAreaAt(server *netserver.TCPServer, damage, cx, cy, radius int) {
+func (p *PlayObject) doSpellDamageAreaAt(server *netserver.TCPServer, pm PendingMagic, radius int) {
 	for dy := -radius; dy <= radius; dy++ {
 		for dx := -radius; dx <= radius; dx++ {
-			target := p.findAttackTarget(cx+dx, cy+dy)
+			target := p.findAttackTarget(pm.TargetX+dx, pm.TargetY+dy)
 			if target != nil {
+				damage := pm.Power
+				if pm.MagID == 24 {
+					// 地狱雷光只对亡灵造成全额伤害。
+					if mon := p.envir.getMonsterByBase(target); mon == nil || mon.LifeAttrib != LA_UNDEAD {
+						damage /= 10
+					}
+				}
 				p.doSpellDamage(server, damage, target)
 			}
 		}
@@ -1420,7 +1538,7 @@ func (p *PlayObject) magCanHitTarget(tx, ty int) bool {
 	return true
 }
 
-// processPendingMagics 处理延迟魔法（弹道飞行到期后结算伤害）。
+// processPendingMagics 结算到期的延迟魔法伤害。
 // Delphi: RM_DELAYMAGIC (ObjBase.pas:4565-4582)
 func (p *PlayObject) processPendingMagics(server *netserver.TCPServer, now int64) {
 	if len(p.PendingMagics) == 0 {
@@ -1435,6 +1553,14 @@ func (p *PlayObject) processPendingMagics(server *netserver.TCPServer, now int64
 		if p.envir == nil || p.envir != pm.Envir {
 			continue
 		}
+		switch pm.MagID {
+		case 23, 24, 33:
+			p.doSpellDamageAreaAt(server, pm, 2)
+			continue
+		case 47, 1012, 58:
+			p.doSpellDamageAreaAt(server, pm, 1)
+			continue
+		}
 		if pm.TargetID == 0 {
 			p.doSpellDamageAt(server, pm.Power, pm.TargetX, pm.TargetY)
 			continue
@@ -1442,6 +1568,17 @@ func (p *PlayObject) processPendingMagics(server *netserver.TCPServer, now int64
 		// 目标移动后按原对象结算，避免命中刚走进原地块的其他角色。
 		target := objectBase(p.envir.getObjectByID(pm.TargetID))
 		if target == nil || target.Death || target.Ghost || target.Hidden {
+			continue
+		}
+		if pm.MagID == 9 || pm.MagID == 10 {
+			p.doSpellDamage(server, pm.Power, target)
+			continue
+		}
+		if pm.MagID == 11 || pm.MagID == 45 {
+			// 目标仍在落雷点两格内时命中，期间施法者的移动不改变落点。
+			if absInt(target.CurrX-pm.TargetX) <= 2 && absInt(target.CurrY-pm.TargetY) <= 2 {
+				p.doSpellDamage(server, pm.Power, target)
+			}
 			continue
 		}
 		dist := max(absInt(target.CurrX-p.CurrX), absInt(target.CurrY-p.CurrY))

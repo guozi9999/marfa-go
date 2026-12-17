@@ -60,7 +60,7 @@ var magicEffectParams = map[MagicEffectType]MagicEffectParams{
 	// 疾光电影：TLightingThunder(970)（PlayScn.pas:1583-1584）。
 	EffLightning: {BaseIdx: 970, MaxFrame: 6, FrameTime: 80, Light: 4},
 	// 雷电术：TThuderEffect(10) + Magic2，6帧（PlayScn.pas:1577-1582）。
-	EffIce: {BaseIdx: 10, MaxFrame: 6, FrameTime: 80, Light: 2, ImgLib: 1},
+	EffIce: {BaseIdx: 10, MaxFrame: 6, FrameTime: 50, Light: 2, ImgLib: 1},
 	// 符咒爆炸：TExploBujaukEffect(1160)（PlayScn.pas:1585-1596）。
 	EffBujaukExplo: {BaseIdx: 1160, MaxFrame: 6, FrameTime: 50, Light: 2},
 	// 符咒地面：TBujaukGroundEffect(1160)（PlayScn.pas:1598-1606）。
@@ -522,6 +522,11 @@ func (em *EffectManager) drawEffect(eff *MagicEffect, glState *engine.GLState, r
 	h := float32(img.Height)
 	drawX := float32(eff.X) - w/2
 	drawY := float32(eff.Y) - h/2
+	if eff.Type == EffIce {
+		// Delphi TThuderEffect 使用图片热点定位，雷电图并非按画布中心对齐。
+		drawX = float32(eff.X) + float32(img.HotX) - float32(engine.TileWidth)/2
+		drawY = float32(eff.Y) + float32(img.HotY) - float32(engine.TileHeight)/2
+	}
 	if eff.Hotspot {
 		drawX = float32(eff.X)
 		drawY = float32(eff.Y)

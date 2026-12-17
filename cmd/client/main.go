@@ -740,7 +740,7 @@ func (h *NetHandler) Close() {
 
 // Send 编码并发送消息到服务器。
 func (h *NetHandler) Send(msg protocol.DefaultMessage, body string) error {
-	log.Logf(log.LevelInfo, "Client", ">>> send %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
+	log.Logf(log.LevelTrace, "Client", ">>> send %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
 		protocol.MsgName(msg.Ident), msg.Recog, msg.Param, msg.Tag, msg.Series, body)
 	encoded := protocol.EncodeMessage(msg)
 	if body != "" {
@@ -754,7 +754,7 @@ func (h *NetHandler) Send(msg protocol.DefaultMessage, body string) error {
 // SendEncoded 发送带有已编码 body 的消息。用于由多个独立 EncodeBuffer
 // 段组成的 body（ClMain.pas:2844），这些段不能作为单个字符串通过 EncodeString。
 func (h *NetHandler) SendEncoded(msg protocol.DefaultMessage, encodedBody string) error {
-	log.Logf(log.LevelInfo, "Client", ">>> send %s Recog=%d Param=%d Tag=%d Series=%d (encoded body, %d chars)",
+	log.Logf(log.LevelTrace, "Client", ">>> send %s Recog=%d Param=%d Tag=%d Series=%d (encoded body, %d chars)",
 		protocol.MsgName(msg.Ident), msg.Recog, msg.Param, msg.Tag, msg.Series, len(encodedBody))
 	encoded := protocol.EncodeMessage(msg) + encodedBody
 	frame := protocol.FormatClientFrame(encoded, &h.code)
@@ -778,7 +778,7 @@ func (h *NetHandler) SendUpdateAccount(ue protocol.UserEntry, ua protocol.UserEn
 
 // SendRawString 发送不带 TDefaultMessage 头的原始字符串。
 func (h *NetHandler) SendRawString(s string) error {
-	log.Logf(log.LevelInfo, "Client", ">>> send RAW %q", s)
+	log.Logf(log.LevelTrace, "Client", ">>> send RAW %q", s)
 	encoded := protocol.EncodeString(s)
 	frame := protocol.FormatClientFrame(encoded, &h.code)
 	_, err := h.conn.Write([]byte(frame))
@@ -981,9 +981,13 @@ func (h *NetHandler) handleControlMsg(payload string) {
 		ps.canTwnHit = false
 	case strings.HasPrefix(payload, "+FIR"):
 		ps.canFireHit = true
+		ps.fireReadyAt = time.Now().UnixMilli()
 		gSound.PlaySound(sFirehitReady)
 	case strings.HasPrefix(payload, "+UFIR"):
 		ps.canFireHit = false
+	case payload == "+AHM":
+		// 挂机攻击技能暂时缺蓝或缺耗材，先以近战继续。
+		ps.assistHunt.meleeUntil = time.Now().UnixMilli() + 5000
 	case strings.HasPrefix(payload, "+STN"):
 		ps.canStnHit = true
 	case strings.HasPrefix(payload, "+USTN"):
@@ -1031,7 +1035,7 @@ func (h *NetHandler) HandleMessage(msg protocol.DefaultMessage, body, rawBody st
 
 // handleMessage 在主线程应用消息和已经解析的地图。
 func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody string, loaded *mapformat.MapData) {
-	log.Logf(log.LevelInfo, "Client", "<<< recv %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
+	log.Logf(log.LevelTrace, "Client", "<<< recv %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
 		protocol.MsgName(msg.Ident), msg.Recog, msg.Param, msg.Tag, msg.Series, body)
 
 	switch msg.Ident {
@@ -1244,6 +1248,9 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		actor := NewActor(msg.Recog, int(msg.Param), int(msg.Tag), int(msg.Series)&0xFF)
 		actor.Type = ActorHuman
 		actor.UserName = h.charName
+		if h.conn != nil {
+			h.playScene.loadAssistSettings(h.conn.RemoteAddr().String(), h.loginID, h.charName)
+		}
 		if body != "" {
 			actor.updateFeatureFromBody(body)
 			// Body 第 3 槽位携带职业（见 PlayObject.encodeLogonBody）。
@@ -1264,8 +1271,6 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		actor.SendMsg(protocol.SMTurn, actor.CurrX, actor.CurrY, actor.Dir, 0, 0)
 		h.sceneMgr.ChangeScene(engine.ScenePlayGame)
 		globalFade.startIn(nil)
-		queryBag := protocol.MakeDefaultMsg(protocol.CMQueryBagItems, 0, 0, 0, 0)
-		h.Send(queryBag, "")
 
 	case protocol.SMTurn:
 		actor := h.playScene.State.Actors.Get(msg.Recog)
@@ -1370,7 +1375,17 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 			st.Level, st.HP, st.MaxHP, st.MP, st.MaxMP, st.Exp, st.MaxExp, st.Weight, st.MaxWeight)
 
 	case protocol.SMStdItems:
-		h.playScene.State.ParseItemDefs(body)
+		gs := h.playScene.State
+		if msg.Series == 1 {
+			for raw := []byte(body); len(raw) >= 4; raw = raw[4:] {
+				gs.packDrugs[binary.LittleEndian.Uint16(raw)] = binary.LittleEndian.Uint16(raw[2:])
+			}
+			break
+		}
+		if msg.Param == 0 {
+			gs.packDrugs = make(map[uint16]uint16)
+		}
+		gs.ParseItemDefs(body)
 		log.Logf(log.LevelInfo, "Client", "item database synced: %d definitions", len(h.playScene.State.ItemDefs))
 
 	case protocol.SMBagItems:
@@ -1509,7 +1524,17 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 
 	case protocol.SMSendMyMagic:
 		log.Logf(log.LevelInfo, "Client", "received magic list: count=%d", msg.Recog)
-		h.playScene.State.ParseMagics(body)
+		ps := h.playScene
+		ps.State.ParseMagics(body)
+		if ps.restoreSwords && ps.sendSpell != nil {
+			ps.restoreSwords = false
+			if ps.assistOptions.DisableThrust && ps.learnedCombatSkill(12) {
+				ps.sendSpell(12, 0xffff, 0, 0)
+			}
+			if ps.assistOptions.DisableWide && ps.learnedCombatSkill(25) {
+				ps.sendSpell(25, 0xffff, 0, 0)
+			}
+		}
 
 	case protocol.SMMagicLvExp:
 		// Delphi ClientGetMagicLvExp（ClMain:5514-5525）：
@@ -1550,6 +1575,8 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 	case protocol.SMMapDescription:
 		log.Logf(log.LevelInfo, "Client", "map description: %s", body)
 		h.playScene.State.MapTitle = body
+		h.playScene.assistMap = msg.Param
+		h.playScene.assistRange = int(msg.Tag)
 		h.playScene.State.MapMusic = int(msg.Recog)
 		gSound.PlayMapMusic(int(msg.Recog))
 
@@ -2081,25 +2108,41 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		h.playScene.addServerChat(body, msg.Param)
 
 	case protocol.SMAddItem:
-		// Delphi ClientGetAddItem（ClMain.pas:5253-5262）：body=TClientItem，
-		// 左上角绿字 "<物品名> 放到包囊."。背包状态由服务端紧随的
-		// SMBagItems 全量同步（Go 服务端权威）。
-		if ci, ok := protocol.DecodeClientItem([]byte(body)); ok {
+		gs := h.playScene.State
+		if len(body) == protocol.ItemInstanceSize {
+			instance := protocol.ReadItemInstance([]byte(body))
+			item := gs.bagItemFromInstance(&instance)
+			returnItemToBag(gs, item)
+			gs.refillBelt()
+		} else if ci, ok := protocol.DecodeClientItem([]byte(body)); ok {
+			// 拾取提示后服务端会同步背包。
 			h.playScene.AddSysMsg(ci.S.GetName() + " 放到包囊.")
 		}
-		log.Logf(log.LevelInfo, "Client", "item added")
-		queryBag := protocol.MakeDefaultMsg(protocol.CMQueryBagItems, 0, 0, 0, 0)
-		h.Send(queryBag, "")
 
 	case protocol.SMDelItem:
-		log.Logf(log.LevelInfo, "Client", "item removed: idx=%d", msg.Recog)
-		queryBag := protocol.MakeDefaultMsg(protocol.CMQueryBagItems, 0, 0, 0, 0)
-		h.Send(queryBag, "")
+		ps := h.playScene
+		gs := ps.State
+		if ps.itemMove.Moving && ps.itemMove.Item.MakeIndex == msg.Recog {
+			ps.itemMove.End()
+		}
+		if i := gs.FindBagItemByMakeIndex(msg.Recog); i >= 0 {
+			gs.BagItems[i] = nil
+		}
+		for slot, item := range gs.BeltItems {
+			if item != nil && item.MakeIndex == msg.Recog {
+				gs.beltTypes[slot] = item.Idx
+				gs.BeltItems[slot] = nil
+			}
+		}
+		gs.refillBelt()
 
 	case protocol.SMUpdateItem:
-		log.Logf(log.LevelInfo, "Client", "item updated")
-		queryBag := protocol.MakeDefaultMsg(protocol.CMQueryBagItems, 0, 0, 0, 0)
-		h.Send(queryBag, "")
+		if ci, ok := protocol.DecodeClientItem([]byte(body)); ok {
+			gs := h.playScene.State
+			if i := gs.FindBagItemByMakeIndex(ci.MakeIndex); i >= 0 {
+				gs.BagItems[i].Dura, gs.BagItems[i].DuraMax = ci.Dura, ci.DuraMax
+			}
+		}
 
 	case protocol.SMDelItems:
 		log.Logf(log.LevelInfo, "Client", "items cleared")
@@ -2146,8 +2189,6 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 
 	case protocol.SMEatOK:
 		log.Logf(log.LevelInfo, "Client", "item used")
-		queryBag := protocol.MakeDefaultMsg(protocol.CMQueryBagItems, 0, 0, 0, 0)
-		h.Send(queryBag, "")
 
 	case protocol.SMEatFail:
 		log.Logf(log.LevelInfo, "Client", "failed to use item")
@@ -2823,6 +2864,9 @@ func connectToServer(addr string, loginScene *LoginScene, playScene *PlayScene, 
 
 	playScene.sendLockedAttack = func(ident, dir int, targetID int32) bool {
 		hitMsg := protocol.MakeDefaultMsg(uint16(ident), targetID, uint16(dir), 0, 0)
+		if playScene.assistHunt.active {
+			hitMsg.Tag = 1
+		}
 		return handler.Send(hitMsg, "") == nil
 	}
 
@@ -2830,6 +2874,9 @@ func connectToServer(addr string, loginScene *LoginScene, playScene *PlayScene, 
 		pickupMsg := protocol.MakeDefaultMsg(protocol.CMPickup, 0, 0, 0, 0)
 		handler.Send(pickupMsg, "")
 	})
+	playScene.sendPickupItem = func(id int32) {
+		handler.Send(protocol.MakeDefaultMsg(protocol.CMPickup, id, 0, 0, 0), "")
+	}
 
 	playScene.SetSendButch(func(targetID int32) {
 		butchMsg := protocol.MakeDefaultMsg(protocol.CMButch, targetID, 0, 0, 0)
@@ -2861,8 +2908,12 @@ func connectToServer(addr string, loginScene *LoginScene, playScene *PlayScene, 
 		handler.Send(cancelMsg, "")
 	})
 
+	playScene.sendPackedDrug = func(id int32, drug uint16) {
+		handler.Send(protocol.MakeDefaultMsg(protocol.CMEat, id, drug, 0, 0), "")
+	}
 	playScene.SetSendUseItem(func(makeIndex int32) {
 		// Recog 携带 32 位 MakeIndex（Delphi SendEatItem 惯例）。
+		// 药包直接双击仍只解包。快捷键和保护用药会指定要服用的药品。
 		msg := protocol.MakeDefaultMsg(protocol.CMEat, makeIndex, 0, 0, 0)
 		handler.Send(msg, "")
 	})

@@ -90,7 +90,7 @@ func TestLootBonusEquipmentSkillLifecycle(t *testing.T) {
 	p.Engine = &UserEngine{Config: &ServerConfig{}}
 	p.envir = newTestEnv(12, 12)
 	p.ItemDB = newTestItemDB(ItemDef{Idx: 1, StdMode: 22})
-	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{5: {MagID: 5, Job: 1, MagName: "大火球", DefSpell: 3}}}
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{5: {MagID: 5, Job: 1, MagName: "大火球", DefSpell: 30}}}
 	p.learnMagic(27, 1, '1')
 	item := &protocol.UserItem{WIndex: 1, Dura: 100, DuraMax: 100, MakeIndex: 100, LootBonus: protocol.LootBonusSkillFirst + 1}
 	p.ItemList = append(p.ItemList, item)

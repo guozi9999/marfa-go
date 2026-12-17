@@ -98,10 +98,11 @@ type GameState struct {
 	// 网络流程有意不做改动。
 	ServerName string
 
-	ItemDefs map[int]*ClientItemDef
+	ItemDefs  map[int]*ClientItemDef
+	packDrugs map[uint16]uint16 // 药包索引到散药索引。
 
 	// Bag 是固定 46 格数组（对应 Delphi g_ItemArr 模型）：布局由客户端管理，
-	// 内容由服务端权威（变更时全量重同步）。
+	// 登录时接收完整背包，使用物品时按实例更新。
 	// nil 格 = 空。
 	BagItems     [protocol.MaxBagItem]*BagItem
 	Level        int
@@ -164,6 +165,7 @@ type GameState struct {
 	// 腰带格存放背包物品的引用（Delphi 将腰带物品放在 g_ItemArr[0..5]；
 	// 服务端仍将其计为背包物品——背包格子渲染时跳过已被腰带引用的物品）。
 	BeltItems  [6]*BagItem
+	beltTypes  [6]uint16 // 物品耗尽时保留原格用途。
 	AttackMode int
 
 	ShowShop  bool
@@ -317,6 +319,7 @@ func (gs *GameState) ParseBagItems(body string) {
 	for i, b := range gs.BeltItems {
 		if b != nil {
 			beltIDs[i] = b.MakeIndex
+			gs.beltTypes[i] = b.Idx
 		}
 	}
 
@@ -345,6 +348,22 @@ func (gs *GameState) ParseBagItems(body string) {
 		for _, b := range gs.BagItems {
 			if b != nil && b.MakeIndex == id {
 				gs.BeltItems[i] = b
+				break
+			}
+		}
+	}
+	gs.refillBelt()
+}
+
+// refillBelt 保留已占用的格位，按物品种类从背包补齐空位。
+func (gs *GameState) refillBelt() {
+	for slot, idx := range gs.beltTypes {
+		if idx == 0 || gs.BeltItems[slot] != nil {
+			continue
+		}
+		for _, item := range gs.BagItems {
+			if item != nil && item.Idx == idx && !gs.BeltHolds(item) {
+				gs.BeltItems[slot] = item
 				break
 			}
 		}

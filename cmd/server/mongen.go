@@ -349,7 +349,7 @@ func (e *UserEngine) applySpawnTable(table spawnTable) {
 
 // getZenTime — Delphi GetZenTime（UsrEngn.pas:1098-1113）：刷怪间隔按在线人数加速。
 // 仅间隔 <30min 生效；r=(在线数−UserFull)/ZenFastStep 上限 6，间隔按 10%/档缩短（最多 60%）。
-func (e *UserEngine) getZenTime(zenTime int64) int64 {
+func (e *UserEngine) getZenTime(zenTime int64, online int) int64 {
 	if zenTime >= 30*60*1000 {
 		return zenTime
 	}
@@ -361,7 +361,7 @@ func (e *UserEngine) getZenTime(zenTime int64) int64 {
 	if zenFastStep <= 0 {
 		return zenTime
 	}
-	r := float64(e.GetPlayerCount()-userFull) / float64(zenFastStep)
+	r := float64(online-userFull) / float64(zenFastStep)
 	if r <= 0 {
 		return zenTime
 	}
@@ -377,16 +377,22 @@ func (e *UserEngine) processMonsterSpawns(server *netserver.TCPServer, now int64
 		return
 	}
 	zenLimit, rate := int64(50), 10
+	tickInterval := int64(100)
 	if e.Config != nil {
 		zenLimit = e.Config.GetZenLimit()
 		rate = e.Config.GetMonGenRate()
+		tickInterval = e.Config.GetTickInterval()
 	}
 	spawnMultiplier := e.Config.getGameplayRates().SpawnMultiplier
-	deadline := time.Now().Add(time.Duration(zenLimit) * time.Millisecond)
+	deadline := time.Now().Add(time.Duration(min(zenLimit, max(1, tickInterval/4))) * time.Millisecond)
+	online := e.GetPlayerCount()
 	for range e.MonGenList {
+		if time.Now().After(deadline) {
+			return
+		}
 		entry := &e.MonGenList[e.currMonGen]
 		e.currMonGen = (e.currMonGen + 1) % len(e.MonGenList)
-		if entry.LastTick != 0 && now-entry.LastTick < e.getZenTime(entry.ZenTime) {
+		if entry.LastTick != 0 && now-entry.LastTick < e.getZenTime(entry.ZenTime, online) {
 			continue
 		}
 
@@ -410,87 +416,115 @@ func (e *UserEngine) processMonsterSpawns(server *netserver.TCPServer, now int64
 				break
 			}
 			if time.Now().After(deadline) && len(entry.LiveList) < count {
-				// 保留到期状态，下一轮继续补齐这个点。
+				// 保留到期状态，下次轮询到这个点时继续补齐。
 				return
 			}
 		}
 		entry.LastTick = now
-		if time.Now().After(deadline) {
-			return
-		}
 	}
 }
 
-// ProcessMonsters 更新刷怪点、怪物行为、尸体和地面物品。
+// ProcessMonsters 更新刷怪点、怪物行为和尸体。
 func (e *UserEngine) ProcessMonsters(server *netserver.TCPServer, now int64) {
 	e.processMonsterSpawns(server, now)
-	for _, m := range e.Monsters {
-		if m.Ghost {
-			continue
-		}
-		if m.Death {
-			// 城门/城墙尸体常驻：不掉落、不 ghost（Delphi 城堡建筑持久存在）。
-			if m.IsStructure {
-				continue
-			}
-			if !m.LootDropped {
-				m.LootDropped = true
-				// Delphi: m_boAnimal 的动物死亡不散落物品（ObjBase.pas:20983
-				// not m_boAnimal 条件），掉落物留在尸体等挖肉（CM_BUTCH）。
-				if m.Animal {
-					e.rollCorpseItems(m)
-				} else if m.envir != nil {
-					m.DropLootWithTable(m.envir, &e.nextItemID, server, e.DropTables, e.ItemDB, e.Config)
-				}
-				// Delphi TZilKinZombi: 死亡分裂
-				if m.AIBehavior == AISplit && m.envir != nil {
-					e.spawnSplitZombies(m, server, now)
-				}
-			}
-			// Delphi 两阶段清理：3 min → ghost（从地图消失），+5 min → 从列表移除
-			corpseDelay := int64(180000)
-			if e.Config != nil {
-				corpseDelay = e.Config.GetCorpseDelay()
-			}
-			if m.ghostTick == 0 && m.DeathTick > 0 && now-m.DeathTick > corpseDelay {
-				m.Ghost = true
-				m.ghostTick = now
-				if m.envir != nil {
-					m.envir.RemoveObject(m.CurrX, m.CurrY, OS_MOVINGOBJECT, m)
-					// Delphi MakeGhost→DisappearA 广播 RM_DISAPPEAR
-					//（ObjBase.pas:20510-20515, 20144-20148）。
-					m.envir.broadcastRefMsg(m.BaseObject, RM_DISAPPEAR, m.ID, 0, 0, 0)
-				}
-				log.Logf(log.LevelInfo, "MonGen", "corpse ghosted: %s (id=%d)", m.Name, m.ID)
-			}
-			continue
-		}
-		aiTickInterval := int64(250)
-		if e.Config != nil {
-			aiTickInterval = e.Config.GetAITickInterval()
-		}
-		if now-m.runTick < aiTickInterval {
-			continue
-		}
-		m.runTick = now
-		m.Run(server, now, e)
-	}
-
-	// Delphi: ghost + 5 min → 从 Monsters 切片彻底移除
-	ghostDelay := int64(300000)
+	aiTickInterval, corpseDelay, ghostDelay := int64(250), int64(180000), int64(300000)
+	monLimit, tickInterval := int64(30), int64(100)
 	if e.Config != nil {
+		aiTickInterval = e.Config.GetAITickInterval()
+		corpseDelay = e.Config.GetCorpseDelay()
 		ghostDelay = e.Config.GetGhostDelay()
+		monLimit = e.Config.GetMonLimit()
+		tickInterval = e.Config.GetTickInterval()
 	}
-	alive := e.Monsters[:0]
-	for _, m := range e.Monsters {
-		if m.ghostTick > 0 && now-m.ghostTick > ghostDelay {
+	// Delphi 用 MonLimit 限制单轮怪物处理时间，超时后从当前位置续跑。
+	// 心跳较短时留出时间处理玩家指令以及怪物产生的通知。
+	budget := time.Duration(min(monLimit, max(1, tickInterval/2))) * time.Millisecond
+	start := time.Now()
+	deadline := start.Add(budget)
+	visibleDeadline := start.Add(budget / 2)
+	// 先更新玩家周围的怪物，避免当前战斗排在空地图的怪物后面。
+	// 可见怪物有独立的预算上限，剩余时间继续推进全局游标。
+visible:
+	for _, p := range e.allPlayers() {
+		if time.Now().After(visibleDeadline) {
+			break
+		}
+		if p.Ghost || p.envir == nil {
 			continue
 		}
-		alive = append(alive, m)
+		for _, obj := range p.envir.GetRangeObjects(p.CurrX, p.CurrY, viewRange) {
+			if m, ok := obj.(*MonsterObject); ok {
+				if time.Now().After(visibleDeadline) {
+					break visible
+				}
+				e.processMonster(m, server, now, aiTickInterval, corpseDelay)
+			}
+		}
 	}
-	e.Monsters = alive
+	end := len(e.Monsters)
+	for e.currMonster < end && time.Now().Before(deadline) {
+		m := e.Monsters[e.currMonster]
+		// 过期幽灵直接从轮询列表回收，换入的末尾对象留在当前位置处理。
+		if m.ghostTick > 0 && now-m.ghostTick > ghostDelay {
+			last := len(e.Monsters) - 1
+			e.Monsters[e.currMonster] = e.Monsters[last]
+			e.Monsters[last] = nil
+			e.Monsters = e.Monsters[:last]
+			end = min(end, last)
+			continue
+		}
+		e.currMonster++
+		e.processMonster(m, server, now, aiTickInterval, corpseDelay)
+	}
 
-	e.despawnGroundItems(server, now)
+	if e.currMonster >= len(e.Monsters) {
+		e.currMonster = 0
+	}
+}
+
+// processMonster 推进一只怪物的行为或死亡结算，同一心跳只执行一次 AI。
+func (e *UserEngine) processMonster(m *MonsterObject, server *netserver.TCPServer, now, aiTickInterval, corpseDelay int64) {
+	if m.Ghost {
+		return
+	}
+	if m.Death {
+		// 城门/城墙尸体常驻：不掉落、不 ghost（Delphi 城堡建筑持久存在）。
+		if m.IsStructure {
+			return
+		}
+		if !m.LootDropped {
+			m.LootDropped = true
+			// Delphi: m_boAnimal 的动物死亡不散落物品（ObjBase.pas:20983
+			// not m_boAnimal 条件），掉落物留在尸体等挖肉（CM_BUTCH）。
+			if m.Animal {
+				e.rollCorpseItems(m)
+			} else if m.envir != nil {
+				m.DropLootWithTable(m.envir, &e.nextItemID, server, e.DropTables, e.ItemDB, e.Config)
+			}
+			// Delphi TZilKinZombi: 死亡分裂
+			if m.AIBehavior == AISplit && m.envir != nil {
+				e.spawnSplitZombies(m, server, now)
+			}
+		}
+		// Delphi 两阶段清理：3 min → ghost（从地图消失），+5 min → 从列表移除
+		if m.ghostTick == 0 && m.DeathTick > 0 && now-m.DeathTick > corpseDelay {
+			m.Ghost = true
+			m.ghostTick = now
+			if m.envir != nil {
+				m.envir.RemoveObject(m.CurrX, m.CurrY, OS_MOVINGOBJECT, m)
+				// Delphi MakeGhost→DisappearA 广播 RM_DISAPPEAR
+				//（ObjBase.pas:20510-20515, 20144-20148）。
+				m.envir.broadcastRefMsg(m.BaseObject, RM_DISAPPEAR, m.ID, 0, 0, 0)
+			}
+			log.Logf(log.LevelInfo, "MonGen", "corpse ghosted: %s (id=%d)", m.Name, m.ID)
+		}
+		return
+	}
+	if now-m.runTick < aiTickInterval {
+		return
+	}
+	m.runTick = now
+	m.Run(server, now, e)
 }
 
 const pickupProtectMs = 120000 // 拾取保护 2 分钟
@@ -624,7 +658,11 @@ func (e *UserEngine) initMonsterFromDef(mon *MonsterObject, def *MonsterDef, now
 	if mon.WalkSpeed < minWalkSpeed {
 		mon.WalkSpeed = minWalkSpeed
 	}
-	mon.AttackSpeed = mon.WalkSpeed + attackSpeedOffset
+	if def.AttackSpd > 0 {
+		mon.AttackSpeed = int64(def.AttackSpd)
+	} else {
+		mon.AttackSpeed = mon.WalkSpeed + attackSpeedOffset
+	}
 	mon.HitPoint = def.Hit
 	mon.SpeedPoint = def.Speed
 	mon.WAbil.Level = uint16(def.Lvl)
@@ -654,12 +692,11 @@ func (e *UserEngine) initMonsterFromDef(mon *MonsterObject, def *MonsterDef, now
 	// Delphi 对齐：不死属性
 	if def.Undead > 0 {
 		mon.LifeAttrib = LA_UNDEAD
-		mon.UndeadBonus = def.Undead
 	}
 
 	// Delphi 对齐：特殊 Race 初始状态
 	switch byte(def.Race) {
-	case 51, 53, 84:
+	case 51, 53, 84, 90:
 		mon.Animal = true
 	case 52: // Delphi: 1/30 概率为逃跑鹿（TChickenDeer），29/30 为被动鹿
 		mon.Animal = true

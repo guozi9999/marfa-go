@@ -34,14 +34,15 @@ type PendingMagic struct {
 type PlayObject struct {
 	*BaseObject
 
-	Session     *netserver.Session
-	AccountName string
-	SessionID   int64
-	ReadyToRun  bool
-	MapMgr      *MapManager
-	ItemDB      *ItemDB
-	MagicDB     *MagicDB
-	Engine      *UserEngine
+	Session      *netserver.Session
+	AccountName  string
+	SessionID    int64
+	ReadyToRun   bool
+	isFakePlayer bool // 由服务端 AI 控制，使用无网络连接的会话占位。
+	MapMgr       *MapManager
+	ItemDB       *ItemDB
+	MagicDB      *MagicDB
+	Engine       *UserEngine
 
 	LearnedMagics   []*PlayerMagic
 	equipmentMagics []*PlayerMagic // 穿戴期间可用的小极品技能。
@@ -71,12 +72,11 @@ type PlayObject struct {
 	OldIdent               int   // Delphi m_wOldIdent：上一动作（归一化后，ObjBase.pas:25352）
 	OldDir                 int   // Delphi m_btOldDir：上一动作方向（ObjBase.pas:25353）
 
-	HitTick            int64
-	lockedMelee        SendMessage
-	lockedMeleeUntil   int64
-	lastMeleeBroadcast int64
-	FireHitTick        int64
-	TwinHitTick        int64
+	HitTick          int64
+	lockedMelee      SendMessage
+	lockedMeleeUntil int64
+	FireHitTick      int64
+	TwinHitTick      int64
 
 	SkillPower int
 	SkillLng   int
@@ -173,6 +173,8 @@ type PlayObject struct {
 	HasRecovery            bool
 	equipmentSkillsChanged bool // 装备重算改变了魔法列表，等待同步给客户端。
 	HasAngry               bool
+	bubbleLevel            int   // 开启技能盾时的技能等级
+	bubbleTick             int64 // 魔法盾上次扣减时长的毫秒时间戳
 	HasMagicShield         bool
 	HasMuscle              bool
 	HasRecallSuite         bool
@@ -388,7 +390,7 @@ func (p *PlayObject) Operate(server *netserver.TCPServer) {
 		}
 	}
 
-	if now-p.lastVisionTick >= p.visionInterval {
+	if !p.isFakePlayer && now-p.lastVisionTick >= p.visionInterval {
 		p.lastVisionTick = now
 		p.SearchViewRange(server)
 	}
@@ -1052,25 +1054,28 @@ func (p *PlayObject) HandleHit(msg SendMessage, server *netserver.TCPServer) {
 	p.handleHit(msg, server, time.Now().UnixMilli(), p.Engine.Config.GetHitIntervalTime(), false)
 }
 
-// lockedMeleeInterval 是锁定目标后连续出刀的结算间隔，单位为毫秒。
-const lockedMeleeInterval = 10
+// lockedMeleePollInterval 是待处理攻击请求的轮询间隔。
+const lockedMeleePollInterval = 10 * time.Millisecond
 
-// processLockedMelee 每个战斗心跳检查目标是否仍在刀口并结算一刀。
+// processLockedMelee 消费一次攻击请求，并检查锁定目标是否仍在刀口。
 func (p *PlayObject) processLockedMelee(server *netserver.TCPServer, now int64) {
 	if now >= p.lockedMeleeUntil {
 		return
 	}
-	interval := p.Engine.Config.playerLockedMeleeInterval()
+	interval := p.Engine.Config.GetHitIntervalTime()
 	if now-p.HitTick < interval {
 		return
 	}
+	p.lockedMeleeUntil = 0
 	if p.Ghost || p.Death || p.OnHorse || p.envir == nil ||
 		p.StatusTimeArr[POISON_STONE] > 0 {
-		p.lockedMeleeUntil = 0
 		return
 	}
 
 	msg := p.lockedMelee
+	if msg.Param2 == 1 && (p.envir.Flag.Safe || p.envir.Flag.NoHangup || IsSafeZone(p.envir, p.CurrX, p.CurrY)) {
+		return
+	}
 	dx, dy := dirToOffset(msg.Param1)
 	target := p.findAttackTarget(p.CurrX+dx, p.CurrY+dy)
 	if (target == nil || target.ID != msg.TargetID) && !p.longHitDisabled && p.Job == 0 &&
@@ -1080,18 +1085,14 @@ func (p *PlayObject) processLockedMelee(server *netserver.TCPServer, now int64) 
 	if target == nil || target.ID != msg.TargetID || !p.canMeleeAttackTarget(target) {
 		return
 	}
+	if msg.Param2 == 1 && p.envir.getMonsterByBase(target) == nil {
+		return
+	}
 	if player := p.envir.getPlayerByBase(target); player != nil && p.IsProtectTarget(player) {
 		return
 	}
-	// 一次性剑术只占用一刀，下一次客户端续发前继续结算普攻。
-	switch msg.Ident {
-	case protocol.CMPowerHit:
-		if !p.PowerHitReady {
-			msg.Ident = protocol.CMHit
-		}
-		p.lockedMelee.Ident = protocol.CMHit
-	case protocol.CMFireHit, protocol.CMTwinHit:
-		p.lockedMelee.Ident = protocol.CMHit
+	if msg.Ident == protocol.CMPowerHit && !p.PowerHitReady {
+		msg.Ident = protocol.CMHit
 	}
 	p.handleHit(msg, server, now, interval, true)
 }
@@ -1221,11 +1222,7 @@ func (p *PlayObject) handleHit(msg SendMessage, server *netserver.TCPServer, now
 	if longHit && (rmIdent == RM_HIT || rmIdent == RM_HEAVYHIT || rmIdent == RM_BIGHIT) {
 		rmIdent = RM_LONGHIT
 	}
-	// 旁观者按完整挥刀动画的节奏收包，避免动作队列积压。
-	if !locked || now-p.lastMeleeBroadcast >= 600 {
-		p.lastMeleeBroadcast = now
-		p.SendRefMsg(rmIdent, dir, p.CurrX, p.CurrY, "")
-	}
+	p.SendRefMsg(rmIdent, dir, p.CurrX, p.CurrY, "")
 	if !locked {
 		sendCtrl(server, p.Session.ID, "GOOD")
 	}
@@ -1284,7 +1281,7 @@ func (p *PlayObject) handleHit(msg SendMessage, server *netserver.TCPServer, now
 		return
 	}
 
-	damage := meleeDamage(target, attack, fireHit != nil)
+	damage := meleeDamage(target, attack)
 	if damage <= 0 {
 		return
 	}
@@ -1456,44 +1453,26 @@ func (p *PlayObject) findAttackTarget(x, y int) *BaseObject {
 	return nil
 }
 
+// rollAttackPower 按原版 GetAttackPower 结算幸运、诅咒和人物攻击倍率。
+func (p *PlayObject) rollAttackPower(base int, ability uint32) int {
+	low := int(ability & 0xffff)
+	high := max(low, int(ability>>16))
+	attack := getRPow(int(ability))
+	if p.Luck > 0 && rand.Intn(10-min(9, p.Luck)) == 0 {
+		attack = high
+	} else if p.Luck < 0 && rand.Intn(10-min(9, -p.Luck)) == 0 {
+		attack = low
+	}
+	attack += base
+	if rate := p.PowerRate; rate > 0 && rate != 100 {
+		attack = int(math.RoundToEven(float64(attack*rate) / 100))
+	}
+	return attack
+}
+
 // rollMeleePower 掷出本刀攻击力，供主目标及剑气目标共用。
 func (p *PlayObject) rollMeleePower(fireHit *PlayerMagic, ident int) int {
-	loDC := int(p.WAbil.DC & 0xFFFF)
-	hiDC := max(loDC, int(p.WAbil.DC>>16))
-
-	attack := loDC
-	if hiDC > loDC {
-		attack = loDC + rand.Intn(hiDC-loDC+1)
-	}
-
-	// Delphi: Random(10 - MIN(9, luck)) == 0 → 最大伤害
-	luck := p.Luck
-	if luck > 9 {
-		luck = 9
-	}
-	if luck > 0 {
-		if rand.Intn(10-luck) == 0 {
-			attack = hiDC
-		}
-	} else if luck < 0 {
-		// Delphi: 负幸运 → Random(10 - MAX(0, -luck)) == 0 → 最小伤害
-		unluck := -luck
-		if unluck > 9 {
-			unluck = 9
-		}
-		if rand.Intn(10-unluck) == 0 {
-			attack = loDC
-		}
-	}
-
-	// Delphi: 攻击力倍率 (ObjBase.pas:6882-6903, m_nPowerRate)
-	if rate := p.PowerRate; rate > 0 && rate != 100 {
-		attack = attack * rate / 100
-		if attack < 1 {
-			attack = 1
-		}
-	}
-
+	attack := p.rollAttackPower(0, p.WAbil.DC)
 	// 烈火按等级增加攻击力，供贴身伤害和刺杀穿透使用。
 	if fireHit != nil {
 		percent := (fireHit.Level + 1) * 40
@@ -1510,27 +1489,35 @@ func (p *PlayObject) rollMeleePower(fireHit *PlayerMagic, ident int) int {
 	return attack
 }
 
-// meleeDamage 扣除主目标物防，普通近战保留最低 1 点伤害。
-func meleeDamage(target *BaseObject, attack int, fireHit bool) int {
-	// Delphi: nArmor = LoAC + Random(HiAC - LoAC + 1)
-	loAC := int(target.WAbil.AC & 0xFFFF)
-	hiAC := int(target.WAbil.AC >> 16)
-	armor := loAC
-	if hiAC > loAC {
-		armor = loAC + rand.Intn(hiAC-loAC+1)
-	}
+// meleeDamage 按目标物防区间减伤，防御足够时完全抵挡。
+func meleeDamage(target *BaseObject, attack int) int {
+	return max(0, attack-getRPow(int(target.WAbil.AC)))
+}
 
-	damage := attack - armor
-	if fireHit {
-		return max(0, damage)
+// struckDamage 先计算技能盾和红毒，再由装备护盾消耗魔法值抵扣伤害。
+func (p *PlayObject) struckDamage(server *netserver.TCPServer, damage int, ignoreShield bool, cfg *ServerConfig) int {
+	if damage <= 0 || p.SuperManMode {
+		return 0
 	}
-	if damage < 1 {
-		damage = 1
+	if remaining := p.StatusTimeArr[STATE_BUBBLEDEFENCE]; remaining > 0 {
+		damage = int(math.RoundToEven(float64(damage*(p.bubbleLevel+2)*8) / 100))
+		p.StatusTimeArr[STATE_BUBBLEDEFENCE] = max(1, remaining-3)
+	}
+	if p.StatusTimeArr[POISON_DAMAGEARMOR] > 0 {
+		damage += int(math.RoundToEven(float64(damage) / float64(cfg.GetRedPoisonBonus())))
+	}
+	if p.HasMagicShield && !ignoreShield && p.WAbil.MP > 0 && damage > 0 {
+		ratio := float64(cfg.GetMagicShieldRatio()) / 100
+		cost := int(math.RoundToEven(float64(damage) * ratio))
+		spent := min(cost, int(p.WAbil.MP))
+		p.WAbil.MP -= uint16(spent)
+		p.sendHealthSpell(server)
+		damage = int(math.RoundToEven(float64(cost-spent) / ratio))
 	}
 	return damage
 }
 
-// applyDamage 结算玩家伤害及对应的命中反馈。
+// applyDamage 处理玩家对目标造成的伤害及受击效果。
 func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject, damage int, kind int) {
 	cfg := p.Engine.Config
 	// GM 无敌模式（Delphi m_boSuperMan）：被攻击不扣血。
@@ -1560,35 +1547,10 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 		return
 	}
 
-	// Delphi: 魔法盾 1.5x MP 消耗完全吸收 (ObjBase.pas:2455-2469)。
-	// 攻击者佩戴禁魔盾（143）时无视对方魔法盾（ObjBase.pas:2455
-	// m_LastHiter.m_boUnMagicShield 判定）。
-	if tp := p.envir.getPlayerByBase(target); tp != nil && !p.HasUnMagicShield && (tp.StatusTimeArr[STATE_BUBBLEDEFENCE] > 0 || tp.HasMagicShield) {
-		mpCost := damage + damage*cfg.GetMagicShieldRatio()/100
-		mp := int(tp.WAbil.MP)
-		if mp >= mpCost {
-			tp.WAbil.MP -= uint16(mpCost)
-			damage = 0
-		} else {
-			absorbed := mp * 2 / 3 // 反推可吸收伤害
-			tp.WAbil.MP = 0
-			damage -= absorbed
-			tp.StatusTimeArr[STATE_BUBBLEDEFENCE] = 0
-		}
-		if damage < 0 {
-			damage = 0
-		}
-		tp.sendHealthSpell(server)
-	}
-
-	// Delphi: 红毒增幅最终伤害 (ObjBase.pas:22472): damage * (nPosionDamagarmor/10)
-	if target.StatusTimeArr[POISON_DAMAGEARMOR] > 0 {
-		damage = damage + damage/cfg.GetRedPoisonBonus()
-	}
-
-	// Delphi: 不死系易伤 (ObjBase.pas:22428-22431)
-	if target.UndeadBonus > 0 {
-		damage += target.UndeadBonus
+	if tp := p.envir.getPlayerByBase(target); tp != nil {
+		damage = tp.struckDamage(server, damage, p.HasUnMagicShield, cfg)
+	} else if target.StatusTimeArr[POISON_DAMAGEARMOR] > 0 {
+		damage += int(math.RoundToEven(float64(damage) / float64(cfg.GetRedPoisonBonus())))
 	}
 
 	hp := int(target.WAbil.HP)
@@ -2418,6 +2380,9 @@ func (p *PlayObject) dropItemToGround(item *protocol.UserItem, server *netserver
 func (p *PlayObject) resurrect(server *netserver.TCPServer) {
 	p.Death = false
 	p.skeletonSent = false
+	if p.isFakePlayer {
+		p.LastHiterID, p.LastHiterTick = 0, 0
+	}
 	p.WAbil.HP = uint16(max(1, int(p.WAbil.MaxHP)/p.Engine.Config.GetReviveHPRatio()))
 	p.WAbil.MP = p.WAbil.MaxMP / 2
 	p.lastRegenTick = time.Now().UnixMilli()
@@ -2432,6 +2397,9 @@ func (p *PlayObject) resurrect(server *netserver.TCPServer) {
 	resp := protocol.MakeDefaultMsg(protocol.SMAlive, p.ID, uint16(p.CurrX), uint16(p.CurrY), uint16(p.Dir))
 	server.Send(p.Session.ID, resp, protocol.EncodeBuffer(p.encodeCharDesc(p.Feature(), p.FeatureEx())))
 
+	if p.isFakePlayer {
+		p.envir.broadcastRefMsg(p.BaseObject, RM_ALIVE, p.ID, p.CurrX, p.CurrY, p.Dir)
+	}
 	p.SendRefMsg(RM_TURN, p.Dir, p.CurrX, p.CurrY, p.Name)
 	p.sendHealthSpell(server)
 
@@ -2482,6 +2450,15 @@ func (p *PlayObject) HandlePickup(msg SendMessage, server *netserver.TCPServer) 
 	// Delphi 只拾取人物脚下格子的物品（GetItem(m_nCurrX, m_nCurrY)，
 	// ObjBase.pas:1696），相邻格的物品需要走过去才能捡。
 	item := p.envir.GetGroundItemAt(p.CurrX, p.CurrY)
+	if msg.Param1 != 0 {
+		item = nil
+		for _, drop := range p.envir.GroundItems {
+			if drop.ID == int32(msg.Param1) && drop.X == p.CurrX && drop.Y == p.CurrY {
+				item = drop
+				break
+			}
+		}
+	}
 	if item == nil {
 		return
 	}
@@ -3071,6 +3048,22 @@ func (p *PlayObject) SendStdItems(server *netserver.TCPServer) {
 			uint16(ci), uint16(len(chunks)), 0)
 		server.Send(p.Session.ID, resp, body)
 	}
+	// 追加药包与散药的索引对，客户端无需按名称猜测解包规则。
+	var packs []byte
+	for i := range items {
+		pack := &items[i]
+		if pack.StdMode != 31 || !pack.canUnpack() {
+			continue
+		}
+		drug := p.ItemDB.GetByName(p.ItemDB.UnbindList[int(pack.Shape)])
+		if drug != nil && drug.StdMode == 0 {
+			packs = binary.LittleEndian.AppendUint16(packs, uint16(pack.Idx))
+			packs = binary.LittleEndian.AppendUint16(packs, uint16(drug.Idx))
+		}
+	}
+	if len(packs) > 0 {
+		server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMStdItems, 0, 0, 0, 1), protocol.EncodeBuffer(packs))
+	}
 }
 
 func (p *PlayObject) SendUseItems(server *netserver.TCPServer) {
@@ -3087,9 +3080,22 @@ func (p *PlayObject) SendDayChanging(server *netserver.TCPServer) {
 // SendMapDescription 下发底栏显示的地图标题，地图文件编号由进图消息单独传输。
 func (p *PlayObject) SendMapDescription(server *netserver.TCPServer) {
 	resp := protocol.MakeDefaultMsg(protocol.SMMapDescription, 0, 0, 0, 0)
+	if p.Engine != nil && p.Engine.Config != nil {
+		resp.Tag = uint16(p.Engine.Config.GetMagicAttackRange())
+	}
 	title := ""
 	if p.envir != nil {
 		title = p.envir.DisplayName
+		// Param 同步内挂限制：最低三位依次是禁药、禁随机和禁挂机。
+		if p.envir.Flag.NoDrug {
+			resp.Param |= 1
+		}
+		if p.envir.Flag.NoRandomMove {
+			resp.Param |= 2
+		}
+		if p.envir.Flag.Safe || p.envir.Flag.NoHangup {
+			resp.Param |= 4
+		}
 	}
 	server.Send(p.Session.ID, resp, protocol.EncodeString(title))
 }
@@ -3184,7 +3190,9 @@ func (p *PlayObject) EnterAnotherMap(server *netserver.TCPServer, newEnvir *Envi
 	clear(p.knownItems)
 	// 等客户端收到地图切换消息后，立即同步落点附近的对象。
 	p.lastVisionTick = time.Now().UnixMilli()
-	p.SearchViewRange(server)
+	if !p.isFakePlayer {
+		p.SearchViewRange(server)
+	}
 
 	log.Logf(log.LevelInfo, "PlayObject", "%s entered map %s (position %d,%d)", p.Name, p.MapName, p.CurrX, p.CurrY)
 	return true

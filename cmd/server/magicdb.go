@@ -37,9 +37,13 @@ func (def *MagicDef) scale(value, level int) int {
 	return int(math.RoundToEven(float64(value*(level+1)) / float64(def.MaxTrainLv+1)))
 }
 
-// spellCost 返回配置中的基础消耗加上受技能等级影响的消耗。
+// spellCost 返回配置中的基础消耗加上受技能等级影响的消耗，并按当前规则降低为十分之一。
 func (def *MagicDef) spellCost(level int) int {
-	return def.DefSpell + def.scale(def.Spell, level)
+	cost := (def.DefSpell + def.scale(def.Spell, level)) / 10
+	if cost < 1 {
+		return 1
+	}
+	return cost
 }
 
 func LoadMagicDB(path string) (*MagicDB, error) {

@@ -175,6 +175,8 @@ func parseMapFlag(props []string) MapFlag {
 			f.NoPositionMove = true
 		case "NODRUG":
 			f.NoDrug = true
+		case "NOHANGUP":
+			f.NoHangup = true
 		case "NEEDHOLE":
 			f.NeedHole = true
 		case "NODROPITEM":

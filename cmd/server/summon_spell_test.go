@@ -48,7 +48,7 @@ func TestMirrorSpellUsesConfiguredID(t *testing.T) {
 	}
 	p.envir.RemoveObject(right.CurrX, right.CurrY, OS_MOVINGOBJECT, right)
 	cast()
-	if len(p.Engine.Monsters) != 1 || p.WAbil.MP != 59 {
+	if len(p.Engine.Monsters) != 1 || p.WAbil.MP != 78 {
 		t.Fatalf("分身数=%d，魔法值=%d", len(p.Engine.Monsters), p.WAbil.MP)
 	}
 	mirror := p.Engine.Monsters[0]
@@ -95,8 +95,8 @@ func TestTaoistSummonDamage(t *testing.T) {
 		damageType int
 		afterHitHP uint16
 	}{
-		{"骷髅", 17, protocol.StruckPhysical, 560},
-		{"神兽", 30, protocol.StruckMagic, 440},
+		{"骷髅", 17, protocol.StruckPhysical, 780},
+		{"神兽", 30, protocol.StruckMagic, 720},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			owner, server := newTestPlayer()
@@ -169,7 +169,7 @@ func TestSummonSpellBlocked(t *testing.T) {
 			p.WAbil.MP = 80
 			p.Engine = &UserEngine{Config: &ServerConfig{}, nextMonsterID: 100}
 			p.Engine.Config.Player.MaxSlaves = 1
-			p.MagicDB = &MagicDB{byID: map[int]*MagicDef{tc.id: {Job: 2, Spell: 16}}}
+			p.MagicDB = &MagicDB{byID: map[int]*MagicDef{tc.id: {Job: 2, Spell: 160}}}
 			p.learnMagic(tc.id, 0, '1')
 			p.ItemDB = &ItemDB{byIdx: map[int]*ItemDef{1: {StdMode: 25, Shape: 5}}}
 			amulet := &protocol.UserItem{WIndex: 1, Dura: 1000}

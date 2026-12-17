@@ -1,3 +1,4 @@
+// 本文件管理地图事件及其持续效果。
 package main
 
 import (
@@ -50,6 +51,7 @@ func (e *Environment) ProcessMapEvents(server *netserver.TCPServer, now int64) {
 	e.Events = alive
 }
 
+// processFireDamage 结算火墙格上的伤害。
 func (e *Environment) processFireDamage(server *netserver.TCPServer, ev *MapEvent, now int64) {
 	obj := e.GetMovingObject(ev.X, ev.Y)
 	switch o := obj.(type) {
@@ -69,6 +71,11 @@ func (e *Environment) processFireDamage(server *netserver.TCPServer, ev *MapEven
 			}
 		}
 	case *PlayObject:
+		// Delphi TFireBurnEvent 通过施法者的 IsProperTarget 判定目标，
+		// 火墙不会伤害施法者本人。
+		if o.ID == ev.OwnerID {
+			return
+		}
 		// 火墙对玩家造成伤害但不会致死：将 HP 钳制在 1 可以避免
 		// 死亡/PK/掉落流程，地图事件无法干净地驱动这些流程。
 		if !o.Ghost && !o.Death {

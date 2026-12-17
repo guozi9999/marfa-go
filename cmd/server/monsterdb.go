@@ -26,6 +26,7 @@ type MonsterDef struct {
 	ViewRange int    `json:"viewRange"`
 	CoolEye   int    `json:"coolEye"`
 	WalkSpeed int    `json:"walkSpeed"`
+	AttackSpd int    `json:"attackSpd"`
 	WalkStep  int    `json:"walkStep"`
 	WalkWait  int    `json:"walkWait"`
 	Slave     string `json:"slave"`

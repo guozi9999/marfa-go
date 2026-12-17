@@ -177,47 +177,12 @@ func (p *PlayObject) HandleTakeOnItem(msg SendMessage, server *netserver.TCPServ
 		return
 	}
 
-	if !validEquipSlot(def.StdMode, slot) {
-		p.sendTakeOnFail(server, 1)
-		return
-	}
-
-	// Delphi CheckTakeOnItems (ObjBase.pas:22970): 性别检查。
-	if def.StdMode == 10 && p.Gender != 0 {
-		p.sendTakeOnFail(server, 2)
-		return
-	}
-	if def.StdMode == 11 && p.Gender != 1 {
-		p.sendTakeOnFail(server, 2)
-		return
-	}
-
-	// Delphi CheckTakeOnItems: Need 全分支检查（ObjBase.pas:23001-23260）。
-	if !p.checkItemNeed(def) {
-		p.sendTakeOnFail(server, 2)
+	if code := p.takeOnFailure(def, slot); code != 0 {
+		p.sendTakeOnFail(server, code)
 		return
 	}
 
 	oldItem := p.UseItems[slot]
-	newWeight := int(def.Weight)
-	if oldItem != nil {
-		if oldDef := p.ItemDB.GetByIdx(int(oldItem.WIndex)); oldDef != nil {
-			if !p.canTakeOffItem(oldItem, oldDef) {
-				p.sendTakeOnFail(server, 4)
-				return
-			}
-			newWeight -= int(oldDef.Weight)
-		}
-	}
-	weight, limit := p.WAbil.WearWeight, p.WAbil.MaxWearWeight
-	if slot == protocol.UWeapon || slot == protocol.URightHand {
-		weight, limit = p.WAbil.HandWeight, p.WAbil.MaxHandWeight
-	}
-	if limit > 0 && int(weight)+newWeight > int(limit) {
-		p.sendTakeOnFail(server, 3)
-		return
-	}
-
 	// 穿上首饰时清除"神秘未鉴定"标记（Delphi ObjBase.pas:17153-17155）。
 	if isAccessoryStdMode(def.StdMode) && item.BtValue[8] != 0 {
 		item.BtValue[8] = 0
@@ -244,6 +209,34 @@ func (p *PlayObject) HandleTakeOnItem(msg SendMessage, server *netserver.TCPServ
 	p.sendWeightChanged(server)
 
 	log.Logf(log.LevelInfo, "Items", "%s equipped %s to slot %d", p.Name, def.Name, slot)
+}
+
+// takeOnFailure 按穿戴规则返回失败原因，0 表示可穿戴。
+func (p *PlayObject) takeOnFailure(def *ItemDef, slot int) int {
+	if !validEquipSlot(def.StdMode, slot) {
+		return 1
+	}
+	// Delphi CheckTakeOnItems (ObjBase.pas:22970-23260)：性别和佩戴需求。
+	if def.StdMode == 10 && p.Gender != 0 || def.StdMode == 11 && p.Gender != 1 || !p.checkItemNeed(def) {
+		return 2
+	}
+	newWeight := int(def.Weight)
+	if oldItem := p.UseItems[slot]; oldItem != nil {
+		if oldDef := p.ItemDB.GetByIdx(int(oldItem.WIndex)); oldDef != nil {
+			if !p.canTakeOffItem(oldItem, oldDef) {
+				return 4
+			}
+			newWeight -= int(oldDef.Weight)
+		}
+	}
+	weight, limit := p.WAbil.WearWeight, p.WAbil.MaxWearWeight
+	if slot == protocol.UWeapon || slot == protocol.URightHand {
+		weight, limit = p.WAbil.HandWeight, p.WAbil.MaxHandWeight
+	}
+	if limit > 0 && int(weight)+newWeight > int(limit) {
+		return 3
+	}
+	return 0
 }
 
 func (p *PlayObject) HandleTakeOffItem(msg SendMessage, server *netserver.TCPServer) {
@@ -318,6 +311,20 @@ func (p *PlayObject) HandleEatItem(msg SendMessage, server *netserver.TCPServer)
 		return
 	}
 
+	// 快捷栏仅剩药包时，按服务端解包表校验后服用其中一瓶。
+	if msg.Param2 != 0 {
+		drug := p.ItemDB.GetByName(p.ItemDB.UnbindList[int(def.Shape)])
+		if def.StdMode != 31 || !def.canUnpack() || drug == nil || drug.StdMode != 0 || drug.Idx != msg.Param2 || (drug.AC == 0 && drug.MAC == 0) || (p.envir != nil && p.envir.Flag.NoDrug) {
+			p.sendEatFail(server)
+			return
+		}
+		if !p.usePackItem(def, bagIdx, server) {
+			p.sendEatFail(server)
+			return
+		}
+		bagIdx = len(p.ItemList) - 1
+		item, def = p.ItemList[bagIdx], drug
+	}
 	used, keepItem := false, false
 	switch def.StdMode {
 	case 0: // 药水（Delphi EatItems, ObjBase.pas:23324）：AC=HP, MAC=MP。
@@ -428,13 +435,35 @@ func (p *PlayObject) HandleEatItem(msg SendMessage, server *netserver.TCPServer)
 
 	// 可多次使用的物品保留原实例，让腰带继续引用它。
 	if !keepItem {
-		p.ItemList = append(p.ItemList[:bagIdx], p.ItemList[bagIdx+1:]...)
+		p.ItemList = slices.Delete(p.ItemList, bagIdx, bagIdx+1)
 	}
-
-	resp := protocol.MakeDefaultMsg(protocol.SMEatOK, int32(bagIdx), 0, 0, 0)
-	server.Send(p.Session.ID, resp, "")
+	server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMEatOK, item.MakeIndex, 0, 0, 0), "")
+	if keepItem {
+		p.sendDuraChange(server, item)
+	} else {
+		server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMDelItem, item.MakeIndex, 0, 0, 0), "")
+	}
+	if def.StdMode == 0 {
+		// 普通药水沿用渐进恢复，太阳水立即同步。只在最后一瓶用尽时拆同种药包。
+		if def.Shape == 1 {
+			p.sendHealthSpell(server)
+		}
+		if p.Engine != nil && !slices.ContainsFunc(p.ItemList, func(it *protocol.UserItem) bool { return it.WIndex == item.WIndex }) {
+			for i, it := range p.ItemList {
+				pack := p.ItemDB.GetByIdx(int(it.WIndex))
+				if pack != nil && pack.StdMode == 31 && pack.canUnpack() && p.ItemDB.UnbindList[int(pack.Shape)] == def.Name {
+					if p.usePackItem(pack, i, server) {
+						return
+					}
+					break
+				}
+			}
+		}
+		p.recalcBagWeight()
+		p.sendWeightChanged(server)
+		return
+	}
 	p.RecalcAbilitys()
-	p.SendBagItemsFull(server)
 	p.sendHealthSpell(server)
 	p.SendAbility(server)
 	p.sendWeightChanged(server)
@@ -612,6 +641,35 @@ func (p *PlayObject) applyBuff(def *ItemDef) bool {
 
 const medicinePackCount = 6
 
+// recalcBagWeight 单独更新消耗品变化后的负重。
+func (p *PlayObject) recalcBagWeight() {
+	// 当前背包重量（各物品定义重量之和）。
+	var bagWeight int
+	if p.ItemDB != nil {
+		for _, item := range p.ItemList {
+			if item == nil {
+				continue
+			}
+			if def := p.ItemDB.GetByIdx(int(item.WIndex)); def != nil {
+				bagWeight += int(def.Weight)
+			}
+		}
+	}
+	p.WAbil.Weight = uint16(min(65535, bagWeight))
+}
+
+// sendBagAddition 复用背包实例格式发送单件新增物品。
+func (p *PlayObject) sendBagAddition(server *netserver.TCPServer, item *protocol.UserItem) {
+	var buf [protocol.ItemInstanceSize]byte
+	protocol.PutItemInstance(buf[:], item)
+	server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMAddItem, item.MakeIndex, 0, 0, 0), protocol.EncodeBuffer(buf[:]))
+}
+
+// canUnpack 区分普通解包、三种药包与脚本物品。
+func (def *ItemDef) canUnpack() bool {
+	return def.AniCount == 0 || (def.AniCount == 3 && def.Shape >= 111 && def.Shape <= 113)
+}
+
 // packMedicine 按 QFunction 的捆药规则将六件药品换成一包，成功后才扣绳的持久。
 func (p *PlayObject) packMedicine(server *netserver.TCPServer, scriptID byte, rope *protocol.UserItem) bool {
 	const duraPerPack = 1000
@@ -654,9 +712,11 @@ func (p *PlayObject) packMedicine(server *netserver.TCPServer, scriptID byte, ro
 			return false
 		}
 		remaining--
+		server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMDelItem, item.MakeIndex, 0, 0, 0), "")
 		return true
 	})
-	p.GiveItem(pack.Idx)
+	added, _ := p.GiveItem(pack.Idx)
+	p.sendBagAddition(server, added)
 	rope.Dura -= duraPerPack
 	return true
 }
@@ -669,7 +729,8 @@ func (p *PlayObject) packMedicine(server *netserver.TCPServer, scriptID byte, ro
 // 改为扫描全部 NPC 脚本找同名 label，找不到则不消耗）。
 // 成功时本函数自行消耗物品并回包，调用方不再走通用流程。
 func (p *PlayObject) usePackItem(def *ItemDef, bagIdx int, server *netserver.TCPServer) bool {
-	if def.AniCount == 0 || (def.AniCount == 3 && def.Shape >= 111 && def.Shape <= 113) {
+	id := p.ItemList[bagIdx].MakeIndex
+	if def.canUnpack() {
 		medicine := p.ItemDB.GetByName(p.ItemDB.UnbindList[int(def.Shape)])
 		if medicine == nil {
 			p.sysMsg(server, "无法找到包内物品。")
@@ -681,8 +742,10 @@ func (p *PlayObject) usePackItem(def *ItemDef, bagIdx int, server *netserver.TCP
 			return false
 		}
 		p.ItemList = append(p.ItemList[:bagIdx], p.ItemList[bagIdx+1:]...)
+		server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMDelItem, id, 0, 0, 0), "")
 		for i := 0; i < medicinePackCount; i++ {
-			p.GiveItem(medicine.Idx)
+			added, _ := p.GiveItem(medicine.Idx)
+			p.sendBagAddition(server, added)
 		}
 	} else {
 		label := fmt.Sprintf("StdModeFunc%d", def.AniCount)
@@ -700,13 +763,13 @@ func (p *PlayObject) usePackItem(def *ItemDef, bagIdx int, server *netserver.TCP
 			return false
 		}
 		p.ItemList = append(p.ItemList[:bagIdx], p.ItemList[bagIdx+1:]...)
+		server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMDelItem, id, 0, 0, 0), "")
 		script.Execute(label, p, target, server)
 	}
 
-	resp := protocol.MakeDefaultMsg(protocol.SMEatOK, int32(bagIdx), 0, 0, 0)
+	resp := protocol.MakeDefaultMsg(protocol.SMEatOK, id, 0, 0, 0)
 	server.Send(p.Session.ID, resp, "")
-	p.RecalcAbilitys()
-	p.SendBagItemsFull(server)
+	p.recalcBagWeight()
 	p.sendWeightChanged(server)
 	log.Logf(log.LevelInfo, "Items", "%s opened pack item %s", p.Name, def.Name)
 	return true
@@ -814,19 +877,7 @@ func (p *PlayObject) RecalcAbilitys() {
 		p.SpeedPoint += 3
 	}
 
-	// 当前背包重量（各物品定义重量之和）。
-	var bagWeight int
-	if p.ItemDB != nil {
-		for _, item := range p.ItemList {
-			if item == nil {
-				continue
-			}
-			if def := p.ItemDB.GetByIdx(int(item.WIndex)); def != nil {
-				bagWeight += int(def.Weight)
-			}
-		}
-	}
-	p.WAbil.Weight = uint16(min(65535, bagWeight))
+	p.recalcBagWeight()
 
 	if p.ItemDB != nil {
 		// 重置特殊属性。
@@ -1321,9 +1372,7 @@ func (p *PlayObject) sendMyStatus(server *netserver.TCPServer) {
 func (p *PlayObject) sendEatFail(server *netserver.TCPServer) {
 	resp := protocol.MakeDefaultMsg(protocol.SMEatFail, 0, 0, 0, 0)
 	server.Send(p.Session.ID, resp, "")
-	// 客户端双击使用时物品已离手（Delphi g_EatingItem），失败时补发
-	// 全量背包恢复显示（Delphi 客户端本地放回，Go 走全量刷新架构）。
-	p.SendBagItemsFull(server)
+
 }
 
 func (p *PlayObject) CheckSpecialItemEffects() {

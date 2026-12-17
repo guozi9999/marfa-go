@@ -11,7 +11,7 @@ import (
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
-// TestSpellCadence 验证法师和道士在同一心跳中仍按接收时间判定 10 毫秒间隔。
+// TestSpellCadence 验证法师和道士在同一心跳中仍按接收时间判定 600 毫秒间隔。
 func TestSpellCadence(t *testing.T) {
 	for _, tc := range []struct {
 		job byte
@@ -23,18 +23,18 @@ func TestSpellCadence(t *testing.T) {
 		p.envir = newTestEnv(12, 12)
 		p.WAbil.MP = 9
 		p.MagicDB = &MagicDB{byID: map[int]*MagicDef{
-			tc.mag: {Job: int(tc.job), DefSpell: 3, Power: 8, MaxTrainLv: 3},
+			tc.mag: {Job: int(tc.job), DefSpell: 30, Power: 8, MaxTrainLv: 3},
 		}}
 		p.learnMagic(tc.mag, 0, '1')
 		start := time.Now().UnixMilli()
-		for _, offset := range []int64{0, 9, 10} {
+		for _, offset := range []int64{0, 599, 600} {
 			p.enqueueMessage(SendMessage{
 				Ident: protocol.CMSpell, Param1: tc.mag, Param2: 5, Param3: 4,
 				SpellRequestTick: start + offset,
 			})
 		}
 		p.processMessages(server)
-		if p.SpellTick != start+10 || p.WAbil.MP != 3 || p.OverSpeedCount != 1 {
+		if p.SpellTick != start+600 || p.WAbil.MP != 3 || p.OverSpeedCount != 1 {
 			t.Fatalf("职业 %d 施法间隔错误，末次偏移 %d，剩余 MP %d，限速次数 %d",
 				tc.job, p.SpellTick-start, p.WAbil.MP, p.OverSpeedCount)
 		}
@@ -42,19 +42,19 @@ func TestSpellCadence(t *testing.T) {
 		rates := defaultGameplayRates()
 		rates.MagicSpeed, rates.TaoistSpeed = 25, 200
 		p.Engine.applyGameplayRates(rates)
-		interval := int64(40)
+		interval := int64(2400)
 		if tc.job == 2 {
-			interval = 5
+			interval = 300
 		}
 		p.WAbil.MP = 9
 		for _, offset := range []int64{interval - 1, interval} {
 			p.enqueueMessage(SendMessage{
 				Ident: protocol.CMSpell, Param1: tc.mag, Param2: 5, Param3: 4,
-				SpellRequestTick: start + 10 + offset,
+				SpellRequestTick: start + 600 + offset,
 			})
 		}
 		p.processMessages(server)
-		if p.SpellTick != start+10+interval || p.WAbil.MP != 6 {
+		if p.SpellTick != start+600+interval || p.WAbil.MP != 6 {
 			t.Fatalf("职业 %d 在线调整后施法间隔错误，末次偏移 %d，剩余 MP %d",
 				tc.job, p.SpellTick-start, p.WAbil.MP)
 		}
@@ -69,7 +69,7 @@ func TestSpellConsumesScaledMP(t *testing.T) {
 	p.envir = newTestEnv(12, 12)
 	p.WAbil.MP, p.WAbil.MC = 3, 10
 	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{
-		1: {Job: 1, Spell: 4, DefSpell: 3, Power: 8, DefPower: 2, MaxTrainLv: 3},
+		1: {Job: 1, Spell: 40, DefSpell: 30, Power: 8, DefPower: 2, MaxTrainLv: 3},
 	}}
 	p.learnMagic(1, 0, '1')
 	cast := SendMessage{Ident: protocol.CMSpell, Param1: 1, Param2: 5, Param3: 4}
@@ -101,7 +101,7 @@ func TestHealTargetsPlayerOrSelf(t *testing.T) {
 	if other.IncHealing != 12 || p.IncHealing != 0 {
 		t.Fatalf("治愈术误选目标，玩家和自身治疗量=%d/%d", other.IncHealing, p.IncHealing)
 	}
-	p.SpellTick = 0
+	p.SpellTick, p.LastActionTick = 0, 0
 	p.ProcessMessage(SendMessage{Ident: protocol.CMSpell, Param1: 2, Param2: 100, Param3: 100}, server)
 	if p.IncHealing != 12 || p.WAbil.MP != 8 {
 		t.Fatalf("空点治愈术未正确治疗自身，治疗量=%d，剩余 MP=%d", p.IncHealing, p.WAbil.MP)
@@ -115,7 +115,7 @@ func TestLionRoarControlsNearbyMonsters(t *testing.T) {
 	p.CurrX, p.CurrY = 6, 6
 	p.WAbil.Level, p.WAbil.MP = 40, 80
 	p.Engine = &UserEngine{Config: &ServerConfig{}}
-	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{41: {Job: 0, Spell: 16, Effect: 43, MaxTrainLv: 3}}}
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{41: {Job: 0, Spell: 160, Effect: 43, MaxTrainLv: 3}}}
 	p.learnMagic(41, 3, '1')
 	near := placeMonster(p.envir, 2, 8, 8)
 	far := placeMonster(p.envir, 3, 9, 6)
@@ -146,12 +146,12 @@ func TestSpellTrainingSync(t *testing.T) {
 	p.envir = newTestEnv(10, 10)
 	p.CurrX, p.CurrY = 4, 4
 	p.WAbil.MP = 10
-	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{1: {MagID: 1, Job: 1, Spell: 5}}}
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{1: {MagID: 1, Job: 1, Spell: 50}}}
 	p.learnMagic(1, 0, '1')
 
 	reader := bufio.NewReader(conn)
 	for _, want := range []uint16{protocol.SMMagicLvExp, protocol.SMSendMyMagic, protocol.SMMagicFireFail} {
-		p.SpellTick = 0
+		p.SpellTick, p.LastActionTick = 0, 0
 		p.HandleSpellFull(SendMessage{Param1: 1, Param2: 5, Param3: 4}, server)
 		if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)

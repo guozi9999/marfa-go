@@ -9,7 +9,59 @@ import (
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
-// TestMonsterHitKeepsPlayerActions 验证怪物伤害翻倍，玩家受击后仍可立即移动和还击。
+// TestMonsterAggroOutsideSafeZone 验证怪物跳过安全区内的近处玩家，主动追击并攻击区外玩家。
+func TestMonsterAggroOutsideSafeZone(t *testing.T) {
+	env := newTestEnv(20, 20)
+	env.Name = t.Name()
+	zones := globalSafeZones.zones
+	globalSafeZones.zones = append(zones, SafeZone{MapName: env.Name, X: 5, Y: 5, Radius: 1})
+	t.Cleanup(func() { globalSafeZones.zones = zones })
+
+	engine := NewUserEngine(nil, nil)
+	engine.Config = &ServerConfig{}
+	p, server := newTestPlayer()
+	p.Engine, p.envir, p.MapName = engine, env, env.Name
+	p.CurrX, p.CurrY, p.SpeedPoint = 10, 5, 1
+	p.WAbil.HP, p.WAbil.MaxHP = 100, 100
+	env.AddObject(p.CurrX, p.CurrY, OS_MOVINGOBJECT, p)
+	engine.AddPlayer(p)
+	safe, _ := newTestPlayer()
+	safe.ID, safe.Engine, safe.envir, safe.MapName = p.ID+1, engine, env, env.Name
+	safe.CurrX, safe.CurrY = 6, 5
+	safe.WAbil.HP, safe.WAbil.MaxHP = 100, 100
+	env.AddObject(safe.CurrX, safe.CurrY, OS_MOVINGOBJECT, safe)
+	engine.AddPlayer(safe)
+
+	monster := placeMonster(env, p.ID+2, 7, 5)
+	monster.AIBehavior, monster.HitPoint, monster.WAbil.DC = AIMelee, 1, 10
+	engine.Monsters = append(engine.Monsters, monster)
+	const now int64 = 60000
+	monster.FocusTick = 1 // 上一场战斗早已结束。
+	engine.ProcessMonsters(server, now)
+	if monster.TargetID != p.ID || monster.CurrX != 8 {
+		t.Fatalf("应主动锁定并追击区外玩家，实际目标=%d，怪物 X=%d", monster.TargetID, monster.CurrX)
+	}
+	engine.ProcessMonsters(server, now+monster.WalkSpeed)
+	engine.ProcessMonsters(server, now+monster.WalkSpeed*2)
+	if p.WAbil.HP != 90 || safe.WAbil.HP != 100 {
+		t.Fatalf("区外和区内玩家生命值分别为 %d、%d，预期为 90、100", p.WAbil.HP, safe.WAbil.HP)
+	}
+
+	// 原目标退回安全区后，怪物在下一轮改为追击刚离开安全区的玩家。
+	env.RemoveObject(p.CurrX, p.CurrY, OS_MOVINGOBJECT, p)
+	env.RemoveObject(safe.CurrX, safe.CurrY, OS_MOVINGOBJECT, safe)
+	p.CurrX, safe.CurrX = 6, 10
+	env.AddObject(p.CurrX, p.CurrY, OS_MOVINGOBJECT, p)
+	env.AddObject(safe.CurrX, safe.CurrY, OS_MOVINGOBJECT, safe)
+	nextTick := now + monster.WalkSpeed*2 + engine.Config.GetAITickInterval()
+	engine.ProcessMonsters(server, nextTick)
+	engine.ProcessMonsters(server, nextTick+engine.Config.GetAITickInterval())
+	if monster.TargetID != safe.ID {
+		t.Fatalf("原目标进入安全区后应切换目标，实际目标=%d", monster.TargetID)
+	}
+}
+
+// TestMonsterHitKeepsPlayerActions 验证怪物按基础伤害扣血，玩家受击后仍可立即移动和还击。
 func TestMonsterHitKeepsPlayerActions(t *testing.T) {
 	env := newTestEnv(12, 12)
 	p, server := newTestPlayer()
@@ -24,13 +76,13 @@ func TestMonsterHitKeepsPlayerActions(t *testing.T) {
 	monster.applyMonsterDamageToPlayer(server, p, 10, time.Now().UnixMilli())
 	p.HandleWalk(SendMessage{Ident: protocol.CMWalk, Param1: 4}, server)
 	p.HandleHit(SendMessage{Ident: protocol.CMHit, Param1: 2}, server)
-	if p.WAbil.HP != 80 || p.CurrX != 5 || p.CurrY != 6 || monster.WAbil.HP != 70 {
+	if p.WAbil.HP != 90 || p.CurrX != 5 || p.CurrY != 6 || monster.WAbil.HP != 70 {
 		t.Fatalf("受击后的玩家 HP=%d、坐标=(%d,%d)，怪物 HP=%d", p.WAbil.HP, p.CurrX, p.CurrY, monster.WAbil.HP)
 	}
 }
 
-// TestMonsterGreenPoisonDamageDoubles 验证怪物绿毒每跳伤害翻倍。
-func TestMonsterGreenPoisonDamageDoubles(t *testing.T) {
+// TestMonsterGreenPoisonDamage 验证接触型绿毒每跳扣除 1 点生命。
+func TestMonsterGreenPoisonDamage(t *testing.T) {
 	p, server := newTestPlayer()
 	p.CurrX, p.CurrY = 5, 5
 	p.WAbil.HP, p.WAbil.MaxHP = 100, 100
@@ -40,8 +92,8 @@ func TestMonsterGreenPoisonDamageDoubles(t *testing.T) {
 
 	mon.runTouchPoisonAI(server, p, 1, 1000, POISON_DECHEALTH)
 	p.ProcessStatusEffects(server, 1100)
-	if p.WAbil.HP != 98 {
-		t.Fatalf("怪物绿毒结算后 HP = %d，期望 98", p.WAbil.HP)
+	if p.WAbil.HP != 99 {
+		t.Fatalf("怪物绿毒结算后 HP = %d，期望 99", p.WAbil.HP)
 	}
 }
 
@@ -123,62 +175,67 @@ func TestHitMissAlwaysHit(t *testing.T) {
 	}
 }
 
-func TestMagicShieldAbsorption(t *testing.T) {
-	// Magic shield: 100 damage → 150 MP consumed → 0 damage taken
-	tp := &PlayObject{BaseObject: NewBaseObject("mage", 1)}
-	tp.WAbil.MP = 200
-	tp.WAbil.HP = 100
-	tp.HasMagicShield = true
-	tp.StatusTimeArr = [12]int16{}
-
-	damage := 100
-	// Simulate magic shield logic
-	mpCost := damage + damage/2 // 150
-	mp := int(tp.WAbil.MP)
-	if mp >= mpCost {
-		tp.WAbil.MP -= uint16(mpCost)
-		damage = 0
-	}
-	if damage != 0 {
-		t.Fatalf("expected 0 damage after shield, got %d", damage)
-	}
-	if tp.WAbil.MP != 50 {
-		t.Fatalf("expected MP=50 after absorbing 100 damage, got %d", tp.WAbil.MP)
-	}
-}
-
-func TestMagicShieldPartial(t *testing.T) {
-	// 100 damage, only 90 MP → absorb 60, take 40
-	tp := &PlayObject{BaseObject: NewBaseObject("mage", 1)}
-	tp.WAbil.MP = 90
-	tp.WAbil.HP = 100
-	tp.HasMagicShield = true
-
-	damage := 100
-	mpCost := damage + damage/2
-	mp := int(tp.WAbil.MP)
-	if mp >= mpCost {
-		damage = 0
-	} else {
-		absorbed := mp * 2 / 3
-		damage -= absorbed
-	}
-	if damage != 40 {
-		t.Fatalf("expected 40 damage after partial shield, got %d", damage)
+// TestBubbleDuration 验证不同等级魔法盾的到期时间与受击损耗。
+func TestBubbleDuration(t *testing.T) {
+	for level, duration := range []int64{36000, 42000, 48000, 54000} {
+		p, server := newTestPlayer()
+		p.Engine = &UserEngine{Config: &ServerConfig{}}
+		p.envir = newTestEnv(12, 12)
+		p.Job, p.CurrX, p.CurrY, p.WAbil.MP = 1, 5, 5, 100
+		p.MagicDB = &MagicDB{byID: map[int]*MagicDef{31: {MagID: 31, Job: 1, MaxTrainLv: 3}}}
+		p.learnMagic(31, level, '1')
+		p.HandleSpellFull(SendMessage{Param1: 31, Param2: 5, Param3: 5}, server)
+		start := p.bubbleTick
+		p.struckDamage(server, 10, false, p.Engine.Config)
+		p.ProcessStatusEffects(server, start+duration-31)
+		if p.StatusTimeArr[STATE_BUBBLEDEFENCE] != 1 {
+			t.Fatalf("%d 级盾受击后剩余时间错误", level)
+		}
+		p.ProcessStatusEffects(server, start+duration-30)
+		if p.StatusTimeArr[STATE_BUBBLEDEFENCE] != 0 {
+			t.Fatalf("%d 级盾未按时到期", level)
+		}
 	}
 }
 
-func TestRedPoisonAmplification(t *testing.T) {
-	// 100 base damage + red poison → 120
-	damage := 100
-	statusArr := [12]int16{}
-	statusArr[POISON_DAMAGEARMOR] = 50
-
-	if statusArr[POISON_DAMAGEARMOR] > 0 {
-		damage = damage + damage/5
+// TestShieldDamage 验证技能盾、红毒和装备耗蓝盾的实际结算顺序。
+func TestShieldDamage(t *testing.T) {
+	p, server := newTestPlayer()
+	cfg := &ServerConfig{}
+	p.WAbil.MP = 200
+	p.HasMagicShield = true
+	if got := p.struckDamage(server, 100, false, cfg); got != 0 || p.WAbil.MP != 50 {
+		t.Fatalf("护盾后伤害 %d，剩余魔法 %d", got, p.WAbil.MP)
 	}
-	if damage != 120 {
-		t.Fatalf("expected 120 with red poison, got %d", damage)
+	p.WAbil.MP = 90
+	if got := p.struckDamage(server, 100, false, cfg); got != 40 || p.WAbil.MP != 0 {
+		t.Fatalf("破盾后伤害 %d，剩余魔法 %d", got, p.WAbil.MP)
+	}
+	p.WAbil.MP = 200
+	p.bubbleLevel = 3
+	p.StatusTimeArr[STATE_BUBBLEDEFENCE] = 10
+	p.StatusTimeArr[POISON_DAMAGEARMOR] = 10
+	if got := p.struckDamage(server, 100, true, cfg); got != 48 || p.WAbil.MP != 200 || p.StatusTimeArr[STATE_BUBBLEDEFENCE] != 7 {
+		t.Fatalf("禁魔盾攻击后伤害 %d，剩余魔法 %d", got, p.WAbil.MP)
+	}
+}
+
+// TestCombatRolls 验证幸运、诅咒、倍率取整和怪物破防判定。
+func TestCombatRolls(t *testing.T) {
+	p, _ := newTestPlayer()
+	p.Luck, p.PowerRate = 9, 150
+	if got := p.rollAttackPower(2, makeLong(1, 7)); got != 14 {
+		t.Fatalf("幸运上限取整错误 %d", got)
+	}
+	p.Luck = -9
+	if got := p.rollAttackPower(2, makeLong(1, 7)); got != 4 {
+		t.Fatalf("诅咒下限取整错误 %d", got)
+	}
+	mon := placeMonster(newTestEnv(12, 12), 2, 6, 5)
+	mon.WAbil.DC = makeLong(10, 10)
+	p.WAbil.AC, p.WAbil.MAC = 12, 11
+	if mon.calcMonsterDamage(p.BaseObject) != 0 || mon.calcMonsterMagicDamage(p.BaseObject) != 0 || halfPhysHalfMag(p.BaseObject, 20) != 0 {
+		t.Fatal("防御足够时不应强制扣血")
 	}
 }
 
@@ -248,9 +305,9 @@ func TestSkillDamageBonus(t *testing.T) {
 	for _, tc := range []struct{ ident, want int }{
 		{protocol.CMPowerHit, 5},
 		{protocol.CMTwinHit, 70},
-		{protocol.CMHeavyHit, 1},
+		{protocol.CMHeavyHit, 0},
 	} {
-		if damage := meleeDamage(target, p.rollMeleePower(nil, tc.ident), false); damage != tc.want {
+		if damage := meleeDamage(target, p.rollMeleePower(nil, tc.ident)); damage != tc.want {
 			t.Errorf("%s 的伤害为 %d，期望 %d", protocol.MsgName(uint16(tc.ident)), damage, tc.want)
 		}
 	}
@@ -264,7 +321,7 @@ func TestFireHitChargeAndStrike(t *testing.T) {
 	p.envir, p.CurrX, p.CurrY = env, 5, 5
 	p.WAbil.DC, p.WAbil.MP = 100, 7
 	p.UseItems[protocol.UWeapon] = &protocol.UserItem{}
-	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{26: {MagID: 26, DefSpell: 7, MaxTrainLv: 3}}}
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{26: {MagID: 26, DefSpell: 70, MaxTrainLv: 3}}}
 	pm := &PlayerMagic{MagID: 26, Level: 1}
 	p.LearnedMagics = []*PlayerMagic{pm}
 
@@ -309,7 +366,7 @@ func TestFireHitWithLongHit(t *testing.T) {
 		p.WAbil.DC, p.WAbil.MP = 53, 7
 		p.HitPoint = 12
 		p.UseItems[protocol.UWeapon] = &protocol.UserItem{}
-		p.MagicDB = &MagicDB{byID: map[int]*MagicDef{26: {MagID: 26, DefSpell: 7}}}
+		p.MagicDB = &MagicDB{byID: map[int]*MagicDef{26: {MagID: 26, DefSpell: 70}}}
 		p.LearnedMagics = []*PlayerMagic{{MagID: 12}, {MagID: 26}}
 
 		cat := NewMonsterObject("多钩猫", 2, 81, 17, 25, 30, 1500, 2500, 23)
@@ -345,7 +402,7 @@ func TestLongHitDoubleDamage(t *testing.T) {
 			p.WAbil.DC, p.WAbil.MP = makeLong(108, 108), 7
 			p.HitPoint = 100
 			p.UseItems[protocol.UWeapon] = &protocol.UserItem{}
-			p.MagicDB = &MagicDB{byID: map[int]*MagicDef{26: {MagID: 26, DefSpell: 7}}}
+			p.MagicDB = &MagicDB{byID: map[int]*MagicDef{26: {MagID: 26, DefSpell: 70}}}
 			p.LearnedMagics = []*PlayerMagic{{MagID: 12}, {MagID: 26}}
 
 			front := placeMonster(env, 2, 6, 5)
@@ -372,33 +429,46 @@ func TestLongHitDoubleDamage(t *testing.T) {
 	}
 }
 
-// TestLockedMeleeCadence 验证半月每 10 毫秒结算一次且取消后立即停止。
+// TestLockedMeleeCadence 验证每次请求只出一刀，且遵守普通攻击间隔。
 func TestLockedMeleeCadence(t *testing.T) {
 	p, server := newTestPlayer()
 	p.Engine = &UserEngine{Config: &ServerConfig{}}
 	p.envir, p.CurrX, p.CurrY = newTestEnv(12, 12), 5, 5
 	p.WAbil.DC, p.WAbil.MP = 20, 6
-	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{25: {DefSpell: 3}}}
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{25: {DefSpell: 30}}}
 	p.learnMagic(25, 0, '1')
 	p.UseItems[protocol.UWeapon] = &protocol.UserItem{}
 	mon := placeMonster(p.envir, 2, 6, 5)
 	mon.WAbil.HP, mon.WAbil.MaxHP = 100, 100
-	p.enqueueMessage(SendMessage{Ident: protocol.CMWideHit, Param1: 2, TargetID: mon.ID})
-	p.processMessages(server)
-	start := p.lockedMeleeUntil - 100
-	for _, tc := range []struct {
-		offset int64
-		hp, mp uint16
-	}{{0, 80, 3}, {9, 80, 3}, {10, 60, 0}, {20, 40, 0}} {
-		p.processLockedMelee(server, start+tc.offset)
-		if mon.WAbil.HP != tc.hp || p.WAbil.MP != tc.mp {
-			t.Fatalf("%d 毫秒时目标 HP=%d，人物 MP=%d，期望 HP=%d MP=%d",
-				tc.offset, mon.WAbil.HP, p.WAbil.MP, tc.hp, tc.mp)
-		}
+	request := SendMessage{Ident: protocol.CMWideHit, Param1: 2, TargetID: mon.ID}
+	interval := p.Engine.Config.GetHitIntervalTime()
+	p.ProcessMessage(request, server)
+	p.processLockedMelee(server, time.Now().UnixMilli())
+	if mon.WAbil.HP != 80 || p.WAbil.MP != 3 {
+		t.Fatalf("首次出刀目标 HP=%d，人物 MP=%d", mon.WAbil.HP, p.WAbil.MP)
 	}
+	p.HitTick = time.Now().UnixMilli() - interval
+	p.processLockedMelee(server, time.Now().UnixMilli())
+	if mon.WAbil.HP != 80 || p.WAbil.MP != 3 {
+		t.Fatal("同一请求不能再次结算")
+	}
+	p.HitTick = time.Now().UnixMilli()
+	p.ProcessMessage(request, server)
+	p.processLockedMelee(server, time.Now().UnixMilli())
+	if mon.WAbil.HP != 80 || p.WAbil.MP != 3 {
+		t.Fatalf("攻击间隔内重复请求不应扣血，目标 HP=%d，人物 MP=%d", mon.WAbil.HP, p.WAbil.MP)
+	}
+	p.HitTick = time.Now().UnixMilli() - interval
+	p.ProcessMessage(request, server)
+	p.processLockedMelee(server, time.Now().UnixMilli())
+	if mon.WAbil.HP != 60 || p.WAbil.MP != 0 {
+		t.Fatalf("达到攻击间隔后应只结算一刀，目标 HP=%d，人物 MP=%d", mon.WAbil.HP, p.WAbil.MP)
+	}
+	p.HitTick = time.Now().UnixMilli() - interval
+	p.ProcessMessage(request, server)
 	p.ProcessMessage(SendMessage{Ident: protocol.CMHit, TargetID: protocol.CancelLockedMelee}, server)
-	p.processLockedMelee(server, start+30)
-	if mon.WAbil.HP != 40 {
+	p.processLockedMelee(server, time.Now().UnixMilli())
+	if mon.WAbil.HP != 60 {
 		t.Fatal("已取消锁定，怪物仍然受到伤害")
 	}
 }
@@ -408,7 +478,7 @@ func TestWideHitRequiresMP(t *testing.T) {
 	p, server := newTestPlayer()
 	p.Engine = &UserEngine{Config: &ServerConfig{}}
 	p.envir, p.CurrX, p.CurrY = newTestEnv(12, 12), 5, 5
-	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{25: {DefSpell: 3}}}
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{25: {DefSpell: 30}}}
 	p.learnMagic(25, 0, '1')
 	p.UseItems[protocol.UWeapon] = &protocol.UserItem{}
 	watcher, _ := newTestPlayer()
@@ -435,7 +505,7 @@ func TestWideHitKeepsPrimaryDamage(t *testing.T) {
 	p.envir, p.CurrX, p.CurrY = env, 5, 5
 	p.WAbil.DC, p.WAbil.MP = 108, 3
 	p.HitPoint = 12
-	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{25: {DefSpell: 3, MaxTrainLv: 3}}}
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{25: {DefSpell: 30, MaxTrainLv: 3}}}
 	p.learnMagic(25, 0, '1')
 	p.UseItems[protocol.UWeapon] = &protocol.UserItem{}
 
@@ -627,7 +697,7 @@ func TestProjectileHitsMovingTarget(t *testing.T) {
 	}
 }
 
-// TestLightningBeam 验证疾光电影贯穿前方目标，并保持地形遮挡。
+// TestLightningBeam 验证疾光电影自动选择直线上的目标，并保持地形遮挡。
 func TestLightningBeam(t *testing.T) {
 	p, server := newTestPlayer()
 	p.Job = 1
@@ -638,18 +708,27 @@ func TestLightningBeam(t *testing.T) {
 	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{10: {MagID: 10, Job: 1, Power: 10, Spell: 5}}}
 	p.learnMagic(10, 0, '1')
 
-	near := placeMonster(env, 2, 6, 5)
+	near := placeMonster(env, 2, 8, 5)
 	far := placeMonster(env, 3, 9, 5)
-	side := placeMonster(env, 4, 8, 6)
+	side := placeMonster(env, 4, 7, 6)
 	behindWall := placeMonster(env, 5, 11, 5)
 	env.Cells[5*env.Width+10].Flag = 1
 	for _, mon := range []*MonsterObject{near, far, side, behindWall} {
 		mon.WAbil.HP, mon.WAbil.MaxHP = 100, 100
 	}
 
-	p.HandleSpellFull(SendMessage{Param1: 10, Param2: 6, Param3: 5}, server)
-	if near.WAbil.HP >= 100 || far.WAbil.HP >= 100 || side.WAbil.HP != 100 ||
-		behindWall.WAbil.HP != 100 || p.WAbil.MP != 15 {
+	p.HandleSpellFull(SendMessage{Param1: 10}, server)
+	if len(p.PendingMagics) != 2 {
+		t.Fatal("应锁定墙前两个目标")
+	}
+	tick := p.PendingMagics[0].FireTick
+	p.processPendingMagics(server, tick-1)
+	if near.WAbil.HP != 100 || far.WAbil.HP != 100 {
+		t.Fatal("疾光电影提前扣血")
+	}
+	p.processPendingMagics(server, tick)
+	if near.WAbil.HP != 85 || far.WAbil.HP != 78 || side.WAbil.HP != 100 ||
+		behindWall.WAbil.HP != 100 || p.WAbil.MP != 19 {
 		t.Fatalf("近处、远处、侧面和墙后生命值分别为 %d、%d、%d、%d，施法剩余魔法 %d",
 			near.WAbil.HP, far.WAbil.HP, side.WAbil.HP, behindWall.WAbil.HP, p.WAbil.MP)
 	}
@@ -688,21 +767,102 @@ func TestSingleTargetSpellDamage(t *testing.T) {
 			p.MagicDB = &MagicDB{byID: map[int]*MagicDef{tc.magID: {Job: int(tc.job), Power: 4, Spell: 5}}}
 			p.learnMagic(tc.magID, 0, '1')
 			target := placeMonster(env, 2, 8, 5)
-			target.WAbil.HP, target.WAbil.MaxHP = 100, 100
+			blocked := placeMonster(env, 3, 5, 7)
+			far := placeMonster(env, 4, 9, 5)
+			env.Cells[6*env.Width+5].Flag = 1
+			if tc.magID == 11 {
+				// 雷电术可选择墙后的最近目标。
+				target, blocked = blocked, target
+			}
+			for _, mon := range []*MonsterObject{target, blocked, far} {
+				mon.WAbil.HP, mon.WAbil.MaxHP = 100, 100
+			}
 			target.WAbil.MAC = makeLong(tc.mac, tc.mac)
 			target.AntiMagic = tc.antiMagic
 
-			p.HandleSpellFull(SendMessage{Param1: tc.magID, Param2: 8, Param3: 5, TargetID: target.ID}, server)
+			// 空地施法按各技能的遮挡规则选择最近的可攻击目标。
+			p.HandleSpellFull(SendMessage{Param1: tc.magID, Param2: 0, Param3: 0}, server)
+			if tc.magID == 11 || (tc.magID == 45 && tc.antiMagic == 0) {
+				if len(p.PendingMagics) != 1 || p.PendingMagics[0].TargetID != target.ID || target.WAbil.HP != 100 {
+					t.Fatal("单体法术应延迟命中所选目标")
+				}
+				p.processPendingMagics(server, p.PendingMagics[0].FireTick)
+			}
 			if tc.magID == 13 {
-				if len(p.PendingMagics) != 1 || p.UseItems[protocol.UBujuk].Dura != 900 {
-					t.Fatal("灵魂火符应消耗一个护身符并等待弹道命中")
+				if len(p.PendingMagics) != 1 || p.PendingMagics[0].TargetID != target.ID || p.UseItems[protocol.UBujuk].Dura != 900 {
+					t.Fatal("灵魂火符应消耗一个护身符并发射到最近可攻击目标")
 				}
 				p.processPendingMagics(server, p.PendingMagics[0].FireTick)
 			}
 			if target.WAbil.HP != tc.wantHP {
 				t.Fatalf("目标生命为 %d，预期为 %d", target.WAbil.HP, tc.wantHP)
 			}
+			if blocked.WAbil.HP != blocked.WAbil.MaxHP || far.WAbil.HP != far.WAbil.MaxHP {
+				t.Fatalf("其余两只怪物应保持满血，实际生命分别为 %d、%d", blocked.WAbil.HP, far.WAbil.HP)
+			}
 		})
+	}
+}
+
+// TestThunderboltRange 验证八格施法范围及原目标在落点两格内才受击。
+func TestThunderboltRange(t *testing.T) {
+	for _, step := range []int{2, 3} {
+		p, server := newTestPlayer()
+		env := newTestEnv(24, 24)
+		p.Job, p.envir, p.CurrX, p.CurrY = 1, env, 5, 5
+		p.Engine = &UserEngine{Config: &ServerConfig{}}
+		p.WAbil.MP = 20
+		p.MagicDB = &MagicDB{byID: map[int]*MagicDef{11: {Job: 1, Power: 10, Spell: 5}}}
+		p.learnMagic(11, 0, '1')
+		target := placeMonster(env, 2, 14, 13)
+		target.WAbil.HP, target.WAbil.MaxHP = 100, 100
+		p.HandleSpellFull(SendMessage{Param1: 11, TargetID: target.ID}, server)
+		if len(p.PendingMagics) != 0 || p.WAbil.MP != 20 {
+			t.Fatal("目标距施法者九格时应拒绝施法")
+		}
+		env.RemoveObject(14, 13, OS_MOVINGOBJECT, target)
+		target.CurrX = 13
+		other := placeMonster(env, 3, 13, 13)
+		other.WAbil.HP, other.WAbil.MaxHP = 100, 100
+		env.AddObject(13, 13, OS_MOVINGOBJECT, target)
+		p.HandleSpellFull(SendMessage{Param1: 11, TargetID: target.ID}, server)
+		if len(p.PendingMagics) != 1 || p.PendingMagics[0].TargetID != target.ID || p.WAbil.MP != 19 {
+			t.Fatal("斜向八格应接受施法，并锁定选中的怪物")
+		}
+		env.RemoveObject(13, 13, OS_MOVINGOBJECT, target)
+		target.CurrX += step
+		env.AddObject(target.CurrX, 13, OS_MOVINGOBJECT, target)
+		fireTick := p.PendingMagics[0].FireTick
+		p.processPendingMagics(server, fireTick-1)
+		if target.WAbil.HP != target.WAbil.MaxHP {
+			t.Fatal("命中时间之前不应扣血")
+		}
+		p.processPendingMagics(server, fireTick)
+		if (target.WAbil.HP < target.WAbil.MaxHP) != (step == 2) || other.WAbil.HP != other.WAbil.MaxHP {
+			t.Fatalf("原目标移开 %d 格后生命值为 %d，同格怪物生命值为 %d", step, target.WAbil.HP, other.WAbil.HP)
+		}
+	}
+}
+
+// TestFireWallDoesNotDamageOwner 验证火墙不会伤害施法者本人。
+func TestFireWallDoesNotDamageOwner(t *testing.T) {
+	p, server := newTestPlayer()
+	env := newTestEnv(12, 12)
+	p.envir, p.CurrX, p.CurrY = env, 5, 5
+	p.WAbil.HP, p.WAbil.MaxHP = 100, 100
+	env.AddObject(p.CurrX, p.CurrY, OS_MOVINGOBJECT, p)
+	env.AddFireEvent(server, p.CurrX, p.CurrY, 20, 5000, p.ID)
+	env.ProcessMapEvents(server, time.Now().UnixMilli())
+	if p.WAbil.HP != 100 {
+		t.Fatalf("施法者站在自己的火墙上不应掉血，实际 HP=%d", p.WAbil.HP)
+	}
+
+	// 同一格有其他来源的火墙时，仍应结算那道火墙的伤害。
+	source := placeMonster(env, 2, 6, 5)
+	env.AddFireEvent(server, p.CurrX, p.CurrY, 20, 5000, source.ID)
+	env.ProcessMapEvents(server, time.Now().UnixMilli())
+	if p.WAbil.HP != 80 {
+		t.Fatalf("其他来源的火墙应正常扣血，实际 HP=%d", p.WAbil.HP)
 	}
 }
 
@@ -726,7 +886,11 @@ func TestMeteorShower(t *testing.T) {
 	corner.WAbil.MAC = makeLong(8, 8)
 
 	p.HandleSpellFull(SendMessage{Param1: 58, Param2: 8, Param3: 5}, server)
-	if center.WAbil.HP != 88 || corner.WAbil.HP != 96 || outside.WAbil.HP != 100 || p.WAbil.MP != 82 {
+	if len(p.PendingMagics) != 1 || center.WAbil.HP != 100 || corner.WAbil.HP != 100 {
+		t.Fatal("流星火雨应等到落地后扣血")
+	}
+	p.processPendingMagics(server, p.PendingMagics[0].FireTick)
+	if center.WAbil.HP != 88 || corner.WAbil.HP != 96 || outside.WAbil.HP != 100 || p.WAbil.MP != 144 {
 		t.Fatalf("中心、边角和范围外生命分别为 %d、%d、%d，施法剩余魔法 %d",
 			center.WAbil.HP, corner.WAbil.HP, outside.WAbil.HP, p.WAbil.MP)
 	}

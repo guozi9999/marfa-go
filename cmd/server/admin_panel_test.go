@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/pyq0109/mirgo/internal/storage"
 )
 
 // TestAdminPanelActions 通过 HTTP 提交操作，由测试游戏循环执行。
@@ -87,6 +91,83 @@ func TestAdminPanelActions(t *testing.T) {
 	bad := request(http.MethodPost, "/api/gm/actions", "http://"+spawnEditorAddr, `{"player":1,"action":"move","map":"3","x":9,"y":2}`)
 	if bad.Code != http.StatusBadRequest || player.CurrX != 0 {
 		t.Fatal("不可通行的坐标改变了角色位置")
+	}
+}
+
+// TestAdminPanelFakePlayers 验证从面板独立创建角色、配置练级区和保存 PK 策略。
+func TestAdminPanelFakePlayers(t *testing.T) {
+	dir := t.TempDir()
+	db, err := storage.Open(filepath.Join(dir, "game.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	maps := NewMapManager("")
+	env := newTestEnv(20, 20)
+	maps.maps[env.Name] = env
+	engine := NewUserEngine(db, maps)
+	engine.Config = &ServerConfig{}
+	engine.ItemDB = newTestItemDB(ItemDef{Idx: 10, Name: "木剑", StdMode: 5, DuraMax: 100})
+	engine.fakePlayerPath = filepath.Join(dir, "game.db.fakeplayers.json")
+	server := netserver.NewTCPServer("")
+	jobs := make(chan adminJob)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for job := range jobs {
+			job.run(engine, server)
+		}
+	}()
+	defer func() { close(jobs); <-done }()
+	panel := newAdminPanel(dir, 10, jobs)
+	call := func(payload string, code int) adminResult {
+		t.Helper()
+		method, path := http.MethodPost, "/api/gm/actions"
+		if payload == "" {
+			method, path = http.MethodGet, "/api/gm/players"
+		}
+		request := httptest.NewRequest(method, "http://"+spawnEditorAddr+path, strings.NewReader(payload))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		panel.ServeHTTP(response, request)
+		if response.Code != code {
+			t.Fatalf("GM 接口返回 %d %s", response.Code, response.Body)
+		}
+		var result adminResult
+		if code == http.StatusOK {
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	call(`{"action":"bot-add","name":"林路客","map":"test","x":0,"range":24}`, http.StatusBadRequest)
+	create := `{"action":"bot-add","name":"林路客","map":"test","x":0,"y":0,"range":24,"activePK":true}`
+	created := call(create, http.StatusOK)
+	if len(created.Bots) != 1 || created.Bots[0].Level != 1 || !created.Bots[0].ActivePK ||
+		len(created.Bots[0].Zones) != 1 || created.Bots[0].Zones[0].X != 0 {
+		t.Fatalf("创建返回了错误的假玩家配置：%+v", created.Bots)
+	}
+	call(create, http.StatusBadRequest)
+	call(`{"action":"bot-zone","name":"林路客","level":8,"map":"missing","x":5,"y":6,"range":20}`, http.StatusBadRequest)
+	call(`{"action":"bot-zone","name":"林路客","level":8,"map":"test","x":5,"y":6,"range":20}`, http.StatusOK)
+	call(`{"action":"bot-zone","name":"林路客","level":8,"map":"test","x":9,"y":6,"range":20}`, http.StatusOK)
+	call(`{"action":"bot-pk","name":"林路客","activePK":false}`, http.StatusOK)
+	listed := call("", http.StatusOK)
+	if len(listed.Bots) != 1 || listed.Bots[0].ActivePK || len(listed.Bots[0].Zones) != 2 ||
+		listed.Bots[0].Zones[1].X != 9 {
+		t.Fatalf("列表没有反映已保存的配置：%+v", listed.Bots)
+	}
+	loadMaps := NewMapManager("")
+	loadMaps.maps[env.Name] = newTestEnv(20, 20)
+	restarted := NewUserEngine(db, loadMaps)
+	restarted.Config, restarted.ItemDB, restarted.fakePlayerPath = engine.Config, engine.ItemDB, engine.fakePlayerPath
+	if err := restarted.loadFakePlayers(); err != nil {
+		t.Fatal(err)
+	}
+	bot := restarted.fakePlayers["林路客"]
+	if bot == nil || bot.activePK || len(bot.zones) != 2 || bot.zones[1].X != 9 {
+		t.Fatal("重启后没有恢复面板配置")
 	}
 }
 

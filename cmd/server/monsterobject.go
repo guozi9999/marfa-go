@@ -12,9 +12,6 @@ import (
 
 const LA_UNDEAD = 1
 
-// monsterDamageMultiplier 用于怪物攻击的直接伤害和绿毒伤害。
-const monsterDamageMultiplier = 2
-
 type MonsterObject struct {
 	*BaseObject
 	Race        byte
@@ -687,33 +684,7 @@ func (o *MonsterObject) Run(server *netserver.TCPServer, now int64, userEngine *
 }
 
 func (o *MonsterObject) calcMonsterDamage(target *BaseObject) int {
-	loDC := int(o.WAbil.DC & 0xFFFF)
-	hiDC := int(o.WAbil.DC >> 16)
-	attack := loDC
-	if hiDC > loDC {
-		attack = loDC + rand.Intn(hiDC-loDC+1)
-	}
-	if attack < 1 {
-		attack = 1
-	}
-
-	// Delphi: 不死系加成（ObjBase.pas:22000）
-	if o.LifeAttrib == LA_UNDEAD {
-		attack += target.UndeadBonus
-	}
-
-	// Delphi: nArmor = loAC + Random(hiAC - loAC + 1)
-	loAC := int(target.WAbil.AC & 0xFFFF)
-	hiAC := int(target.WAbil.AC >> 16)
-	armor := loAC
-	if hiAC > loAC {
-		armor = loAC + rand.Intn(hiAC-loAC+1)
-	}
-	damage := attack - armor
-	if damage < 1 {
-		damage = 1
-	}
-	return damage
+	return meleeDamage(target, getRPow(int(o.WAbil.DC)))
 }
 
 // calcMonsterMagicDamage 按魔御减伤。神兽普攻取魔法属性，原有怪物法术取攻击属性。
@@ -722,26 +693,7 @@ func (o *MonsterObject) calcMonsterMagicDamage(target *BaseObject) int {
 	if o.meleeDamageType == protocol.StruckMagic {
 		power = o.WAbil.MC
 	}
-	low, high := int(power&0xFFFF), int(power>>16)
-	attack := low
-	if high > low {
-		attack = low + rand.Intn(high-low+1)
-	}
-	if attack < 1 {
-		attack = 1
-	}
-
-	loMAC := int(target.WAbil.MAC & 0xFFFF)
-	hiMAC := int(target.WAbil.MAC >> 16)
-	antiMagic := loMAC
-	if hiMAC > loMAC {
-		antiMagic = loMAC + rand.Intn(hiMAC-loMAC+1)
-	}
-	damage := attack - antiMagic
-	if damage < 1 {
-		damage = 1
-	}
-	return damage
+	return max(0, getRPow(int(power))-getRPow(int(target.WAbil.MAC)))
 }
 
 // calcMeleeDamage 让玩家和怪物目标按同一种普攻类型结算减伤。
@@ -844,30 +796,13 @@ func (o *MonsterObject) applyMonsterDamageToPlayer(server *netserver.TCPServer, 
 		o.gainPetXP(damage / 10)
 	}
 
-	// 在攻防计算之后、护盾吸收之前放大本次伤害。
-	damage *= monsterDamageMultiplier
-	// Delphi: 魔法盾 1.5x MP 吸收 (ObjBase.pas:2455)
-	if target.StatusTimeArr[STATE_BUBBLEDEFENCE] > 0 || target.HasMagicShield {
-		mpCost := damage + damage/2
-		mp := int(target.WAbil.MP)
-		if mp >= mpCost {
-			target.WAbil.MP -= uint16(mpCost)
-			damage = 0
-		} else {
-			absorbed := mp * 2 / 3
-			target.WAbil.MP = 0
-			damage -= absorbed
-			target.StatusTimeArr[STATE_BUBBLEDEFENCE] = 0
-		}
-		if damage < 0 {
-			damage = 0
-		}
-		target.sendHealthSpell(server)
+	cfg := &ServerConfig{}
+	if target.Engine != nil && target.Engine.Config != nil {
+		cfg = target.Engine.Config
 	}
-
-	// Delphi: 红毒增幅 (ObjBase.pas:22472)
-	if target.StatusTimeArr[POISON_DAMAGEARMOR] > 0 {
-		damage = damage + damage/5
+	damage = target.struckDamage(server, damage, false, cfg)
+	if damage == 0 {
+		return
 	}
 
 	hp := int(target.WAbil.HP)
@@ -1011,6 +946,7 @@ func (o *MonsterObject) meltStone() {
 	o.envir.broadcastRefMsg(o.BaseObject, RM_DIGUP, o.ID, o.Dir, o.CurrX, o.CurrY)
 }
 
+// searchTarget 从视野范围内选取可攻击的目标。
 func (o *MonsterObject) searchTarget(now int64, userEngine *UserEngine) {
 	// Delphi IsProperTarget（ObjBase.pas:21344-21373）：奴隶目标受主人约束
 	if o.PlayerMasterID != 0 {
@@ -1048,13 +984,13 @@ func (o *MonsterObject) searchTarget(now int64, userEngine *UserEngine) {
 			vr = o.engine.Config.GetDefaultViewRange()
 		}
 	}
-	vr += o.CoolEye
+	// CoolEye 用于判定能否识破隐身，索敌范围由视野半径决定。
 	objs := o.envir.GetRangeObjects(o.CurrX, o.CurrY, vr)
 	var best *PlayObject
 	bestDist := 999999
 	for _, obj := range objs {
 		p, ok := obj.(*PlayObject)
-		if !ok || p.Ghost || p.Death {
+		if !ok || p.Ghost || p.Death || IsSafeZone(o.envir, p.CurrX, p.CurrY) {
 			continue
 		}
 		// F11: GM 不可被攻击；管理员/隐身/无敌模式同样不被怪物锁定
@@ -1073,6 +1009,10 @@ func (o *MonsterObject) searchTarget(now int64, userEngine *UserEngine) {
 		}
 	}
 	if best != nil {
+		if o.TargetID != best.ID {
+			// 新目标从本次锁定开始计时，避免继承上一场战斗的超时状态。
+			o.FocusTick = now
+		}
 		o.TargetID = best.ID
 		return
 	}
@@ -1100,7 +1040,7 @@ func (o *MonsterObject) searchTarget(now int64, userEngine *UserEngine) {
 	}
 }
 
-// validateTarget 检查同一地图的玩家和怪物目标是否仍可追击。
+// validateTarget 清除已经失效的战斗目标。
 func (o *MonsterObject) validateTarget(now int64) {
 	if o.TargetID == 0 {
 		return
@@ -1115,16 +1055,24 @@ func (o *MonsterObject) validateTarget(now int64) {
 		o.TargetID = 0
 		return
 	}
-	target := objectBase(o.envir.getObjectByID(o.TargetID))
+	obj := o.envir.getObjectByID(o.TargetID)
+	target := objectBase(obj)
 	if target == nil || target.Ghost || target.Death {
 		o.TargetID = 0
 		return
 	}
-	if target.MapName != o.MapName {
+	// Delphi 比较地图实例。刷怪配置和角色存档可能使用不同大小写的地图编号。
+	if target.envir != o.envir {
 		o.TargetID = 0
 		return
 	}
-	// Delphi: 曼哈顿距离 > 15 格则丢失目标
+	if _, isPlayer := obj.(*PlayObject); isPlayer && IsSafeZone(o.envir, target.CurrX, target.CurrY) {
+		o.TargetID = 0
+		// 下次执行 AI 时重新索敌，无需等待旧目标的搜索间隔。
+		o.SearchTick = 0
+		return
+	}
+	// 曼哈顿距离超过上限时丢失目标。
 	dx := abs(target.CurrX - o.CurrX)
 	dy := abs(target.CurrY - o.CurrY)
 	if dx+dy > targetLossDist {
@@ -1323,7 +1271,7 @@ func (o *MonsterObject) attackMonsterTarget(server *netserver.TCPServer, target 
 				spd = 1
 			}
 			if rand.Intn(spd) < o.HitPoint {
-				damage := o.calcMeleeDamage(target.BaseObject) * monsterDamageMultiplier
+				damage := o.calcMeleeDamage(target.BaseObject)
 				if int(target.WAbil.HP) <= damage {
 					target.WAbil.HP = 0
 				} else {

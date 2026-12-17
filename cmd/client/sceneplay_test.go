@@ -12,6 +12,32 @@ import (
 	"github.com/pyq0109/mirgo/internal/wil"
 )
 
+// TestSpellHotkeyUsesLockedMonster 验证鼠标离开怪物后，施法快捷键仍会提交手动锁定的目标。
+func TestSpellHotkeyUsesLockedMonster(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.cam = engine.NewCamera(800, 600)
+	s.State.Magics = []LearnedMagic{{MagID: 11, Key: '1'}}
+	s.mouseY = MapSurfaceH
+	monster := NewActor(2, 6, 5, 0)
+	monster.Type = ActorMonster
+	s.State.Actors.Add(monster)
+	s.targetCret = monster
+
+	var got int32 = -1
+	s.SetSendSpell(func(_, _, _ int, id int32) { got = id })
+	s.OnKey(290, 1)
+	if got != monster.RecogID {
+		t.Fatalf("施法目标为 %d，预期为已锁定怪物 %d", got, monster.RecogID)
+	}
+
+	s.State.Actors.Remove(monster.RecogID)
+	s.lastSpellTick = 0
+	s.OnKey(290, 1)
+	if got != 0 {
+		t.Fatalf("怪物离开视野后应由服务端选择目标，实际提交 %d", got)
+	}
+}
+
 // TestMonsterSpriteAndHitScale 验证怪物放大后的边界和点击范围，以及城墙的原尺寸。
 func TestMonsterSpriteAndHitScale(t *testing.T) {
 	monster := &Actor{Type: ActorMonster, Race: 19}
@@ -162,10 +188,10 @@ func TestChaseFollowsCurrentTarget(t *testing.T) {
 				my := s.State.MySelf
 				my.CurrentFrame++
 				frame := my.CurrentFrame
-				s.lastLockedMeleeTick -= 30
+				s.lastHitTick -= 2000
 				s.attackTarget(monster)
-				if hits != 2 || my.CurrentFrame != frame {
-					t.Fatalf("连砍续发应保留当前动画帧，攻击次数=%d 动画帧=%d", hits, my.CurrentFrame)
+				if hits != 1 || my.CurrentFrame != frame {
+					t.Fatalf("当前挥刀尚未结束，不应重复出刀，攻击次数=%d 动画帧=%d", hits, my.CurrentFrame)
 				}
 				monster.Death = true
 				s.Update(0)

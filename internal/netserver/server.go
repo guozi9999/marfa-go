@@ -15,7 +15,7 @@ import (
 // Delphi RunGate 背压参数（GateShare.pas:9-10,98）：
 // 累计发送 >=512B 未回显时在下一发送块前插入 '*' 探针；
 // >=2048B 未回显则暂停发送等待回显，超时 dwClientCheckTimeOut=50ms
-//（{3000} 为 GateShare.pas:98 注释中的旧值）后恢复。
+// （{3000} 为 GateShare.pas:98 注释中的旧值）后恢复。
 const (
 	sendCheckSize        = 512
 	sendCheckSizeMax     = 2048
@@ -424,6 +424,9 @@ func (s *TCPServer) removeSession(session *Session) {
 
 // Send 向指定会话发送一条消息。body 必须已由调用方编码。
 func (s *TCPServer) Send(sessionID int64, msg protocol.DefaultMessage, body string) error {
+	if sessionID == 0 { // 会话编号从 1 开始，0 表示没有接收网络消息的客户端。
+		return nil
+	}
 	log.Logf(log.LevelInfo, "Server", ">>> SEND [%d] %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
 		sessionID, protocol.MsgName(msg.Ident), msg.Recog, msg.Param, msg.Tag, msg.Series, body)
 
@@ -467,6 +470,9 @@ func (s *TCPServer) GetSession(id int64) *Session {
 // SendRaw 发送原始字节（如 #+GOOD!、#+FAIL!）。
 // 使用带超时的阻塞发送，因为 ACK 消息不可丢弃。
 func (s *TCPServer) SendRaw(sessionID int64, raw string) error {
+	if sessionID == 0 {
+		return nil
+	}
 	s.mu.RLock()
 	session, ok := s.sessions[sessionID]
 	s.mu.RUnlock()

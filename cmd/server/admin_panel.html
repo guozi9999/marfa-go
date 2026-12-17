@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 本页面显示在线角色并提交 GM 操作。 -->
+<!-- 本页面用于在线角色操作与假玩家配置。 -->
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,13 +9,14 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
   main { max-width: 1220px; margin: auto; padding: 32px 24px; }
-  nav { display: flex; gap: 8px; margin: 18px 0 22px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 22px; }
   nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; }
   nav a[aria-current] { background: #2b3829; border-color: #53634c; }
   h1, h2, p { margin: 0; }
   h1 { font-size: 32px; }
   h2 { font-size: 18px; }
   .layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(285px, 1fr); gap: 16px; }
+  #fakePlayers { margin-top: 16px; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
   .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; }
   .tools { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -34,11 +35,16 @@
   fieldset { display: grid; gap: 12px; min-width: 0; border: none; padding: 0; margin: 0; }
   label { display: grid; gap: 4px; color: var(--muted); }
   fieldset input, fieldset select { width: 100%; }
+  label.check { display: flex; align-items: center; }
+  label.check input { width: auto; min-height: 0; }
+  .zone-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .zone-list button { font-size: 13px; }
   .coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   [hidden] { display: none !important; }
-  .muted, #status { color: var(--muted); }
+  .muted, #status, .form-status { color: var(--muted); }
   #status { margin-top: 12px; min-height: 24px; }
-  #status.error { color: #ffac9e; }
+  .form-status { padding: 0 16px 16px; }
+  #status.error, .form-status.error { color: #ffac9e; }
   @media (max-width: 830px) { .layout { grid-template-columns: 1fr; } }
   @media (max-width: 520px) { main { padding: 18px 12px; } .toolbar { flex-wrap: wrap; } h1 { font-size: 27px; } }
 </style>
@@ -46,6 +52,7 @@
   <h1>游戏管理面板</h1>
   <nav aria-label="管理功能">
     <a href="/" aria-current="page">GM 操作</a>
+    <a href="#fakePlayers">假玩家配置</a>
     <a href="/gameplay">玩法配置</a>
     <a href="/spawns">怪物刷新配置</a>
   </nav>
@@ -89,16 +96,49 @@
       </form>
     </section>
   </div>
+  <div id="fakePlayers" class="layout">
+    <section class="panel" aria-labelledby="botsTitle">
+      <div class="toolbar">
+        <h2 id="botsTitle">假玩家配置</h2>
+        <button type="button" id="newBot">新增假玩家</button>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th scope="col">角色</th><th scope="col">状态</th><th scope="col">PK 策略</th><th scope="col">练级区</th></tr></thead>
+          <tbody id="bots"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="botFormTitle">
+      <div class="toolbar"><h2 id="botFormTitle">新增假玩家</h2></div>
+      <form id="botForm">
+        <fieldset id="botFields" disabled>
+          <label>角色名<input id="botName" autocomplete="off" required></label>
+          <label id="botLevelField" hidden>起始等级<input id="botLevel" type="number" min="1" max="65535" step="1" value="1" required></label>
+          <label>练级地图编号<input id="botMap" placeholder="例如 0" autocomplete="off" required></label>
+          <div class="coordinates">
+            <label>中心 X<input id="botX" type="number" min="0" step="1" required></label>
+            <label>中心 Y<input id="botY" type="number" min="0" step="1" required></label>
+          </div>
+          <label>练级半径（格）<input id="botRange" type="number" min="4" max="64" step="1" value="24" required></label>
+          <label class="check" id="botPKField"><input id="botPK" type="checkbox">主动 PK</label>
+          <button class="primary" id="botSave" type="submit">创建并上线</button>
+        </fieldset>
+      </form>
+      <p id="botStatus" class="form-status" role="status" aria-live="polite"></p>
+    </section>
+  </div>
   <p id="status" role="status" aria-live="polite"></p>
 </main>
 <script>
   const byId = id => document.getElementById(id);
   const rows = byId('players'), form = byId('actions'), action = byId('action');
-  let connected = false, players = [], selected = null, busy = false;
+  let connected = false, players = [], bots = [], selected = null, editingBot = null, busy = false;
 
-  function status(message, error = false) {
-    byId('status').textContent = message;
-    byId('status').classList.toggle('error', error);
+  function status(message, error = false, id = 'status') {
+    const element = byId(id);
+    element.textContent = message;
+    element.classList.toggle('error', error);
   }
 
   function render() {
@@ -128,6 +168,70 @@
     byId('target').textContent = target ? target.name + ' · ' + target.level + ' 级' : '请先选择在线角色';
     byId('actionFields').disabled = busy || !connected || !target;
     byId('refresh').disabled = busy;
+    renderBots();
+  }
+
+  function renderBots() {
+    const botRows = byId('bots');
+    botRows.replaceChildren();
+    for (const bot of bots) {
+      const row = botRows.insertRow();
+      row.classList.toggle('selected', editingBot === bot.name);
+      row.insertCell().textContent = bot.name + ' · ' + bot.level + ' 级';
+      row.insertCell().textContent = bot.status;
+      const pk = row.insertCell().appendChild(document.createElement('select'));
+      pk.setAttribute('aria-label', bot.name + '的 PK 策略');
+      pk.add(new Option('仅反击', 'defend'));
+      pk.add(new Option('主动 PK', 'active'));
+      pk.value = bot.activePK ? 'active' : 'defend';
+      pk.disabled = busy;
+      pk.addEventListener('change', () => submitAction(
+        {action: 'bot-pk', name: bot.name, activePK: pk.value === 'active'}, 'PK 策略已保存。', 'botStatus'
+      ));
+      const zones = row.insertCell().appendChild(document.createElement('div'));
+      zones.className = 'zone-list';
+      for (const zone of bot.zones) {
+        addZoneButton(zones, zone.level + ' 级 · ' + zone.map + ' (' + zone.x + ', ' + zone.y + ')', bot, zone);
+      }
+      addZoneButton(zones, '新增练级区', bot);
+    }
+    if (bots.length === 0) {
+      const cell = botRows.insertRow().insertCell();
+      cell.colSpan = 4;
+      cell.className = 'empty';
+      cell.textContent = connected ? '暂无假玩家' : '开启游戏服务端 GM 面板后可配置假玩家';
+    }
+    byId('botFields').disabled = busy || !connected;
+    byId('newBot').disabled = busy || !connected;
+  }
+
+  function addZoneButton(container, label, bot, zone) {
+    const button = container.appendChild(document.createElement('button'));
+    button.type = 'button';
+    button.textContent = label;
+    button.disabled = busy;
+    button.addEventListener('click', () => editBotZone(bot, zone));
+  }
+
+  function editBotZone(bot, zone) {
+    editingBot = bot?.name ?? null;
+    byId('botForm').reset();
+    byId('botName').value = editingBot ?? '';
+    byId('botName').readOnly = Boolean(editingBot);
+    byId('botLevelField').hidden = !editingBot;
+    byId('botLevel').disabled = !editingBot;
+    byId('botLevel').readOnly = Boolean(zone);
+    byId('botPKField').hidden = Boolean(editingBot);
+    byId('botLevel').value = zone?.level ?? (bot ? Math.min(65535, bot.zones.at(-1).level + 1) : 1);
+    byId('botMap').value = zone?.map ?? '';
+    byId('botX').value = zone?.x ?? '';
+    byId('botY').value = zone?.y ?? '';
+    byId('botRange').value = zone?.range ?? 24;
+    byId('botFormTitle').textContent = zone ? '编辑练级区' : bot ? '新增练级区' : '新增假玩家';
+    byId('botSave').textContent = bot ? '保存练级区' : '创建并上线';
+    status('', false, 'botStatus');
+    renderBots();
+    byId(zone ? 'botMap' : bot ? 'botLevel' : 'botName').focus();
   }
 
   function updateFields() {
@@ -146,6 +250,7 @@
     const result = await response.json();
     connected = result.connected;
     players = result.players || [];
+    bots = result.bots || [];
     if (!players.some(player => player.id === selected)) selected = null;
   }
 
@@ -177,24 +282,50 @@
       body.x = byId('x').valueAsNumber;
       body.y = byId('y').valueAsNumber;
     }
+    await submitAction(body, '操作已完成。', 'status');
+  });
+
+  async function submitAction(body, message, statusId) {
+    if (busy || !connected) return;
     busy = true;
     render();
     try {
       await request('/api/gm/actions', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
       });
-      status('操作已完成。');
+      if (body.action === 'bot-add') {
+        const bot = bots.find(bot => bot.name === body.name);
+        editBotZone(bot, bot.zones[0]);
+      }
+      status(message, false, statusId);
     } catch (error) {
-      status(error.message, true);
+      status(error.message, true, statusId);
     } finally {
       busy = false;
       render();
     }
+  }
+
+  byId('newBot').addEventListener('click', () => editBotZone());
+  byId('botForm').addEventListener('submit', event => {
+    event.preventDefault();
+    const body = {
+      action: editingBot ? 'bot-zone' : 'bot-add',
+      name: byId('botName').value.trim(),
+      level: byId('botLevel').valueAsNumber,
+      map: byId('botMap').value.trim(),
+      x: byId('botX').valueAsNumber,
+      y: byId('botY').valueAsNumber,
+      range: byId('botRange').valueAsNumber,
+      activePK: byId('botPK').checked
+    };
+    submitAction(body, editingBot ? '练级区已保存。' : '假玩家已创建并上线。', 'botStatus');
   });
   action.addEventListener('change', updateFields);
   byId('query').addEventListener('input', render);
   byId('refresh').addEventListener('click', refresh);
   updateFields();
+  byId('botLevel').disabled = true;
   refresh();
 </script>
 </html>

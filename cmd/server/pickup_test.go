@@ -1,3 +1,4 @@
+// 本文件验证服务端拾取只能作用于人物脚下的物品。
 package main
 
 import (
@@ -49,5 +50,29 @@ func TestPickupOnlyAtFeet(t *testing.T) {
 	}
 	if env.GetGroundItemAt(20, 20) != nil {
 		t.Error("脚下格物品应已从地面移除")
+	}
+}
+
+// TestPickupSelectedItem 验证指定物品能够跳过同格其他物品，且不能隔格拾取。
+func TestPickupSelectedItem(t *testing.T) {
+	env := newTestEnv(40, 40)
+	p := &PlayObject{BaseObject: NewBaseObject("picker", 1)}
+	p.Session = &netserver.Session{ID: 1}
+	p.Engine = &UserEngine{Config: &ServerConfig{}}
+	p.envir, p.CurrX, p.CurrY = env, 20, 20
+	server := &netserver.TCPServer{}
+	for id, x := range []int{20, 20, 21} {
+		n := int32(id + 1)
+		if env.AddGroundItem(&GroundItem{ID: n, Name: "药水", X: x, Y: 20, UserItem: &protocol.UserItem{MakeIndex: n, WIndex: 1}}) == nil {
+			t.Fatalf("放置拾取测试物品 %d 失败", n)
+		}
+	}
+	p.HandlePickup(SendMessage{Ident: protocol.CMPickup, Param1: 3}, server)
+	if len(p.ItemList) != 0 {
+		t.Fatal("指定相邻格物品时不应拾取")
+	}
+	p.HandlePickup(SendMessage{Ident: protocol.CMPickup, Param1: 2}, server)
+	if len(p.ItemList) != 1 || p.ItemList[0].MakeIndex != 2 || env.GetGroundItemAt(20, 20).ID != 1 {
+		t.Fatal("服务端应只拾取编号 2，保留同格编号 1")
 	}
 }

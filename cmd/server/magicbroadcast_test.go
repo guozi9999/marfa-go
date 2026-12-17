@@ -94,7 +94,7 @@ func TestFireballBroadcast(t *testing.T) {
 			env.AddObject(9, 9, OS_MOVINGOBJECT, watcher)
 			caster.Engine = &UserEngine{Config: &ServerConfig{}}
 			caster.Job, caster.WAbil.MP = 1, mp
-			caster.MagicDB = &MagicDB{byID: map[int]*MagicDef{1: {MagID: 1, MagName: "火球术", Job: 1, Spell: 5, Power: 5}}}
+			caster.MagicDB = &MagicDB{byID: map[int]*MagicDef{1: {MagID: 1, MagName: "火球术", Job: 1, Spell: 50, Power: 5}}}
 			caster.LearnedMagics = []*PlayerMagic{{MagID: 1}}
 			caster.ProcessMessage(SendMessage{Ident: protocol.CMSpell, Param1: 1, Param2: 10, Param3: 9}, server)
 

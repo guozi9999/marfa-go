@@ -1,3 +1,4 @@
+// 本文件处理玩家持续状态的计时、结算和广播。
 package main
 
 import (
@@ -23,10 +24,16 @@ func (p *PlayObject) ProcessStatusEffects(server *netserver.TCPServer, now int64
 	poisonExpired := false
 	for i := 0; i < 12; i++ {
 		if p.StatusTimeArr[i] > 0 {
-			p.StatusTimeArr[i]--
-			// Delphi: PoisonRecover 加速恢复
-			if p.PoisonRecover > 0 && rand.Intn(p.PoisonRecover+1) == 0 {
+			if i == STATE_BUBBLEDEFENCE {
+				// 按实际经过的时间扣减，避免服务器心跳和解毒属性改变盾的寿命。
+				elapsed := (now - p.bubbleTick) / 10
+				p.StatusTimeArr[i] = int16(max(0, int64(p.StatusTimeArr[i])-elapsed))
+				p.bubbleTick += elapsed * 10
+			} else {
 				p.StatusTimeArr[i]--
+				if p.PoisonRecover > 0 && rand.Intn(p.PoisonRecover+1) == 0 {
+					p.StatusTimeArr[i]--
+				}
 			}
 			if p.StatusTimeArr[i] <= 0 {
 				p.StatusTimeArr[i] = 0
@@ -37,6 +44,8 @@ func (p *PlayObject) ProcessStatusEffects(server *netserver.TCPServer, now int64
 					p.Hidden = false
 				case STATE_DEFENCEUP, STATE_MAGDEFENCEUP:
 					needRecalc = true
+				case STATE_BUBBLEDEFENCE:
+					p.broadcastCharacterStatus()
 				}
 			}
 		}

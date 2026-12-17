@@ -1,3 +1,4 @@
+// 管理背包、腰带、装备和交易物品的拖放状态。
 package main
 
 import (
@@ -103,7 +104,9 @@ func (m *ItemMoveState) Cancel(gs *GameState) {
 		// 否则 AddItemBag，FState.pas:1829-1834）。
 		if gs.BeltItems[m.FromBelt] == nil {
 			it := m.Item
+			gs.BagItems[m.Index] = &it
 			gs.BeltItems[m.FromBelt] = &it
+			gs.beltTypes[m.FromBelt] = it.Idx
 		} else {
 			returnItemToBag(gs, m.Item)
 		}

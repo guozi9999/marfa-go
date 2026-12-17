@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,13 +30,17 @@ type adminJob struct {
 }
 
 type adminAction struct {
-	Action string `json:"action"`
-	Player int32  `json:"player"`
-	Item   string `json:"item"`
-	Amount int    `json:"amount"`
-	Map    string `json:"map"`
-	X      *int   `json:"x"`
-	Y      *int   `json:"y"`
+	Action   string `json:"action"`
+	Player   int32  `json:"player"`
+	Item     string `json:"item"`
+	Amount   int    `json:"amount"`
+	Map      string `json:"map"`
+	X        *int   `json:"x"`
+	Y        *int   `json:"y"`
+	Name     string `json:"name"`
+	Level    uint16 `json:"level"`
+	Range    int    `json:"range"`
+	ActivePK bool   `json:"activePK"`
 }
 
 type adminPlayer struct {
@@ -52,6 +57,16 @@ type adminPlayer struct {
 type adminResult struct {
 	Message string        `json:"message,omitempty"`
 	Players []adminPlayer `json:"players"`
+	Bots    []adminBot    `json:"bots"`
+}
+
+// adminBot 是主循环生成的假玩家配置和状态快照。
+type adminBot struct {
+	Name     string           `json:"name"`
+	Level    uint16           `json:"level"`
+	ActivePK bool             `json:"activePK"`
+	Status   string           `json:"status"`
+	Zones    []fakePlayerZone `json:"zones"`
 }
 
 // startAdminPanel 在回环地址启动管理服务，并在端口不可用时返回错误。
@@ -149,8 +164,8 @@ func (job adminJob) run(engine *UserEngine, server *netserver.TCPServer) {
 			job.result <- adminResult{Message: err.Error()}
 			return
 		}
-		log.Logf(log.LevelInfo, "AdminPanel", "GM 操作 %s，角色 ID=%d，物品=%q，数量=%d，地图=%q",
-			job.action.Action, job.action.Player, job.action.Item, job.action.Amount, job.action.Map)
+		log.Logf(log.LevelInfo, "AdminPanel", "GM 操作 %s，角色 ID=%d，假玩家=%q，物品=%q，数量=%d，地图=%q",
+			job.action.Action, job.action.Player, job.action.Name, job.action.Item, job.action.Amount, job.action.Map)
 	}
 	players := make([]adminPlayer, 0)
 	for _, p := range engine.allPlayers() {
@@ -159,7 +174,22 @@ func (job adminJob) run(engine *UserEngine, server *netserver.TCPServer) {
 		}
 	}
 	sort.Slice(players, func(i, j int) bool { return players[i].ID < players[j].ID })
-	job.result <- adminResult{Players: players}
+	bots := make([]adminBot, 0, len(engine.fakePlayers))
+	for _, bot := range engine.fakePlayers {
+		p := bot.character
+		status := "活动中"
+		switch {
+		case p.Ghost:
+			status = "已下线"
+		case p.Death:
+			status = "死亡"
+		case bot.paused:
+			status = "已暂停"
+		}
+		bots = append(bots, adminBot{p.Name, p.WAbil.Level, bot.activePK, status, slices.Clone(bot.zones)})
+	}
+	sort.Slice(bots, func(i, j int) bool { return bots[i].Name < bots[j].Name })
+	job.result <- adminResult{Players: players, Bots: bots}
 }
 
 // saveAdminConfig 保存配置并等待在线主循环应用后才向页面确认。
@@ -203,6 +233,10 @@ func saveAdminConfig(w http.ResponseWriter, r *http.Request, jobs chan<- adminJo
 
 // apply 执行面板支持的角色操作，并同步客户端状态。
 func (a adminAction) apply(engine *UserEngine, server *netserver.TCPServer) error {
+	switch a.Action {
+	case "bot-add", "bot-zone", "bot-pk":
+		return a.applyBot(engine, server)
+	}
 	p := engine.GetPlayer(a.Player)
 	if p == nil || p.Ghost {
 		return fmt.Errorf("角色已离线，请刷新列表")
@@ -251,6 +285,36 @@ func (a adminAction) apply(engine *UserEngine, server *netserver.TCPServer) erro
 		}
 	default:
 		return fmt.Errorf("未知 GM 操作")
+	}
+	return nil
+}
+
+// applyBot 创建假玩家或更新配置，并保存到假玩家存档。
+func (a adminAction) applyBot(engine *UserEngine, server *netserver.TCPServer) error {
+	name := strings.TrimSpace(a.Name)
+	if a.Action == "bot-pk" {
+		bot := engine.fakePlayers[strings.ToLower(name)]
+		if bot == nil {
+			return fmt.Errorf("找不到假玩家：%s", name)
+		}
+		bot.activePK = a.ActivePK
+	} else {
+		if a.X == nil || a.Y == nil {
+			return fmt.Errorf("请填写练级中心的 X 和 Y 坐标")
+		}
+		zone := fakePlayerZone{Level: a.Level, Map: strings.TrimSpace(a.Map), X: *a.X, Y: *a.Y, Range: a.Range}
+		if a.Action == "bot-add" {
+			zone.Level = 1
+			if err := engine.addFakePlayer(server, name, zone, a.ActivePK); err != nil {
+				return err
+			}
+		} else if err := engine.setFakePlayerZone(name, zone); err != nil {
+			return err
+		}
+	}
+	if err := engine.saveFakePlayers(); err != nil {
+		log.Logf(log.LevelError, "AdminPanel", "保存假玩家配置失败：%v", err)
+		return fmt.Errorf("配置已在游戏内生效，写入存档失败，游戏服将定期重试")
 	}
 	return nil
 }

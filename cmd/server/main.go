@@ -148,6 +148,7 @@ func main() {
 
 	sessionMgr := NewSessionManager()
 	userEngine := NewUserEngine(db, mapMgr)
+	userEngine.fakePlayerPath = dbPath + ".fakeplayers.json"
 	if err := userEngine.initItemIDs(); err != nil {
 		log.Logf(log.LevelError, "Server", "无法恢复物品编号：%v", err)
 		os.Exit(1)
@@ -190,6 +191,10 @@ func main() {
 	// LoadDenyChrNameList，svMain.pas:614-616）；Go 用数据库同目录的
 	// deny_lists.json 替代 Delphi Envir 文本文件（usrengine.go）。
 	userEngine.LoadDenyLists(filepath.Join(filepath.Dir(config.GetDatabasePath()), "deny_lists.json"))
+	if err := userEngine.loadFakePlayers(); err != nil {
+		log.Logf(log.LevelError, "FakePlayer", "读取存档失败：%v", err)
+		os.Exit(1)
+	}
 
 	server := netserver.NewTCPServer(listenAddr)
 	// 每连接入站消息限流（路线图 6.3 网关补偿层，默认 60 条/秒突发 40）
@@ -546,6 +551,7 @@ func main() {
 		return true
 	})
 
+	inputReady := make(chan struct{}, 1)
 	server.SetMessageHandler(func(session *netserver.Session, msg protocol.DefaultMessage, body, rawBody string) {
 		stateNames := map[netserver.SessionState]string{
 			netserver.StateConnected:     "connected",
@@ -575,6 +581,11 @@ func main() {
 				return
 			}
 			handleGameMessage(server, session, msg, body, userEngine)
+			// 合并唤醒信号，指令仍按玩家队列顺序在主循环执行。
+			select {
+			case inputReady <- struct{}{}:
+			default:
+			}
 		}
 	})
 
@@ -596,8 +607,7 @@ func main() {
 
 	ticker := time.NewTicker(time.Duration(config.GetTickInterval()) * time.Millisecond)
 	defer ticker.Stop()
-	meleePollMillis := min(lockedMeleeInterval, config.playerLockedMeleeInterval())
-	meleeTicker := time.NewTicker(time.Duration(meleePollMillis) * time.Millisecond)
+	meleeTicker := time.NewTicker(lockedMeleePollInterval)
 	defer meleeTicker.Stop()
 
 	sigChan := make(chan os.Signal, 1)
@@ -606,30 +616,51 @@ func main() {
 	log.Logf(log.LevelInfo, "Server", "server started. Press Ctrl+C to stop.")
 
 	tickCount := int64(0)
+	var nextDoors, nextMaintenance int64
 	lastGuildRun := int64(0)
 	lastOnlineMsg := int64(0)
 	for {
 		select {
 		case job := <-adminActions:
 			job.run(userEngine, server)
-			if interval := min(lockedMeleeInterval, config.playerLockedMeleeInterval()); interval != meleePollMillis {
-				meleePollMillis = interval
-				meleeTicker.Reset(time.Duration(interval) * time.Millisecond)
-			}
-		case tick := <-meleeTicker.C:
+		case <-inputReady:
 			for _, player := range userEngine.allPlayers() {
-				player.processMessages(server)
-				player.processLockedMelee(server, tick.UnixMilli())
+				if !player.isFakePlayer {
+					player.processMessages(server)
+				}
+			}
+		case <-meleeTicker.C:
+			now := time.Now().UnixMilli()
+			for _, player := range userEngine.allPlayers() {
+				if player.lockedMeleeUntil > now {
+					player.processMessages(server)
+					player.processLockedMelee(server, now)
+					player.processMessages(server)
+				}
 			}
 		case <-ticker.C:
 			tickCount++
 			now := time.Now().UnixMilli()
 			userEngine.ProcessHumans(server)
+			userEngine.processFakePlayers(server, now)
 			userEngine.ProcessMonsters(server, now)
-			userEngine.ProcessDoors(server, now)
 			userEngine.ProcessEvents(server, now)
-			userEngine.ProcessMineRegen(now)
-			userEngine.ProcessNpcIdle()
+			// 怪物和地图伤害在本轮送达，避免等待下一次玩家心跳。
+			for _, player := range userEngine.allPlayers() {
+				if !player.isFakePlayer {
+					player.processMessages(server)
+				}
+			}
+			if now >= nextDoors {
+				nextDoors = now + 100
+				userEngine.ProcessDoors(server, now)
+				userEngine.ProcessNpcIdle()
+			}
+			if now >= nextMaintenance {
+				nextMaintenance = now + 1000
+				userEngine.ProcessMineRegen(now)
+				userEngine.despawnGroundItems(server, now)
+			}
 			if userEngine.Castle != nil {
 				userEngine.Castle.ProcessCastleTick(userEngine, server, now)
 			}
@@ -664,6 +695,9 @@ func main() {
 			fmt.Println()
 			log.Logf(log.LevelInfo, "Server", "received signal: %v", sig)
 			log.Logf(log.LevelInfo, "Server", "shutting down...")
+			if err := userEngine.saveFakePlayers(); err != nil {
+				log.Logf(log.LevelError, "FakePlayer", "关服存档失败：%v", err)
+			}
 			userEngine.SaveGuilds()
 			if userEngine.Castle != nil {
 				userEngine.Castle.SaveState(db)
@@ -1031,7 +1065,7 @@ func handleAuthenticatedMessage(server *netserver.TCPServer, session *netserver.
 			server.Send(session.ID, resp, "")
 			return
 		}
-		if exists {
+		if exists || userEngine.fakePlayerNameExists(charName) {
 			resp := protocol.MakeDefaultMsg(protocol.SMNewChrFail, 2, 0, 0, 0)
 			server.Send(session.ID, resp, "")
 			return
@@ -1148,7 +1182,7 @@ func handleGameMessage(server *netserver.TCPServer, session *netserver.Session, 
 	case protocol.CMRun:
 		player.SendMsg(protocol.CMRun, int(msg.Param), 0, 0, "")
 	case protocol.CMHit, protocol.CMHeavyHit, protocol.CMBigHit, protocol.CMPowerHit, protocol.CMLongHit, protocol.CMWideHit, protocol.CMFireHit, protocol.CMCrsHit, protocol.CMTwinHit:
-		player.enqueueMessage(SendMessage{Ident: int(msg.Ident), Param1: int(msg.Param), TargetID: msg.Recog})
+		player.enqueueMessage(SendMessage{Ident: int(msg.Ident), Param1: int(msg.Param), Param2: int(msg.Tag), TargetID: msg.Recog})
 	case protocol.CMSpell:
 		player.enqueueMessage(SendMessage{
 			Ident: protocol.CMSpell, Param1: int(msg.Param), Param2: int(msg.Tag), Param3: int(msg.Series),
@@ -1162,7 +1196,7 @@ func handleGameMessage(server *netserver.TCPServer, session *netserver.Session, 
 		// Body = 要邀请的目标玩家名。
 		player.SendMsg(protocol.CMCreateGroup, 0, 0, 0, body)
 	case protocol.CMPickup:
-		player.SendMsg(protocol.CMPickup, 0, 0, 0, "")
+		player.SendMsg(protocol.CMPickup, int(msg.Recog), 0, 0, "")
 	case protocol.CMTakeOnItem:
 		// Recog=MakeIndex, Param=目标槽位。
 		player.SendMsg(protocol.CMTakeOnItem, int(msg.Recog), int(msg.Param), 0, "")
@@ -1170,7 +1204,7 @@ func handleGameMessage(server *netserver.TCPServer, session *netserver.Session, 
 		player.SendMsg(protocol.CMTakeOffItem, int(msg.Param), 0, 0, "")
 	case protocol.CMEat:
 		// 物品 CM 消息在 Recog 中携带 32 位 MakeIndex（Delphi 约定）。
-		player.SendMsg(protocol.CMEat, int(msg.Recog), 0, 0, "")
+		player.SendMsg(protocol.CMEat, int(msg.Recog), int(msg.Param), 0, "")
 	case protocol.CMMagicKeyChange:
 		player.SendMsg(protocol.CMMagicKeyChange, int(msg.Recog), int(msg.Param), 0, "")
 	case protocol.CMDealTry:
