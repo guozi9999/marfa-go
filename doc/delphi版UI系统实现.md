@@ -1,6 +1,6 @@
 # Delphi 版 UI 系统实现
 
-> 基于 `D:\cq\mir2-code\MIR2-master\GameOfMir\Client\` 源码（commit `98711da`）的完整技术描述。
+> 基于 `D:\cq\mir2-code\Delphi原版源码\GameOfMir\Client\` 源码（commit `98711da`）的完整技术描述。
 > 所有引用格式为 `文件:行号`。
 
 ## 一、架构总览

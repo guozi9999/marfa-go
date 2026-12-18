@@ -112,7 +112,7 @@ MCP 的使用指引随 `initialize` 下发，只到达**主代理**；opencode �
 本项目的工作规范见 [AGENTS.md](../AGENTS.md)。派发涉及代码的任务时，把适用的查询方式一并交给子代理。Go 代码在当前项目索引中，Delphi 参考属于独立索引。MCP 传 `projectPath`，CLI 可用以下写法。
 
 ```powershell
-codegraph query ShowShopSellDlg -p 'D:\cq\mir2-code\MIR2-master'
+codegraph query ShowShopSellDlg -p 'D:\cq\mir2-code\Delphi原版源码'
 ```
 
 ## 7. CLI 速查（终端 / 无 MCP 工具的子代理）

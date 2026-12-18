@@ -36,11 +36,17 @@ func TestTeleportCatalog(t *testing.T) {
 		}
 	} else {
 		for i := range 85 {
-			name := fmt.Sprintf("D%03d", i)
+			name := fmt.Sprintf("Z%03d", i)
 			env := newTestEnv(3, 3)
 			env.Name = name
 			env.Cells[4].Flag = 1
 			maps.maps[strings.ToLower(name)] = env
+		}
+		for _, name := range []string{"d001", "d002", "d003"} {
+			env := newTestEnv(3, 3)
+			env.Name = name
+			env.Cells[4].Flag = 1
+			maps.maps[name] = env
 		}
 		shop := newTestEnv(3, 3)
 		shop.Name, shop.DisplayName = "test-shop", "测试客栈"
@@ -90,12 +96,16 @@ func TestTeleportCatalog(t *testing.T) {
 		engine.MonsterDB = &MonsterDB{byName: map[string]*MonsterDef{
 			"鸡": {Lvl: 2, HP: 5, DCMax: 1}, "弓箭守卫": {Lvl: 200, HP: 99999, DCMax: 200}, "测试首领": {Lvl: 60, HP: 25000, DCMax: 120},
 		}}
-		engine.MonGenList = []MonGenEntry{
-			{MapName: "D000", MonName: "鸡", Count: 1},
-			{MapName: "D000", MonName: "弓箭守卫", Count: 1},
-			{MapName: "D003", MonName: "测试首领", Count: 1},
-			{MapName: "D003", MonName: "鸡", Count: 1},
+		for i := range 85 {
+			engine.MonGenList = append(engine.MonGenList, MonGenEntry{MapName: fmt.Sprintf("Z%03d", i), MonName: "鸡", Count: 1})
 		}
+		engine.MonGenList = append(engine.MonGenList,
+			MonGenEntry{MapName: "Z000", MonName: "弓箭守卫", Count: 1},
+			MonGenEntry{MapName: "Z003", MonName: "测试首领", Count: 1},
+			MonGenEntry{MapName: "d001", MonName: "鸡", Count: 1},
+			MonGenEntry{MapName: "d002", MonName: "鸡", Count: 1},
+			MonGenEntry{MapName: "d003", MonName: "测试首领", Count: 1},
+		)
 		npc.teleportScript = maps.buildTeleportCatalog(engine.MonGenList, engine.MonsterDB)
 		source.AddObject(0, 0, OS_MOVINGOBJECT, npc)
 	}
@@ -150,7 +160,7 @@ func TestTeleportCatalog(t *testing.T) {
 		var wantLabels []string
 		for _, region := range teleportMapRegions {
 			key := "teleport-dangerous-maps-" + region.key
-			if maps.mapDir != "" || npc.GetScript().Labels[key] != nil {
+			if npc.GetScript().Labels[key] != nil {
 				wantLabels = append(wantLabels, key)
 			}
 		}
@@ -181,8 +191,9 @@ func TestTeleportCatalog(t *testing.T) {
 	visited := make(map[string]bool)
 	chineseLink := regexp.MustCompile(`<[^<>]*\p{Han}[^<>]*/@([^<>]+)>`)
 	visibleID := regexp.MustCompile(`(?i)（[a-z]*\d+）|（[a-z]*\d+ 至 [a-z]*\d+）`)
-	visibleFee := regexp.MustCompile(`（(\d+) 金币）/@`)
+	pageFeeRe := regexp.MustCompile(`每次 (\d+) 金币`)
 	dangerousMaps := make(map[string]string)
+	deepMaps := make(map[string]bool)
 	mapFees := make(map[string]int)
 	var firstDeepFee int
 	openPath := func(path []string) string {
@@ -203,10 +214,20 @@ func TestTeleportCatalog(t *testing.T) {
 		if visibleID.MatchString(body) {
 			t.Fatalf("传送目录仍显示地图编号：%q", body)
 		}
+		pageFee := 0
+		if m := pageFeeRe.FindStringSubmatch(body); m != nil {
+			var err error
+			pageFee, err = strconv.Atoi(m[1])
+			if err != nil {
+				t.Fatalf("页标题收费无效：%q", body)
+			}
+		} else if !strings.Contains(body, "免费）") && len(path) > 0 {
+			t.Fatal("页标题缺少统一收费")
+		}
 		inRegion := len(path) > 0 && strings.HasPrefix(path[0], "teleport-dangerous-maps-")
 		if inRegion {
 			dangerousPages++
-			if count := strings.Count(body, path[0]+"-dest-"); count < 1 || count > 6 {
+			if count := strings.Count(body, path[0]+"-dest-"); count < 1 || count > 10 {
 				t.Fatalf("怪物地图第 %d 页的目的地数量异常：%q", dangerousPages, body)
 			}
 			if len(path) > 1 && !strings.Contains(body, "<上一页/@"+path[len(path)-2]+">") {
@@ -226,11 +247,11 @@ func TestTeleportCatalog(t *testing.T) {
 				queue = append(queue, pagePath{append(append([]string(nil), path...), label)})
 				continue
 			}
-			price := visibleFee.FindStringSubmatch(match[0])
-			if price == nil {
-				t.Fatalf("目的地缺少收费：%q", match[0])
+			if strings.Contains(match[0], "金币") {
+				t.Fatalf("目的地名称后不应展示费用：%q", match[0])
 			}
-			fee, err := strconv.Atoi(price[1])
+			fields := strings.Fields(script.Labels[label][0].Actions[0])
+			fee, err := strconv.Atoi(fields[len(fields)-1])
 			if err != nil || fee < 0 {
 				t.Fatalf("目的地收费无效：%q", match[0])
 			}
@@ -240,8 +261,12 @@ func TestTeleportCatalog(t *testing.T) {
 			click(label)
 			head, name := read(protocol.SMChangeMap)
 			env := maps.FindMap(name)
-			if _, free := maps.expansionEntries[env]; free != (fee == 0) {
+			_, free := maps.expansionEntries[env]
+			if free != (fee == 0) {
 				t.Fatalf("免费直达状态不符：%s", name)
+			}
+			if !free && fee != pageFee {
+				t.Fatalf("地图 %s 收费 %d 与分组统一收费 %d 不一致", name, fee, pageFee)
 			}
 			if fee > 0 {
 				paid, _ := read(protocol.SMGoldChanged)
@@ -265,6 +290,7 @@ func TestTeleportCatalog(t *testing.T) {
 			}
 			if deep {
 				deepCount++
+				deepMaps[id] = true
 				if label == "teleport-deep-dungeons-dest-0" {
 					firstDeepFee = fee
 				}
@@ -300,44 +326,160 @@ func TestTeleportCatalog(t *testing.T) {
 			}
 		}
 	}
+	innerFloors := make(map[string]bool)
+	topFloors := make(map[string]bool)
+	nonBossTops := make(map[string]bool)
+	omittedFloors := make(map[string]bool)
+	for _, group := range teleportDungeonGroups {
+		hasBossTop := false
+		for _, id := range group.top {
+			if deepDungeonTitles[strings.ToLower(id)] != "" {
+				hasBossTop = true
+				break
+			}
+		}
+		if !hasBossTop {
+			for _, id := range group.first {
+				omittedFloors[strings.ToLower(id)] = true
+			}
+			for _, id := range group.top {
+				omittedFloors[strings.ToLower(id)] = true
+			}
+			for _, id := range group.inner {
+				omittedFloors[strings.ToLower(id)] = true
+			}
+			continue
+		}
+		for _, id := range group.inner {
+			innerFloors[strings.ToLower(id)] = true
+		}
+		for _, id := range group.top {
+			lower := strings.ToLower(id)
+			if deepDungeonTitles[lower] == "" {
+				nonBossTops[lower] = true
+			} else {
+				topFloors[lower] = true
+			}
+		}
+	}
 	for _, spawn := range engine.MonGenList {
-		if spawn.Count > 0 && spawn.MonName != "弓箭守卫" && dangerousMaps[strings.ToLower(spawn.MapName)] == "" {
+		if spawn.Count <= 0 || spawn.MonName == "弓箭守卫" || spawn.MonName == "练功师" {
+			continue
+		}
+		id := strings.ToLower(spawn.MapName)
+		if innerFloors[id] || teleportNoDirectMaps[id] || nonBossTops[id] || omittedFloors[id] {
+			continue
+		}
+		if topFloors[id] {
+			if !deepMaps[id] {
+				t.Errorf("顶层刷怪地图未出现在最高层目录：%s", spawn.MapName)
+			}
+			continue
+		}
+		if dangerousMaps[id] == "" {
 			t.Errorf("有刷怪点的地图未出现在怪物地图：%s", spawn.MapName)
 		}
 	}
 	if maps.mapDir == "" {
-		if len(dangerousMaps) != 85 || dangerousPages != 16 || dangerousMaps["test-shop"] != "" {
-			t.Fatalf("怪物地图应在 16 页展示全部 85 个目的地，实际为 %d 页、%d 个目的地", dangerousPages, len(dangerousMaps))
+		if len(dangerousMaps) != 86 || dangerousPages != 10 || dangerousMaps["test-shop"] != "" {
+			t.Fatalf("怪物地图应在 10 页展示 86 个目的地，实际为 %d 页、%d 个目的地", dangerousPages, len(dangerousMaps))
 		}
-		if mapFees["d000"] != 2000 || mapFees["d003"] != 250000 {
-			t.Fatalf("应按最高非守卫怪物等级收费，D000 为 %d，D003 为 %d", mapFees["d000"], mapFees["d003"])
+		if dangerousMaps["d002"] != "" || deepMaps["d002"] || !deepMaps["d003"] || dangerousMaps["d003"] != "" {
+			t.Fatal("多层地图应只提供首层和顶层")
+		}
+		if mapFees["z000"] != 2000 || mapFees["z003"] != 2000000 {
+			t.Fatalf("应按分组统一收费，Z000 为 %d，Z003 为 %d", mapFees["z000"], mapFees["z003"])
 		}
 	} else {
 		for id, fee := range map[string]int{
-			"66": 250000, "hero1": 250000, "h106": 250000, "h010": 250000,
-			"d2083": 1000000, "fox03": 250000, "ygfx3": 500000, "ygfx1": 500000,
-			"hsdk3": 250000, "hsdk1": 250000, "hsdk2": 250000,
+			"66": 2000000, "hero1": 2000000, "h106": 2000000, "h010": deepDungeonFee,
+			"d2083": deepDungeonFee, "fox03": deepDungeonFee, "ygfx3": deepDungeonFee, "ygfx1": 2000000,
+			"hsdk3": deepDungeonFee, "hsdk1": 250000,
 		} {
-			if dangerousMaps[id] == "" || mapFees[id] != fee {
-				t.Errorf("刷装备地图 %s 的传送区域为 %q，收费 %d，期望 %d 金币", id, dangerousMaps[id], mapFees[id], fee)
+			if maps.FindMap(id) == nil {
+				continue
+			}
+			if (dangerousMaps[id] == "" && !deepMaps[id]) || mapFees[id] != fee {
+				t.Errorf("地图 %s 的传送区域为 %q，顶层标记 %v，收费 %d，期望 %d 金币", id, dangerousMaps[id], deepMaps[id], mapFees[id], fee)
 			}
 		}
-		if dangerousMaps["hero1"] != "teleport-dangerous-maps-holy" ||
-			teleportMapTitle(maps.FindMap("hero1")) != "魔龙教主刷怪区" {
+		if maps.FindMap("hero1") != nil &&
+			(dangerousMaps["hero1"] != "teleport-dangerous-maps-holy" || teleportMapTitle(maps.FindMap("hero1")) != "魔龙教主刷怪区") {
 			t.Error("魔龙教主刷怪区应在圣战区域目录内显示中文名称")
 		}
 	}
 	if maps.mapDir == "" {
-		if dangerousMaps["d000"] != "teleport-dangerous-maps-basic" || dangerousMaps["d003"] != "teleport-dangerous-maps-holy" {
+		if dangerousMaps["z000"] != "teleport-dangerous-maps-basic" || dangerousMaps["z003"] != "teleport-dangerous-maps-holy" {
 			t.Fatal("守卫不应抬高分组，首领应决定地图强度")
 		}
 	} else {
 		for id, region := range map[string]string{
-			"d001": "basic", "d003": "middle", "d501": "high", "d022": "danger", "d717": "nightmare",
-			"6": "legend", "66": "holy", "d2083": "holy", "fox03": "holy", "h010": "holy", "0111": "other",
+			"d001": "basic", "d501": "high", "d022": "danger", "66": "holy",
 		} {
 			if dangerousMaps[id] != "teleport-dangerous-maps-"+region {
 				t.Errorf("地图 %s 所在区域为 %q，期望 %s", id, dangerousMaps[id], region)
+			}
+		}
+		if dangerousMaps["0111"] != "" {
+			t.Error("只有练功师的研究院不应出现在传送目录")
+		}
+		for id := range teleportNoDirectMaps {
+			if maps.FindMap(id) != nil && (dangerousMaps[id] != "" || deepMaps[id]) {
+				t.Errorf("幻境迷宫 %s 不应提供直接传送", id)
+			}
+		}
+		for _, id := range []string{"d5x_trialw1", "d5x_trialw2", "d5x_trialm1", "d5x_trialm2", "d5x_trialt1", "d5x_trialt2"} {
+			if maps.FindMap(id) != nil && dangerousMaps[id] != "teleport-dangerous-maps-trial" {
+				t.Errorf("试炼地图 %s 所在区域为 %q，期望 trial", id, dangerousMaps[id])
+			}
+		}
+		for _, group := range teleportDungeonGroups {
+			hasBossTop := false
+			for _, id := range group.top {
+				if deepDungeonTitles[strings.ToLower(id)] != "" {
+					hasBossTop = true
+					break
+				}
+			}
+			if !hasBossTop {
+				for _, ids := range [][]string{group.first, group.top, group.inner} {
+					for _, id := range ids {
+						lower := strings.ToLower(id)
+						if maps.FindMap(id) != nil && (dangerousMaps[lower] != "" || deepMaps[lower]) {
+							t.Errorf("无首领副本 %s 不应出现在传送目录", id)
+						}
+					}
+				}
+				continue
+			}
+			for _, id := range group.first {
+				if maps.FindMap(id) != nil && dangerousMaps[strings.ToLower(id)] == "" {
+					t.Errorf("首层 %s 未出现在区域目录", id)
+				}
+			}
+			for _, id := range group.top {
+				lower := strings.ToLower(id)
+				if maps.FindMap(id) == nil {
+					continue
+				}
+				if deepDungeonTitles[lower] == "" {
+					if dangerousMaps[lower] != "" || deepMaps[lower] {
+						t.Errorf("非首领顶层 %s 不应进入传送目录", id)
+					}
+					continue
+				}
+				if !deepMaps[lower] {
+					t.Errorf("首领顶层 %s 未出现在最高层目录", id)
+				}
+				if dangerousMaps[lower] != "" {
+					t.Errorf("顶层 %s 不应再出现在区域目录", id)
+				}
+			}
+			for _, id := range group.inner {
+				lower := strings.ToLower(id)
+				if maps.FindMap(id) != nil && (dangerousMaps[lower] != "" || deepMaps[lower]) {
+					t.Errorf("中间层 %s 不应出现在传送目录", id)
+				}
 			}
 		}
 		counts := make(map[string]int)
@@ -443,8 +585,8 @@ func TestTeleportCatalog(t *testing.T) {
 		reason string
 	}{
 		{"MAPMOVE missing AUTO 2000", "传送失败：服务端未加载地图 missing。"},
-		{"MAPMOVE D000 99 99 2000", "传送失败：落点 (99, 99) 超出地图 D000 的范围。"},
-		{"MAPMOVE D000 1 1 2000", ""},
+		{"MAPMOVE Z000 99 99 2000", "传送失败：落点 (99, 99) 超出地图 Z000 的范围。"},
+		{"MAPMOVE Z000 1 1 2000", ""},
 	} {
 		open()
 		gold := p.Gold
@@ -460,7 +602,7 @@ func TestTeleportCatalog(t *testing.T) {
 		}
 		head, name := read(protocol.SMChangeMap)
 		read(protocol.SMGoldChanged)
-		if name != "D000" || !p.envir.CanWalkEx(int(head.Param), int(head.Tag), true) || p.Gold != gold-2000 {
+		if name != "Z000" || !p.envir.CanWalkEx(int(head.Param), int(head.Tag), true) || p.Gold != gold-2000 {
 			t.Fatalf("%s：地图 %s，坐标 (%d, %d)，金币 %d", tc.action, name, head.Param, head.Tag, p.Gold)
 		}
 	}

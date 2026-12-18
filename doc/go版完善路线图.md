@@ -1,6 +1,6 @@
 # Go 版完善路线图（以 Delphi 版为权威基线）
 
-> 调查基准：Delphi 原版源码 `D:\cq\mir2-code\MIR2-master\GameOfMir\`（lzxsz/MIR2 commit 98711da，客户端以 `Client/` 为权威，与 `MirClient/` 的差异处单独标注）；Go 实现 `cmd/` + `internal/`。
+> 调查基准：Delphi 原版源码 `D:\cq\mir2-code\Delphi原版源码\GameOfMir\`（lzxsz/MIR2 commit 98711da，客户端以 `Client/` 为权威，与 `MirClient/` 的差异处单独标注）；Go 实现 `cmd/` + `internal/`。
 > 调查方式：3 轮全量代码对比（客户端 / 服务端 / 协议与架构），所有结论附 file:line 证据，关键 P0 项经二次人工核验。
 > 约定：物品线格式、角色存档、单进程架构等**刻意不兼容项**按设计决策处理（见第五节），不列入待办。
 

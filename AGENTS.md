@@ -30,7 +30,7 @@ serverconfig/        # 已 gitignore — 转换后的配置文件
 
 ## CodeGraph 代码索引
 
-本项目已建 CodeGraph 知识图谱索引（`.codegraph/`）：覆盖 cmd/、internal/ 的 Go 源码。Delphi 参考源码是**独立索引**（`D:\cq\mir2-code\MIR2-master\.codegraph`），查询时需传项目路径（MCP 用 `projectPath`，CLI 用 `-p D:\cq\mir2-code\MIR2-master`）。vendor/、serverconfig/、文档不在索引内。文件监视器自动同步，写入后约 1s 延迟。详细用法与工具速查见 `doc/codegraph_opencode.md`。
+本项目已建 CodeGraph 知识图谱索引（`.codegraph/`）：覆盖 cmd/、internal/ 的 Go 源码。Delphi 参考源码是**独立索引**（`D:\cq\mir2-code\Delphi原版源码\.codegraph`），查询时需传项目路径（MCP 用 `projectPath`，CLI 用 `-p D:\cq\mir2-code\Delphi原版源码`）。vendor/、serverconfig/、文档不在索引内。文件监视器自动同步，写入后约 1s 延迟。详细用法与工具速查见 `doc/codegraph_opencode.md`。
 
 **任何代理查找代码、理解结构、评估改动影响、获取编辑前上下文时，优先用 CodeGraph，替代 grep + 逐文件读取。**
 
@@ -44,7 +44,7 @@ serverconfig/        # 已 gitignore — 转换后的配置文件
 - 信任索引结果（来自完整 AST 解析），不要用 grep 复核
 - Read/Grep 只用于索引不覆盖的内容（serverconfig JSONC、文档、二进制资源）或确认个别细节
 - 响应开头出现 "⚠️ Some files referenced below were edited since the last index sync…" 时，对列出的文件改用 Read；出现 "⚠️ CodeGraph auto-sync is DISABLED…" 时先运行 `codegraph sync`
-- 查 Delphi 参考源码时传 `projectPath: D:\cq\mir2-code\MIR2-master`（独立索引）
+- 查 Delphi 参考源码时传 `projectPath: D:\cq\mir2-code\Delphi原版源码`（独立索引）
 
 ### explore/scout 子代理（无 MCP 工具）
 
@@ -53,7 +53,7 @@ serverconfig/        # 已 gitignore — 转换后的配置文件
 - `codegraph explore "问题或符号名"` — 主命令，等价 codegraph_explore
 - `codegraph query <符号>` — 按名找位置；`codegraph callers|callees <符号>` — 调用方/被调用方
 - `codegraph impact <符号>` — 改动波及；`codegraph node <符号>` — 单符号源码+调用线索
-- 查 Delphi 源码加 `-p D:\cq\mir2-code\MIR2-master`（独立索引）
+- 查 Delphi 源码加 `-p D:\cq\mir2-code\Delphi原版源码`（独立索引）
 
 ### 派发子代理时
 
@@ -76,9 +76,9 @@ serverconfig/        # 已 gitignore — 转换后的配置文件
 
 | 目录 | 来源 | 用途 |
 |------|------|------|
-| `D:\cq\mir2-code\热血传奇十周年硬盘版\` | 热血传奇十周年硬盘版 | 客户端美术资源（`Data\` WIL、`Map\` 地图） |
-| `D:\cq\mir2-code\热血传奇服务端配置文件\` | `github.com/cjlaaa/Mir2-GeeM2` | 服务端配置原始文件（`Envir\`、`Map\` 等） |
-| `D:\cq\mir2-code\MIR2-master\GameOfMir\` | `github.com/lzxsz/MIR2` (commit `98711da`) | 原始 Delphi 源码（主要参考） |
+| `D:\cq\mir2-code\十周年客户端资源\` | 热血传奇十周年硬盘版 | 客户端美术资源（`Data\` WIL、`Map\` 地图） |
+| `D:\cq\mir2-code\GEE引擎服务端配置\` | `github.com/cjlaaa/Mir2-GeeM2` | 服务端配置原始文件（`Envir\`、`Map\` 等） |
+| `D:\cq\mir2-code\Delphi原版源码\GameOfMir\` | `github.com/lzxsz/MIR2` (commit `98711da`) | 原始 Delphi 源码（主要参考） |
 
 项目内 `asset/client/` 为客户端美术资源副本（已 gitignore），保留用于本地直接运行；原始资源以 `D:\cq\mir2-code\` 为准。
 
@@ -151,7 +151,7 @@ cmd/client/
 
 ## Delphi 源码参考
 
-根目录：`D:\cq\mir2-code\MIR2-master\GameOfMir\`
+根目录：`D:\cq\mir2-code\Delphi原版源码\GameOfMir\`
 
 | 文件 | 内容 |
 |------|------|
@@ -179,11 +179,11 @@ cmd/client/
 ```bash
 # 客户端（Linux 需 -tags x11 跳过 Wayland 编译；Windows 加上也无害）
 go build -tags x11 -o client.exe ./cmd/client
-./client.exe -data "D:\cq\mir2-code\热血传奇十周年硬盘版\Data" -maps "D:\cq\mir2-code\热血传奇十周年硬盘版\Map" -server localhost:7000
+./client.exe -data "D:\cq\mir2-code\十周年客户端资源\Data" -maps "D:\cq\mir2-code\十周年客户端资源\Map" -server localhost:7000
 
 # 服务端（不依赖 GLFW，无需 tag）
 go build -o server.exe ./cmd/server
-./server.exe -config serverconfig -maps "D:\cq\mir2-code\热血传奇服务端配置文件\Map"
+./server.exe -config serverconfig -maps "D:\cq\mir2-code\GEE引擎服务端配置\Map"
 
 # 查看器工具（同客户端，Linux 需 -tags x11）
 go build -tags x11 -o mapviewer.exe ./cmd/mapviewer

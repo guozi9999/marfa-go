@@ -27,48 +27,137 @@ var townTeleports = []struct {
 	{"南蛮城", "nanm", 175, 175},
 }
 
-const standardTeleportFee = 2000
-
-// mapTeleportFee 按地图中最高的非守卫刷新怪物等级分档收费。
-func mapTeleportFee(level int) int {
-	switch {
-	case level >= 100:
-		return 1000000
-	case level >= 80:
-		return 500000
-	case level >= 60:
-		return 250000
-	case level >= 40:
-		return 100000
-	case level >= 20:
-		return 20000
-	default:
-		return standardTeleportFee
-	}
-}
+const (
+	standardTeleportFee = 2000
+	deepDungeonFee      = 250000
+)
 
 // deepDungeonTitles 标明各洞穴的最高层或最终首领房，编号以地图路线为准。
 var deepDungeonTitles = map[string]string{
-	"d003":   "兽人古墓三层",
-	"d012":   "洞穴二层",
-	"d024":   "沃玛寺庙三层",
-	"d404":   "比奇废矿·矿区B二层",
-	"d422":   "毒蛇山谷矿区深处",
-	"d515":   "祖玛教主之家",
-	"d606":   "蜈蚣洞·死亡棺材",
-	"d717":   "石墓七层",
-	"d10061": "赤月峡谷·恶魔祭坛",
-	"d10062": "赤月峡谷·赤月魔穴",
-	"d2013":  "封魔殿",
-	"d2052":  "尸魔洞三层",
-	"d2067":  "骨魔洞五层",
-	"d2079":  "牛魔寺庙大厅",
-	"d2083":  "雷炎洞穴·火龙殿",
-	"e002":   "沃玛自然洞穴深处",
-	"e703":   "香石墓穴三层",
-	"fox03":  "狐月神殿",
-	"h010":   "幻境十层",
-	"hsdk3":  "血红洞窟·邪恶之心",
+	"d003":        "兽人古墓三层",
+	"d012":        "洞穴二层",
+	"d024":        "沃玛寺庙三层",
+	"d404":        "比奇废矿·矿区B二层",
+	"d422":        "毒蛇山谷矿区深处",
+	"d515":        "祖玛教主之家",
+	"d606":        "蜈蚣洞·死亡棺材",
+	"d717":        "石墓七层",
+	"d10062":      "赤月峡谷·赤月魔穴",
+	"d2013":       "封魔殿",
+	"d2052":       "尸魔洞三层",
+	"d2067":       "骨魔洞五层",
+	"d2079":       "牛魔寺庙大厅",
+	"d2083":       "雷炎洞穴·火龙殿",
+	"fox03":       "狐月神殿",
+	"h010":        "幻境十层",
+	"hsdk3":       "血红洞窟·邪恶之心",
+	"d00x_bq3":    "比奇郊外洞穴三层",
+	"d200x_fm3":   "封魔蛇窟三层",
+	"d205x_bone3": "苍月骨魔支洞三层",
+	"q015":        "天地迷宫·生死之间",
+	"ygfx3":       "南蛮·古代城市遗迹",
+}
+
+// teleportNoDirectMaps 不提供传送员直达：迷宫、已由城镇覆盖的重复入口、魔龙郊野中间图和备用图。
+var teleportNoDirectMaps = map[string]bool{
+	// 幻境迷宫
+	"t1061": true, "t2061": true, "t2062": true, "t2063": true,
+	"t3061": true, "t3062": true, "t3063": true,
+	// 旧版重复地图与香石墓穴入口通道
+	"d12": true, "d701": true,
+	// 城镇传送已覆盖的地图
+	"0": true, "2": true, "3": true, "4": true, "5": true, "6": true, "11": true,
+	// 魔龙郊野链中间地图，仅保留城镇魔龙城与首领图魔龙血域
+	"61": true, "611": true, "612": true, "613": true, "62": true, "621": true, "622": true,
+	"63": true, "631": true, "632": true, "64": true, "65": true,
+	// 山谷秘道备用地图
+	"d10053": true, "d10054": true,
+	// 开发测试地图：任务占位图与守卫/召唤演武场
+	"q011": true, "d5x_guard": true, "d5x_summon": true,
+}
+
+// deepDungeonTitle 返回顶层在“洞穴最高层”中的显示名，缺省沿用地图标题。
+func deepDungeonTitle(id, fallback string) string {
+	if title := deepDungeonTitles[strings.ToLower(id)]; title != "" {
+		return title
+	}
+	return fallback
+}
+
+// teleportDungeonGroups 列出多层地图的首层、顶层和中间层编号。
+// 传送员只提供首层和顶层，中间楼层与迷宫不进入目录。
+var teleportDungeonGroups = []struct {
+	first []string
+	top   []string
+	inner []string
+}{
+	{[]string{"d001"}, []string{"d003"}, []string{"d002"}},
+	{[]string{"e001"}, []string{"e002"}, nil},
+	{[]string{"e401"}, []string{"e404"}, []string{"e402", "e403"}},
+	{[]string{"e601"}, []string{"e605"}, []string{"e602", "e603", "e604"}},
+	{[]string{"d00x_bq1"}, []string{"d00x_bq3"}, []string{"d00x_bq2"}},
+	{[]string{"d011"}, []string{"d012"}, nil},
+	{[]string{"d022"}, []string{"d024"}, []string{"d021", "d023"}},
+	{
+		[]string{"d10012"},
+		[]string{"d10061", "d10062"},
+		[]string{"d10011", "d10013", "d1002", "d10031", "d10032", "d1004", "d10051", "d10052"},
+	},
+	{
+		[]string{"d2001"},
+		[]string{"d2013"},
+		[]string{"d2002", "d2003", "d2004", "d2005", "d2006", "d2007", "d2008", "d2009", "d2010", "d2011", "d2012"},
+	},
+	{[]string{"d200x_fm1"}, []string{"d200x_fm3"}, []string{"d200x_fm2"}},
+	{[]string{"d2051"}, []string{"d2052"}, []string{"d2053"}},
+	{[]string{"d2061"}, []string{"d2067"}, []string{"d2062", "d2063", "d2064"}},
+	{[]string{"d205x_bone1"}, []string{"d205x_bone3"}, []string{"d205x_bone2"}},
+	{[]string{"d2071"}, []string{"d2079"}, []string{"d2072", "d2073", "d2075", "d2076", "d2078"}},
+	{[]string{"d2081"}, []string{"d2083"}, []string{"d2082"}},
+	{
+		[]string{"d401"},
+		[]string{"d404"},
+		[]string{"d402", "d403", "d405", "d406", "d411", "d412", "d413", "d414", "d415", "d416"},
+	},
+	{[]string{"d421"}, []string{"d422"}, nil},
+	{
+		[]string{"d501"},
+		[]string{"d515"},
+		[]string{
+			"d502", "d503", "d504", "d505",
+			"d5061", "d5062", "d5063", "d5064", "d5065", "d5066", "d5067", "d5068", "d5069",
+			"d5072", "d5073", "d5074",
+		},
+	},
+	{
+		[]string{"d711"},
+		[]string{"d717"},
+		[]string{
+			"d712", "d713", "d714", "d715", "d716",
+			"d71601", "d71602", "d71603", "d71604", "d71605", "d71606", "d71607", "d71608", "d71609",
+			"d71610", "d71611", "d71612", "d71613", "d71614", "d71615", "d71616", "d71617", "d71618",
+			"d71619", "d71620", "d71621", "d71622", "d71623", "d71624", "d71625",
+		},
+	},
+	{
+		[]string{"d601"},
+		[]string{"d606"},
+		[]string{"d602", "d603", "d604", "d605", "d608", "d609", "d610", "d611", "d612", "d613", "d614", "d615", "d616", "d617", "d618"},
+	},
+	{[]string{"e701"}, []string{"e703"}, []string{"e702"}},
+	{[]string{"t1341"}, []string{"t1343"}, []string{"t1342"}},
+	{
+		[]string{"hsdk1"},
+		[]string{"hsdk3"},
+		[]string{
+			"hsdk2", "hsdk777", "hsdk778", "hsdk779", "hsdk780", "hsdk781", "hsdk782", "hsdk783", "hsdk784", "hsdk785", "hsdk786",
+		},
+	},
+	{[]string{"hsdkx_red1"}, []string{"hsdkx_red3"}, []string{"hsdkx_red2"}},
+	{[]string{"fox01"}, []string{"fox03"}, []string{"fox02"}},
+	{[]string{"h001"}, []string{"h010"}, []string{"h002", "h003", "h004", "h005", "h006", "h007", "h008", "h009"}},
+	{[]string{"q012"}, []string{"q015"}, []string{"q013", "q014"}},
+	{[]string{"ygfx1"}, []string{"ygfx3"}, []string{"ygfx2"}},
 }
 
 // addTownTeleporters 在缺少站点的城镇补上可双向使用的传送员。
@@ -91,19 +180,22 @@ type teleportDestination struct {
 	fee          int
 }
 
-// teleportMapRegions 按最强单怪的生命值与攻击力乘积分档，零分留给无怪场景。
+// teleportMapRegions 按最强单怪的生命值与攻击力乘积分档，零分留给无怪场景；
+// 每个分组使用统一传送费。
 var teleportMapRegions = []struct {
 	key, title string
 	minPower   int
+	fee        int
 }{
-	{"basic", "初级区域", 1},
-	{"middle", "中级区域", 5000},
-	{"high", "高级区域", 15000},
-	{"danger", "险恶区域", 40000},
-	{"nightmare", "噩梦区域", 100000},
-	{"legend", "传说区域", 300000},
-	{"holy", "圣战区域", 2000000},
-	{"other", "其他场景", 0},
+	{"basic", "初级区域", 1, 2000},
+	{"middle", "中级区域", 5000, 20000},
+	{"high", "高级区域", 15000, 100000},
+	{"danger", "险恶区域", 40000, 250000},
+	{"nightmare", "噩梦区域", 100000, 500000},
+	{"legend", "传说区域", 300000, 1000000},
+	{"holy", "圣战区域", 2000000, 2000000},
+	{"other", "其他场景", 0, 2000},
+	{"trial", "试炼地图", 0, 0},
 }
 
 // buildTeleportCatalog 为整个世界生成一份脚本。城镇以实际 NPC 站位为中心，
@@ -118,24 +210,23 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 	m.teleportLandings = make(map[*Environment][2]int)
 	var towns, deepDungeons []teleportDestination
 	regions := make([][]teleportDestination, len(teleportMapRegions))
-	monsterLevels := make(map[*Environment]int)
 	power := make(map[*Environment]int)
-	// 传送费仍按等级计算，分组单独排除守卫和练功师。
+	// 分组强度单独排除守卫和练功师，传送费按分组统一；只有非战斗单位的地图不进入目录。
 	for _, spawn := range spawns {
 		if spawn.Count <= 0 || spawn.MonName == "弓箭守卫" {
 			continue
 		}
 		env := m.FindMap(spawn.MapName)
-		level := monsterLevels[env]
+		if env == nil {
+			continue
+		}
 		if monsters != nil {
 			if def := monsters.GetByName(spawn.MonName); def != nil {
-				level = max(level, def.Lvl)
 				if def.Race != 11 && def.Race != 55 && spawn.MonName != "带刀护卫1" {
 					power[env] = max(power[env], def.HP*max(def.DCMax, def.MC, 1))
 				}
 			}
 		}
-		monsterLevels[env] = level
 	}
 	for _, town := range townTeleports {
 		env := m.FindMap(town.mapID)
@@ -162,31 +253,104 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		}
 	}
 
-	// 取满足门槛的最高档，无战斗怪物的地图单独收纳。
+	trialIndex, otherIndex := -1, -1
+	for i, region := range teleportMapRegions {
+		switch region.key {
+		case "trial":
+			trialIndex = i
+		case "other":
+			otherIndex = i
+		}
+	}
+	// 取满足门槛的最高档，无战斗怪物的地图单独收纳；收费统一为分组费用。
 	addMap := func(env *Environment, dest teleportDestination) {
-		i := len(teleportMapRegions) - 1
-		for j, region := range teleportMapRegions[:i] {
+		if strings.HasPrefix(strings.ToLower(env.Name), "d5x_trial") {
+			dest.fee = 0
+			regions[trialIndex] = append(regions[trialIndex], dest)
+			return
+		}
+		i := otherIndex
+		for j, region := range teleportMapRegions {
+			if region.key == "trial" || region.key == "other" {
+				continue
+			}
 			if power[env] < region.minPower {
 				break
 			}
 			i = j
 		}
+		if dest.fee > 0 {
+			dest.fee = teleportMapRegions[i].fee
+		}
 		regions[i] = append(regions[i], dest)
 	}
+	firstFloors := make(map[string]bool)
+	topFloors := make(map[string]bool)
+	skippedFloors := make(map[string]bool)
+	for _, group := range teleportDungeonGroups {
+		hasBossTop := false
+		for _, id := range group.top {
+			if deepDungeonTitles[strings.ToLower(id)] != "" {
+				hasBossTop = true
+				break
+			}
+		}
+		if !hasBossTop {
+			// 没有首领顶层的副本系列不提供直传。
+			for _, id := range group.first {
+				skippedFloors[strings.ToLower(id)] = true
+			}
+			for _, id := range group.top {
+				skippedFloors[strings.ToLower(id)] = true
+			}
+			for _, id := range group.inner {
+				skippedFloors[strings.ToLower(id)] = true
+			}
+			continue
+		}
+		for _, id := range group.first {
+			firstFloors[strings.ToLower(id)] = true
+		}
+		for _, id := range group.top {
+			topFloors[strings.ToLower(id)] = true
+		}
+		for _, id := range group.inner {
+			skippedFloors[strings.ToLower(id)] = true
+		}
+	}
+	for id := range firstFloors {
+		delete(skippedFloors, id)
+	}
+	for id := range topFloors {
+		delete(skippedFloors, id)
+	}
+
 	names := m.GetMapList()
 	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
 	for _, name := range names {
 		env := m.FindMap(name)
+		id := strings.ToLower(name)
+		if skippedFloors[id] || teleportNoDirectMaps[id] {
+			continue
+		}
+		isTop := topFloors[id]
 		title := teleportMapTitle(env)
 		if point, ok := m.expansionEntries[env]; ok {
 			m.teleportLandings[env] = point
+			if isTop {
+				if deepDungeonTitles[id] == "" {
+					continue
+				}
+				deepDungeons = append(deepDungeons, teleportDestination{deepDungeonTitle(id, title), env.Name, point, true, 0})
+				continue
+			}
 			addMap(env, teleportDestination{title, env.Name, point, true, 0})
 			continue
 		}
-		level, hasMonsters := monsterLevels[env]
-		fee := mapTeleportFee(level)
+		hasMonsters := power[env] > 0
+		fee := standardTeleportFee
 		if point, city := m.teleportLandings[env]; city {
-			if hasMonsters {
+			if hasMonsters && !isTop {
 				addMap(env, teleportDestination{title, env.Name, point, true, fee})
 			}
 			continue
@@ -196,17 +360,20 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		if hasEntrance {
 			m.teleportLandings[env] = dest.point
 		}
-		id := strings.ToLower(name)
-		if title := deepDungeonTitles[id]; title != "" {
-			dest.title = title
+		if isTop {
+			if deepDungeonTitles[id] == "" {
+				continue
+			}
+			dest.title = deepDungeonTitle(id, dest.title)
+			dest.fee = deepDungeonFee
 			if id == "fox03" {
 				// 狐月墓石脚本的进殿点不在地图路线表里。
 				dest.point, dest.fixed = [2]int{43, 55}, true
 			}
 			deepDungeons = append(deepDungeons, dest)
+			continue
 		}
-		if !hasMonsters && (strings.ContainsAny(title, "店铺") || strings.Contains(title, "仓库") ||
-			strings.Contains(title, "客栈") || strings.Contains(title, "旅馆") || strings.Contains(title, "钱庄") || strings.Contains(title, "药品屋")) {
+		if !hasMonsters && !firstFloors[id] {
 			continue
 		}
 		addMap(env, dest)
@@ -234,20 +401,20 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		}
 		key := "teleport-dangerous-maps-" + region.key
 		regionLinks = append(regionLinks, fmt.Sprintf("<%s/@%s>", region.title, key))
-		script.addTeleportPages(key, region.title, "main", destinations)
+		script.addTeleportPages(key, region.title, "main", destinations, region.fee)
 	}
 	for i := 0; i < len(regionLinks); i += 2 {
 		menu.SayText = append(menu.SayText, strings.Join(regionLinks[i:min(i+2, len(regionLinks))], "    "))
 	}
 	menu.SayText = append(menu.SayText, "<洞穴最高层直达/@teleport-deep-dungeons>", "<城镇传送/@teleport-towns>", "<离开/@exit>")
-	script.addTeleportPages("teleport-towns", "城镇", "main", towns)
-	script.addTeleportPages("teleport-deep-dungeons", "洞穴最高层", "main", deepDungeons)
+	script.addTeleportPages("teleport-towns", "城镇", "main", towns, standardTeleportFee)
+	script.addTeleportPages("teleport-deep-dungeons", "洞穴最高层", "main", deepDungeons, deepDungeonFee)
 	return script
 }
 
-// addTeleportPages 控制每页条数，避免超出客户端对话框。
-func (s *NpcScript) addTeleportPages(key, title, parent string, destinations []teleportDestination) {
-	const pageSize = 6
+// addTeleportPages 控制每页条数，并在页标题展示分组统一收费。
+func (s *NpcScript) addTeleportPages(key, title, parent string, destinations []teleportDestination, fee int) {
+	const pageSize = 10
 	pageLabel := func(start int) string {
 		if start == 0 {
 			return key
@@ -256,12 +423,16 @@ func (s *NpcScript) addTeleportPages(key, title, parent string, destinations []t
 	}
 	for start := 0; start < len(destinations) || start == 0; start += pageSize {
 		page := pageLabel(start)
-		menu := &ScriptSection{SayText: []string{fmt.Sprintf("%s（第 %d 页）", title, start/pageSize+1)}}
+		header := fmt.Sprintf("%s（第 %d 页，每次 %d 金币）", title, start/pageSize+1, fee)
+		if fee == 0 {
+			header = fmt.Sprintf("%s（第 %d 页，免费）", title, start/pageSize+1)
+		}
+		menu := &ScriptSection{SayText: []string{header}}
 		s.Labels[page] = []*ScriptSection{menu}
 		end := min(start+pageSize, len(destinations))
 		for i, dest := range destinations[start:end] {
 			label := fmt.Sprintf("%s-dest-%d", key, start+i)
-			menu.SayText = append(menu.SayText, fmt.Sprintf("<%s（%d 金币）/@%s>", dest.title, dest.fee, label))
+			menu.SayText = append(menu.SayText, fmt.Sprintf("<%s/@%s>", dest.title, label))
 			action := fmt.Sprintf("MAPMOVE %s AUTO %d", dest.mapID, dest.fee)
 			if dest.fixed {
 				action = fmt.Sprintf("MAPMOVE %s %d %d %d", dest.mapID, dest.point[0], dest.point[1], dest.fee)
@@ -315,7 +486,10 @@ var extraTeleportMapTitles = map[string]string{
 	"h001": "幻境一层", "h002": "幻境二层", "h003": "幻境三层", "h004": "幻境四层", "h005": "幻境五层",
 	"h006": "幻境六层", "h007": "幻境七层", "h008": "幻境八层", "h009": "幻境九层", "h010": "幻境十层",
 	"h102": "幻境二层北", "h104": "幻境四层北", "h105": "幻境五层北", "h106": "王者禁地", "hero1": "魔龙教主刷怪区",
-	"h201": "沙巴克影之道一层", "h202": "沙巴克影之道二层", "h203": "沙巴克影之道三层", "h204": "沙巴克藏宝阁",
+	"t1061": "幻境迷宫·幽蛾入口", "t2061": "幻境迷宫·蛾影回廊", "t2062": "幻境迷宫·盘蛾石道",
+	"t2063": "幻境迷宫·暗蛾岔口", "t3061": "幻境迷宫·蛾穴险径", "t3062": "幻境迷宫·深窟蛾影",
+	"t3063": "幻境迷宫·楔蛾迷巢",
+	"h201":  "沙巴克影之道一层", "h202": "沙巴克影之道二层", "h203": "沙巴克影之道三层", "h204": "沙巴克藏宝阁",
 	"h301": "雷炎殿", "hl001": "雷炎之路一层", "hl002": "雷炎之路二层",
 	"zlg002": "祖玛教主之家备用地图", "zlg003": "宫殿备用地图", "r001": "桃源之门备用地图",
 	"t0007": "行会战场备用地图", "t105": "屠宰作坊备用地图", "t205": "屠宰作坊备用地图", "t305": "屠宰作坊备用地图",

@@ -156,11 +156,15 @@ func TestWorldExpansion(t *testing.T) {
 		player.ProcessMessage(SendMessage{Ident: protocol.CMMerchantDlgSelect, Param1: int(npc.ID), Msg: "@" + label}, srv)
 	}
 	visited := make(map[string]bool)
+	roots := []string{"teleport-deep-dungeons"}
 	for _, region := range teleportMapRegions {
-		if region.minPower == 0 {
+		key := "teleport-dangerous-maps-" + region.key
+		if script.Labels[key] == nil {
 			continue
 		}
-		root := "teleport-dangerous-maps-" + region.key
+		roots = append(roots, key)
+	}
+	for _, root := range roots {
 		for page, previous := root, ""; page != ""; {
 			section := script.Labels[page][0]
 			next := ""
@@ -169,6 +173,12 @@ func TestWorldExpansion(t *testing.T) {
 					if strings.HasPrefix(tag, root+"-page-") && tag != previous {
 						next = tag
 					}
+					continue
+				}
+				action := script.Labels[tag][0].Actions[0]
+				fields := strings.Fields(action)
+				target := maps.FindMap(fields[1])
+				if _, ok := maps.expansionEntries[target]; !ok {
 					continue
 				}
 				if player.envir != nil {
@@ -210,8 +220,8 @@ func TestWorldExpansion(t *testing.T) {
 			previous, page = page, next
 		}
 	}
-	if len(visited) != 26 {
-		t.Errorf("通过 NPC 实际直达 %d 张地图，期望 26", len(visited))
+	if len(visited) != 18 {
+		t.Errorf("通过 NPC 实际直达 %d 张地图，期望 18（测试演武场不进入传送目录）", len(visited))
 	}
 	t.Logf("验证 %d 张地图可直达、%d 条路线及 107 种对象生成", len(visited), len(config.Routes))
 }

@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// 补充刷新点取自本地 MirServer 的 MonGen.txt。地图文件与当前客户端一致，怪物定义及地形已核对。
+// 补充刷新点取自本地 白黑服务端整合包 的 MonGen.txt。地图文件与当前客户端一致，怪物定义及地形已核对。
 //
 //go:embed mon_gen_supplement.json
 var monGenSupplement []byte
