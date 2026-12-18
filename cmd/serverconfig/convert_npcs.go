@@ -149,7 +149,7 @@ func convertNpcList(envirDir, outputDir string) error {
 		}
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"npcs": npcs,
 	}
 
@@ -207,7 +207,7 @@ func convertMerchantList(envirDir, outputDir string) error {
 		MerchantDef{ID: "4Idm", MapName: "b356", X: 9, Y: 14, Name: "药剂师", Body: 9},
 	)
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"merchants": merchants,
 	}
 

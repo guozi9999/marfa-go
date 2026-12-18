@@ -244,7 +244,7 @@ func TestRollCorpseItems(t *testing.T) {
 
 	falcon := NewMonsterObject("猎鹰", 3, 53, 11, 161, 25, 1400, 2000, 18)
 	falcon.Animal = true
-	for i := 0; i < 20; i++ { // 金币 1/4，跑 20 次必然命中过
+	for range 20 { // 金币 1/4，跑 20 次必然命中过
 		falcon.CorpseItems = nil
 		e.rollCorpseItems(falcon)
 		if len(falcon.CorpseItems) != 0 {

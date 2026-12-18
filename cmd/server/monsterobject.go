@@ -365,7 +365,7 @@ func (o *MonsterObject) Run(server *netserver.TCPServer, now int64, userEngine *
 
 	// 状态效果 tick（所有对象都需要，包括石化中的怪物）
 	poisonExpired := false
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if o.StatusTimeArr[i] > 0 {
 			o.StatusTimeArr[i]--
 			if o.StatusTimeArr[i] == 0 && (i == POISON_DECHEALTH || i == POISON_DAMAGEARMOR) {
@@ -426,10 +426,7 @@ func (o *MonsterObject) Run(server *netserver.TCPServer, now int64, userEngine *
 		if now-o.lastRegenTick >= regenInterval {
 			o.lastRegenTick = now
 			regen := o.MaxHP/regenDivisor + 1
-			hp := int(o.WAbil.HP) + regen
-			if hp > o.MaxHP {
-				hp = o.MaxHP
-			}
+			hp := min(int(o.WAbil.HP)+regen, o.MaxHP)
 			o.WAbil.HP = uint16(hp)
 		}
 	}
@@ -485,10 +482,7 @@ func (o *MonsterObject) Run(server *netserver.TCPServer, now int64, userEngine *
 		}
 		dx := abs(target.CurrX - o.CurrX)
 		dy := abs(target.CurrY - o.CurrY)
-		dist := dx
-		if dy > dist {
-			dist = dy
-		}
+		dist := max(dy, dx)
 
 		switch o.AIBehavior {
 		case AIMelee:
@@ -508,10 +502,7 @@ func (o *MonsterObject) Run(server *netserver.TCPServer, now int64, userEngine *
 				if now-o.HitTick > o.AttackSpeed {
 					o.HitTick = now
 					o.Dir = dirToward(o.CurrX, o.CurrY, target.CurrX, target.CurrY)
-					spd := target.SpeedPoint
-					if spd < 1 {
-						spd = 1
-					}
+					spd := max(target.SpeedPoint, 1)
 					if rand.Intn(spd) < o.HitPoint {
 						damage := o.calcMonsterDamage(target.BaseObject)
 						o.applyMonsterDamageToPlayer(server, target, damage, now)
@@ -714,10 +705,7 @@ func (o *MonsterObject) magicMeleeAttack(server *netserver.TCPServer, target *Pl
 	if IsSafeZone(o.envir, target.CurrX, target.CurrY) {
 		return
 	}
-	spd := target.SpeedPoint
-	if spd < 1 {
-		spd = 1
-	}
+	spd := max(target.SpeedPoint, 1)
 	if rand.Intn(spd) >= o.HitPoint {
 		o.SendRefMsg(RM_HIT, o.Dir, o.CurrX, o.CurrY, "")
 		return
@@ -741,14 +729,14 @@ func (o *MonsterObject) callSlave(e *UserEngine, now int64) {
 	names := []string{"祖玛雕像", "祖玛卫士", "祖玛弓箭手"}
 	count := 6 + rand.Intn(6)
 	fdx, fdy := dirToOffset(o.Dir)
-	for i := 0; i < count; i++ {
+	for range count {
 		if e.countLiveChildren(o.ID) >= zumaMaxSlaves {
 			break
 		}
 		x, y := o.CurrX+fdx, o.CurrY+fdy
 		if !o.envir.CanWalk(x, y) {
 			placed := false
-			for tries := 0; tries < 8; tries++ {
+			for range 8 {
 				tx := o.CurrX + rand.Intn(3) - 1
 				ty := o.CurrY + rand.Intn(3) - 1
 				if o.envir.CanWalk(tx, ty) {
@@ -880,7 +868,7 @@ func (o *MonsterObject) chaseTarget(target *BaseObject, now int64) {
 	}
 	// Delphi: n20 := Random(3)，顺/逆时针随机绕行
 	clockwise := rand.Intn(3) != 0
-	for i := 0; i < 7; i++ {
+	for i := range 7 {
 		var altDir int
 		if clockwise {
 			altDir = (dir + i + 1) % 8
@@ -904,10 +892,7 @@ func (o *MonsterObject) meleeAttack(server *netserver.TCPServer, target *PlayObj
 		return
 	}
 	// Delphi: Random(SpeedPoint) < HitPoint → 命中
-	spd := target.SpeedPoint
-	if spd < 1 {
-		spd = 1
-	}
+	spd := max(target.SpeedPoint, 1)
 	if rand.Intn(spd) >= o.HitPoint {
 		o.SendRefMsg(RM_HIT, o.Dir, o.CurrX, o.CurrY, "")
 		return
@@ -1130,7 +1115,7 @@ func (o *MonsterObject) slaveFollow(e *UserEngine, now int64) *PlayObject {
 	tx, ty := master.CurrX+bdx, master.CurrY+bdy
 	if !env.CanWalkEx(tx, ty, true) {
 		placed := false
-		for tries := 0; tries < 30; tries++ {
+		for range 30 {
 			rx := master.CurrX + rand.Intn(7) - 3
 			ry := master.CurrY + rand.Intn(7) - 3
 			if env.CanWalkEx(rx, ry, true) {
@@ -1254,22 +1239,16 @@ func abs(x int) int {
 	return x
 }
 
-func (o *MonsterObject) attackMonsterTarget(server *netserver.TCPServer, target *MonsterObject, now int64) {
+func (o *MonsterObject) attackMonsterTarget(_ *netserver.TCPServer, target *MonsterObject, now int64) {
 	dx := abs(target.CurrX - o.CurrX)
 	dy := abs(target.CurrY - o.CurrY)
-	dist := dx
-	if dy > dist {
-		dist = dy
-	}
+	dist := max(dy, dx)
 
 	if dist <= 1 {
 		if now-o.HitTick > o.AttackSpeed {
 			o.HitTick = now
 			o.Dir = dirToward(o.CurrX, o.CurrY, target.CurrX, target.CurrY)
-			spd := target.SpeedPoint
-			if spd < 1 {
-				spd = 1
-			}
+			spd := max(target.SpeedPoint, 1)
 			if rand.Intn(spd) < o.HitPoint {
 				damage := o.calcMeleeDamage(target.BaseObject)
 				if int(target.WAbil.HP) <= damage {

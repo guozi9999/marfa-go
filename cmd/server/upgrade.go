@@ -186,10 +186,7 @@ func (p *PlayObject) HandleGetBackupWeapon(npc *NpcObject, server *netserver.TCP
 
 	// 成功概率: min(85, score*7 + 10 + duraBonus + bodyLuck)
 	bodyLuck := 0
-	chance := score*7 + 10 + duraBonus + bodyLuck
-	if chance > 85 {
-		chance = 85
-	}
+	chance := min(score*7+10+duraBonus+bodyLuck, 85)
 
 	success := rand.Intn(100) < chance
 	if success {

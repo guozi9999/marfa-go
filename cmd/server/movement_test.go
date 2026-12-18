@@ -17,7 +17,7 @@ func newTestEnv(w, h int) *Environment {
 		Width:    w,
 		Height:   h,
 		Cells:    make([]MapCellInfo, w*h),
-		objIndex: make(map[int32]interface{}),
+		objIndex: make(map[int32]any),
 	}
 }
 

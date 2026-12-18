@@ -330,14 +330,12 @@ func TestConcurrentGetImage(t *testing.T) {
 	resetCacheState(t)
 	f := loadTest(t, 0, []testImg{{4, 4}, {5, 5}, {6, 6}, {7, 7}})
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 200; j++ {
+	for range 4 {
+		wg.Go(func() {
+			for j := range 200 {
 				f.GetImage(j % 4)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

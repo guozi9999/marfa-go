@@ -59,12 +59,12 @@ func parseProtocolConsts(t *testing.T, prefix string) map[string]uint16 {
 func TestSMHandlingCoverage(t *testing.T) {
 	// 豁免表：已知不处理的 SM（必须附原因）。
 	unhandled := map[string]string{
-		"SMSpell2":             "Delphi 旧版魔法消息变体，Go 闭环使用 SMSpell 单一通道",
+		"SMSpell2":               "Delphi 旧版魔法消息变体，Go 闭环使用 SMSpell 单一通道",
 		"SMCertificationSuccess": "Delphi 登录器认证消息（500），Go 单进程闭环走 SMPassOKSelectServer 流程",
-		"SMIDNotFound":         "Delphi 登录错误消息（502），Go 登录失败走 onFail/SMQueryChrFail 流程",
-		"SMReconnect":          "换服重连（802）——P3 设计决策：转服默认不做 → backlog",
-		"SMTimeCheckMsg":       "客户端反作弊（810）——backlog，服务端已有超速检测替代",
-		"SMItemUpdate":         "Delphi 单物品更新（1500），Go 闭环用 SMItemShow/SMItemHide/背包全量同步",
+		"SMIDNotFound":           "Delphi 登录错误消息（502），Go 登录失败走 onFail/SMQueryChrFail 流程",
+		"SMReconnect":            "换服重连（802）——P3 设计决策：转服默认不做 → backlog",
+		"SMTimeCheckMsg":         "客户端反作弊（810）——backlog，服务端已有超速检测替代",
+		"SMItemUpdate":           "Delphi 单物品更新（1500），Go 闭环用 SMItemShow/SMItemHide/背包全量同步",
 	}
 
 	// 收集客户端全部源码中的 protocol.SMxxx 引用

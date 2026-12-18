@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -139,12 +140,7 @@ func (c *CastleObject) IsAtWar() bool {
 func (c *CastleObject) IsAttackingGuild(guildName string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, g := range c.AttackGuilds {
-		if g == guildName {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.AttackGuilds, guildName)
 }
 
 func (c *CastleObject) IsDefendingGuild(guildName string) bool {
@@ -810,12 +806,7 @@ func (c *CastleObject) IsBlockedByDoor(x, y int) bool {
 }
 
 func (c *CastleObject) isAttackingGuildLocked(guildName string) bool {
-	for _, g := range c.AttackGuilds {
-		if g == guildName {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.AttackGuilds, guildName)
 }
 
 func (c *CastleObject) ProcessCastleTick(engine *UserEngine, server *netserver.TCPServer, now int64) {

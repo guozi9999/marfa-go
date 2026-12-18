@@ -123,7 +123,7 @@ func TestAddGroundItemGoldMerge(t *testing.T) {
 func TestAddGroundItemCellCap(t *testing.T) {
 	env := newTestEnv(40, 40)
 	now := time.Now().UnixMilli()
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		gi := &GroundItem{ID: int32(i + 1), Name: "金创药", X: 5, Y: 5, DropTick: now}
 		if env.AddGroundItem(gi) == nil {
 			t.Fatalf("item %d should be placed", i+1)
@@ -281,7 +281,7 @@ func TestUsePackItem(t *testing.T) {
 	p2, srv2 := newTestPlayer()
 	p2.ItemDB = p.ItemDB
 	p2.Engine = &UserEngine{nextItemID: 2000, Config: &ServerConfig{}}
-	for i := 0; i < 42; i++ {
+	for i := range 42 {
 		p2.ItemList = append(p2.ItemList, &protocol.UserItem{MakeIndex: int32(i + 10), WIndex: 2})
 	}
 	p2.ItemList = append(p2.ItemList, &protocol.UserItem{MakeIndex: 99, WIndex: 1})
@@ -371,7 +371,7 @@ func TestStoragePassword(t *testing.T) {
 	}
 
 	// 错误解锁 4 次 → 仍锁定；正确密码解锁。
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		p.unlockStorage(srv, "wrong")
 	}
 	if !p.StoragePwdLocked {
@@ -462,7 +462,7 @@ func TestDropDeathItemsPvP(t *testing.T) {
 
 	// PvE：多次尝试后装备应按概率掉落（1/30）。
 	dropped := 0
-	for i := 0; i < 300; i++ {
+	for range 300 {
 		p := newPlayer()
 		p.DropDeathItems(srv, true)
 		if p.UseItems[protocol.UWeapon] == nil {
@@ -494,7 +494,7 @@ func TestDropDeathItemsReserved(t *testing.T) {
 	}
 
 	// &8：跑多次确保销毁（不受 1/30 概率影响）。
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		p := newPlayer(8)
 		p.DropDeathItems(srv, true)
 		if p.UseItems[protocol.UWeapon] != nil {
@@ -506,7 +506,7 @@ func TestDropDeathItemsReserved(t *testing.T) {
 	}
 
 	// &2（Reserved and 10 ≠ 0 的存活位）：始终保留在身上，不落地。
-	for i := 0; i < 300; i++ {
+	for range 300 {
 		p := newPlayer(2)
 		p.DropDeathItems(srv, true)
 		if p.UseItems[protocol.UWeapon] == nil {

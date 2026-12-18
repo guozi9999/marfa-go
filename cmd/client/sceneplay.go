@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -2554,8 +2555,7 @@ func (s *PlayScene) findTargetActor(wx, wy float64, liveOnly bool) *Actor {
 	// 像素级 pass：Delphi 仅考虑 CurrY ∈ [ccy-1, ccy+8] 的角色（精灵自立足
 	// 格向上延伸，最高约 8 格，PlayScn.pas:1762）。
 	var pixelHits []*Actor
-	for i := len(actors) - 1; i >= 0; i-- {
-		a := actors[i]
+	for _, a := range slices.Backward(actors) {
 		if my != nil && a.RecogID == my.RecogID {
 			continue
 		}
@@ -2575,8 +2575,7 @@ func (s *PlayScene) findTargetActor(wx, wy float64, liveOnly bool) *Actor {
 
 	// 包围盒回退 pass。
 	var candidates []*Actor
-	for i := len(actors) - 1; i >= 0; i-- {
-		a := actors[i]
+	for _, a := range slices.Backward(actors) {
 		if my != nil && a.RecogID == my.RecogID {
 			continue
 		}
@@ -2809,18 +2808,9 @@ func (s *PlayScene) canNextHit() bool {
 	now := time.Now().UnixMilli()
 	// LevelFast = min(370, Level*14); LevelFast = min(800, LevelFast + m_nHitSpeed*60)。
 	// m_nHitSpeed 为装备攻速修正（可正可负），非命中率 Hit。
-	levelFast := s.State.Level * 14
-	if levelFast > 370 {
-		levelFast = 370
-	}
-	levelFast += s.State.HitSpeed * 60
-	if levelFast > 800 {
-		levelFast = 800
-	}
-	nextHitTime := int64(1400 - levelFast)
-	if nextHitTime < 0 {
-		nextHitTime = 0
-	}
+	levelFast := min(s.State.Level*14, 370)
+	levelFast = min(levelFast+s.State.HitSpeed*60, 800)
+	nextHitTime := max(int64(1400-levelFast), int64(0))
 	// Delphi g_boAttackSlow：HandWeight > MaxHandWeight 时触发
 	// （Actor.pas:2642-2644），+1500ms（而非背包超重 ×2）。
 	if s.State.HandWeight > s.State.MaxHandWeight {
@@ -3010,22 +3000,6 @@ func (s *PlayScene) tryExit() {
 			s.sendExit()
 		}
 	})
-}
-
-func (s *PlayScene) drawWilImage(f *wil.File, idx int, x, y float32, proj [16]float32) bool {
-	if f == nil || idx < 0 || idx >= f.Count {
-		return false
-	}
-	img := f.GetImage(idx)
-	if img == nil || img.RGBA == nil {
-		return false
-	}
-	tex := s.resources.GetTexture(f, idx)
-	if tex == 0 {
-		return false
-	}
-	s.gl.DrawQuad(tex, x, y, float32(img.Width), float32(img.Height), proj)
-	return true
 }
 
 func (s *PlayScene) RenderUI(proj [16]float32) {

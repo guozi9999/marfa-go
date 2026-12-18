@@ -40,7 +40,7 @@ func TestBookstoreStocksImplementedSkillBooks(t *testing.T) {
 	oldBook := p.ItemDB.CreateUserItem(4)
 	oldBook.MakeIndex = 42
 	npc.GoodsList["逐日剑法"] = &GoodsStock{Items: []*protocol.UserItem{oldBook}}
-	p.envir = &Environment{objIndex: map[int32]interface{}{npc.ID: npc}}
+	p.envir = &Environment{objIndex: map[int32]any{npc.ID: npc}}
 	script := &NpcScript{
 		ItemTypes:    []int{3, 4},
 		Capabilities: map[string]bool{"buy": true, "sell": true},
@@ -103,7 +103,7 @@ func TestPharmacyAndGeneralStorePurchases(t *testing.T) {
 			p.MapName = shop.mapName
 			npc := NewNpcObject("商人", 2, 0)
 			npc.IsMerchant, npc.MerchantID, npc.MapName = true, shop.id, shop.mapName
-			p.envir = &Environment{objIndex: map[int32]interface{}{npc.ID: npc}}
+			p.envir = &Environment{objIndex: map[int32]any{npc.ID: npc}}
 			npc.InitGoodsFromScript(&NpcScript{
 				Capabilities: map[string]bool{"buy": true},
 				Goods:        shop.goods,

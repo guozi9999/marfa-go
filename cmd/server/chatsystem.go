@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,8 +19,8 @@ import (
 // 通道（ObjBase.pas:5665,5671，纯靠颜色区分）；Go 保留独立消息 ID，
 // 仅对齐颜色下发。
 const (
-	chatColorHear    = 0xFF<<8 | 0x00 // 附近：黑字亮底
-	chatColorCry     = 0x97<<8 | 0x00 // 喊话：黑字青底
+	chatColorHear    = 0xFF << 8      // 附近：黑字亮底
+	chatColorCry     = 0x97 << 8      // 喊话：黑字青底
 	chatColorWhisper = 0xFF<<8 | 0xFC // 私聊：浅字亮底
 	chatColorSys     = 0x38<<8 | 0xFF // 系统（红系默认）：白字深底
 	chatColorGuild   = 0xFF<<8 | 0xDB // 行会：绿字亮底
@@ -214,10 +215,8 @@ func (p *PlayObject) partyOf() *Party {
 		return nil
 	}
 	for _, party := range p.Engine.Parties {
-		for _, id := range party.Members {
-			if id == p.ID {
-				return party
-			}
+		if slices.Contains(party.Members, p.ID) {
+			return party
 		}
 	}
 	return nil

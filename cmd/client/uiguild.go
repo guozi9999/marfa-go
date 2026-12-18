@@ -262,7 +262,7 @@ func (s *PlayScene) guildBodyRows() (rows []string, noticeRows int) {
 	if s.State.GuildNotice != "" {
 		rows = append(rows, "<公告>")
 		notice := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s.State.GuildNotice)
-		for _, line := range strings.Split(notice, "\n") {
+		for line := range strings.SplitSeq(notice, "\n") {
 			rows = append(rows, wrapDialogText(s.text, line, guildBodyWidth)...)
 		}
 	}

@@ -227,15 +227,3 @@ var DlgConf = map[string]DlgEntry{
 
 	"DItemGrid": {0, 33, 43, 286, 162}, // FState:1171-1174 (DlgConf 中的 29,41 是死数据)
 }
-
-// 按键选择对话框布局 (FState:1375-1404; 该 FState 段覆盖 DlgConf).
-var keySelButtons = []DlgEntry{
-	{ImgKeyF1 + 0, 25, 78, 0, 0},   // F1
-	{ImgKeyF1 + 2, 57, 78, 0, 0},   // F2
-	{ImgKeyF1 + 4, 89, 78, 0, 0},   // F3
-	{ImgKeyF1 + 6, 121, 78, 0, 0},  // F4
-	{ImgKeyF1 + 8, 160, 78, 0, 0},  // F5
-	{ImgKeyF1 + 10, 192, 78, 0, 0}, // F6
-	{ImgKeyF1 + 12, 224, 78, 0, 0}, // F7
-	{ImgKeyF1 + 14, 256, 78, 0, 0}, // F8
-}

@@ -79,7 +79,7 @@ func TestGetDropPositionFallbackOrigin(t *testing.T) {
 	id := int32(1)
 	for dy := -1; dy <= 1; dy++ {
 		for dx := -1; dx <= 1; dx++ {
-			for k := 0; k < maxGroundItemsPerCell; k++ {
+			for range maxGroundItemsPerCell {
 				gi := &GroundItem{ID: id, Name: "金创药", X: 10 + dx, Y: 10 + dy, DropTick: now}
 				if env.AddGroundItem(gi) == nil {
 					t.Fatalf("setup: 放置 (%d,%d) 失败", 10+dx, 10+dy)
@@ -99,7 +99,7 @@ func TestConsecutiveDropsScatter(t *testing.T) {
 	env := newTestEnv(20, 20)
 	now := time.Now().UnixMilli()
 	seen := make(map[[2]int]bool)
-	for i := int32(0); i < 8; i++ {
+	for i := range int32(8) {
 		x, y := getDropPosition(env, 10, 10, 3)
 		if seen[[2]int{x, y}] {
 			t.Fatalf("第 %d 件落在已有物品的格子 (%d,%d)", i+1, x, y)

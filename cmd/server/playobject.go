@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/rand"
+	"slices"
 	"strconv"
 	"time"
 
@@ -1316,9 +1317,10 @@ func (p *PlayObject) resolveMelee(server *netserver.TCPServer, msg SendMessage, 
 
 	// 半月与十字斩附带范围伤害，正前方仍走普通近战结算。
 	attack := p.rollMeleePower(fireHit, msg.Ident)
-	if msg.Ident == protocol.CMWideHit {
+	switch msg.Ident {
+	case protocol.CMWideHit:
 		splash = p.doWideAttack(server, dir, 25, attack, []int{-1, 1, 2})
-	} else if msg.Ident == protocol.CMCrsHit {
+	case protocol.CMCrsHit:
 		splash = p.doWideAttack(server, dir, 39, attack, []int{-1, 1, 2, 3, 4, 5, 6})
 	}
 
@@ -1455,10 +1457,7 @@ func (p *PlayObject) advancePowerHitCharge(ident int, server *netserver.TCPServe
 	p.PowerHitCount--
 	if p.PowerHitCount <= 0 {
 		p.PowerHitReady = true
-		maxCycle := 7 - pm.Level
-		if maxCycle < 1 {
-			maxCycle = 1
-		}
+		maxCycle := max(7-pm.Level, 1)
 		p.PowerHitCount = rand.Intn(maxCycle) + 1
 		if server != nil {
 			p.SendSpecialAttackFlags(server)
@@ -1634,10 +1633,7 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 			targetUnPara = tp.HasUnParalysis
 		}
 		if !targetUnPara {
-			antiPoison := target.AntiPoison
-			if antiPoison < 0 {
-				antiPoison = 0
-			}
+			antiPoison := max(target.AntiPoison, 0)
 			if rand.Intn(antiPoison+cfg.GetParalysisDenom()) == 0 {
 				paraDuration := int16(cfg.GetParalysisDuration())
 				if tp := p.envir.getPlayerByBase(target); tp != nil {
@@ -1744,7 +1740,7 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 		}
 		// 全部槽位（含衣服）各 1/8 概率再判定一次
 		//（ObjBase.pas:22517-22560：Low..High 无衣服豁免）。
-		for i := 0; i < 13; i++ {
+		for i := range 13 {
 			if tp.UseItems[i] != nil && tp.UseItems[i].Dura > 0 && rand.Intn(8) == 0 {
 				if tp.damageSlotDura(server, i, nDam) {
 					equipChanged = true
@@ -1791,10 +1787,7 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 	if p.HongMoSuite > 0 && damage > 0 {
 		heal := damage * p.HongMoSuite / 100
 		if heal > 0 {
-			hp := int(p.WAbil.HP) + heal
-			if hp > int(p.WAbil.MaxHP) {
-				hp = int(p.WAbil.MaxHP)
-			}
+			hp := min(int(p.WAbil.HP)+heal, int(p.WAbil.MaxHP))
 			p.WAbil.HP = uint16(hp)
 			p.sendHealthSpell(server)
 		}
@@ -1826,7 +1819,7 @@ func (p *PlayObject) sendHitToClient(server *netserver.TCPServer, smIdent uint16
 func (p *PlayObject) sendStruckToClient(server *netserver.TCPServer, msg SendMessage) {
 	p.rememberVisibleHealth(msg.SourceID, uint16(msg.Param1), uint16(msg.Param2))
 	resp := protocol.MakeDefaultMsg(protocol.SMStruck, msg.SourceID, uint16(msg.Param1), uint16(msg.Param2), uint16(msg.Param3))
-	obj := interface{}(nil)
+	obj := any(nil)
 	if p.envir != nil {
 		obj = p.envir.getObjectByID(msg.SourceID)
 	}
@@ -1889,7 +1882,7 @@ func (p *PlayObject) sendAliveToClient(server *netserver.TCPServer, msg SendMess
 // ObjBase.pas:20139-20142）：StatusTimeArr[i]>0 → bit(31-i)。
 // ShowHP 时并入 STATE_OPENHEATH 低字位（GetCharStatus，
 // ObjBase.pas:20074-20088）。
-func objectCharStatus(obj interface{}) uint32 {
+func objectCharStatus(obj any) uint32 {
 	base := objectBase(obj)
 	if base == nil {
 		return 0
@@ -1900,7 +1893,7 @@ func objectCharStatus(obj interface{}) uint32 {
 // characterStatus 汇总角色当前状态和公开血条标志。
 func (base *BaseObject) characterStatus() uint32 {
 	status := uint32(0)
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if base.StatusTimeArr[i] > 0 {
 			status |= 0x80000000 >> uint(i)
 		}
@@ -1988,10 +1981,7 @@ func (p *PlayObject) awardExp(server *netserver.TCPServer, mon *MonsterObject) {
 	// Delphi: 经验倍率 (ObjBase.pas:1828-1842)
 	if rate := p.KillMonExpRate; rate > 0 && rate != 100 &&
 		(p.KillMonExpRateTick == 0 || p.KillMonExpRateTick > time.Now().UnixMilli()) {
-		exp = exp * rate / 100
-		if exp < 1 {
-			exp = 1
-		}
+		exp = max(exp*rate/100, 1)
 	}
 
 	expRecipients := []*PlayObject{p}
@@ -2091,33 +2081,21 @@ func (p *PlayObject) Regenerate(server *netserver.TCPServer, now int64) {
 	maxMP := int(p.WAbil.MaxMP)
 
 	if int(p.WAbil.HP) < maxHP {
-		regen := p.HealthRecover
-		if regen < 1 {
-			regen = 1
-		}
+		regen := max(p.HealthRecover, 1)
 		if base := maxHP / cfg.GetHPRegenRatio(); base > regen {
 			regen = base
 		}
-		hp := int(p.WAbil.HP) + regen
-		if hp > maxHP {
-			hp = maxHP
-		}
+		hp := min(int(p.WAbil.HP)+regen, maxHP)
 		p.WAbil.HP = uint16(hp)
 		changed = true
 	}
 
 	if int(p.WAbil.MP) < maxMP {
-		regen := p.SpellRecover
-		if regen < 1 {
-			regen = 1
-		}
+		regen := max(p.SpellRecover, 1)
 		if base := maxMP / cfg.GetMPRegenRatio(); base > regen {
 			regen = base
 		}
-		mp := int(p.WAbil.MP) + regen
-		if mp > maxMP {
-			mp = maxMP
-		}
+		mp := min(int(p.WAbil.MP)+regen, maxMP)
 		p.WAbil.MP = uint16(mp)
 		changed = true
 	}
@@ -2169,7 +2147,7 @@ func (p *PlayObject) damageRevivalRings(server *netserver.TCPServer) {
 		return
 	}
 	changed := false
-	for i := 0; i < 13; i++ {
+	for i := range 13 {
 		it := p.UseItems[i]
 		if it == nil || it.Dura == 0 {
 			continue
@@ -2236,10 +2214,7 @@ func (p *PlayObject) processIncHealth(server *netserver.TCPServer, now int64) {
 		return
 	}
 	level := int(p.WAbil.Level)
-	interval := int64(600 - level*10)
-	if interval < 200 {
-		interval = 200
-	}
+	interval := max(int64(600-level*10), 200)
 	if now-p.lastIncTick < interval {
 		return
 	}
@@ -2249,15 +2224,9 @@ func (p *PlayObject) processIncHealth(server *netserver.TCPServer, now int64) {
 	changed := false
 
 	if p.IncHealth > 0 && int(p.WAbil.HP) < int(p.WAbil.MaxHP) {
-		heal := perTick
-		if heal > p.IncHealth {
-			heal = p.IncHealth
-		}
+		heal := min(perTick, p.IncHealth)
 		p.IncHealth -= heal
-		hp := int(p.WAbil.HP) + heal
-		if hp > int(p.WAbil.MaxHP) {
-			hp = int(p.WAbil.MaxHP)
-		}
+		hp := min(int(p.WAbil.HP)+heal, int(p.WAbil.MaxHP))
 		p.WAbil.HP = uint16(hp)
 		changed = true
 	} else if int(p.WAbil.HP) >= int(p.WAbil.MaxHP) {
@@ -2265,15 +2234,9 @@ func (p *PlayObject) processIncHealth(server *netserver.TCPServer, now int64) {
 	}
 
 	if p.IncSpell > 0 && int(p.WAbil.MP) < int(p.WAbil.MaxMP) {
-		heal := perTick
-		if heal > p.IncSpell {
-			heal = p.IncSpell
-		}
+		heal := min(perTick, p.IncSpell)
 		p.IncSpell -= heal
-		mp := int(p.WAbil.MP) + heal
-		if mp > int(p.WAbil.MaxMP) {
-			mp = int(p.WAbil.MaxMP)
-		}
+		mp := min(int(p.WAbil.MP)+heal, int(p.WAbil.MaxMP))
 		p.WAbil.MP = uint16(mp)
 		changed = true
 	} else if int(p.WAbil.MP) >= int(p.WAbil.MaxMP) {
@@ -2281,15 +2244,9 @@ func (p *PlayObject) processIncHealth(server *netserver.TCPServer, now int64) {
 	}
 
 	if p.IncHealing > 0 && int(p.WAbil.HP) < int(p.WAbil.MaxHP) {
-		heal := 5
-		if heal > p.IncHealing {
-			heal = p.IncHealing
-		}
+		heal := min(5, p.IncHealing)
 		p.IncHealing -= heal
-		hp := int(p.WAbil.HP) + heal
-		if hp > int(p.WAbil.MaxHP) {
-			hp = int(p.WAbil.MaxHP)
-		}
+		hp := min(int(p.WAbil.HP)+heal, int(p.WAbil.MaxHP))
 		p.WAbil.HP = uint16(hp)
 		changed = true
 	} else if int(p.WAbil.HP) >= int(p.WAbil.MaxHP) {
@@ -2538,11 +2495,8 @@ func (p *PlayObject) HandlePickup(msg SendMessage, server *netserver.TCPServer) 
 	if item.OwnerID != 0 && item.OwnerID != p.ID && now-item.OwnerTick < pickupProtectMs {
 		allowed := false
 		if party := p.partyOf(); party != nil {
-			for _, id := range party.Members {
-				if id == item.OwnerID {
-					allowed = true
-					break
-				}
+			if slices.Contains(party.Members, item.OwnerID) {
+				allowed = true
 			}
 		}
 		if !allowed {
@@ -2708,7 +2662,7 @@ func (p *PlayObject) broadcastFeatureChanged(server *netserver.TCPServer) {
 // SearchViewRange，ObjBase.pas:25697-25726）：死亡对象发 SM_DEATH
 // （骨架发 SM_SKELETON）让客户端创建尸体；活体发 SM_TURN。
 // 尸体消息 body 只有 TCharDesc、不带名字（ObjBase.pas:5547-5549）。
-func (p *PlayObject) newVisibleEntryMsg(obj interface{}) (protocol.DefaultMessage, string) {
+func (p *PlayObject) newVisibleEntryMsg(obj any) (protocol.DefaultMessage, string) {
 	base := objectBase(obj)
 	dead, skeleton := false, false
 	switch o := obj.(type) {
@@ -2866,7 +2820,7 @@ func (p *PlayObject) HandleQueryUserState(msg SendMessage, server *netserver.TCP
 func (p *PlayObject) HandleQueryUsername(msg SendMessage, server *netserver.TCPServer) {
 	targetID := int32(msg.Param1)
 	x, y := msg.Param2, msg.Param3
-	var target interface{}
+	var target any
 	if p.envir != nil {
 		for _, obj := range p.envir.GetRangeObjects(x, y, 1) {
 			var base *BaseObject
@@ -3071,10 +3025,7 @@ const stdItemsChunkBudget = 8000
 // stdItemRecordSize 返回单条物品记录在 SMStdItems body 中的字节数
 // （固定段 38 + 名字，名字截断规则与 encodeStdItemsRaw 一致）。
 func stdItemRecordSize(def *ItemDef) int {
-	n := len(def.Name)
-	if n > 255 {
-		n = 255
-	}
+	n := min(len(def.Name), 255)
 	return 38 + n
 }
 
@@ -3277,15 +3228,6 @@ func (p *PlayObject) addSlave(id int32) bool {
 	}
 	p.SlaveIDs = append(p.SlaveIDs, id)
 	return true
-}
-
-func (p *PlayObject) removeSlave(id int32) {
-	for i, sid := range p.SlaveIDs {
-		if sid == id {
-			p.SlaveIDs = append(p.SlaveIDs[:i], p.SlaveIDs[i+1:]...)
-			return
-		}
-	}
 }
 
 func (p *PlayObject) cleanSlaveList() {

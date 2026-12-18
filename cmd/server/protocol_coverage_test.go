@@ -158,7 +158,7 @@ func TestAIRaceMappingCoverage(t *testing.T) {
 	}
 	// 反向检查：任何非默认映射都必须登记在期望表中，
 	// 防止新增 AI 映射绕过覆盖测试。
-	for r := 0; r < 256; r++ {
+	for r := range 256 {
 		race := byte(r)
 		got := getAIBehavior(race)
 		if got == AIMelee {

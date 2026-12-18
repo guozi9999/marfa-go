@@ -19,7 +19,7 @@ const (
 // OSObject 表示地图上的一个对象。
 type OSObject struct {
 	Type byte
-	Obj  interface{}
+	Obj  any
 }
 
 // MapCellInfo 表示单个地图格子。
@@ -95,7 +95,7 @@ type Environment struct {
 	eventIDSeq  int32
 	// objIndex 按 ID 索引全部移动对象（AddObject/RemoveObject 维护），
 	// 避免 getObjectByID 等在每条 RM 广播上全图线性扫描。
-	objIndex map[int32]interface{}
+	objIndex map[int32]any
 
 	rawMap *mapformat.MapData
 	Castle *CastleObject // 沙巴克城堡引用（仅城堡地图非nil）
@@ -113,7 +113,7 @@ func NewEnvironment(name string, m *mapformat.MapData) *Environment {
 		Height:   m.Height,
 		Cells:    make([]MapCellInfo, m.Width*m.Height),
 		rawMap:   m,
-		objIndex: make(map[int32]interface{}),
+		objIndex: make(map[int32]any),
 	}
 
 	for y := 0; y < m.Height; y++ {
@@ -188,7 +188,7 @@ func (e *Environment) CanWalkEx(x, y int, ignoreEntities bool) bool {
 // blocksMovement 判断格子中的对象是否阻挡通行。
 // Delphi: MoveToMovingObject (Envir.pas:307-323) — 存活移动对象阻挡；
 // 排除 ghost/死亡/潜地（m_boFixedHideMode）。隐身与石化不豁免（与 Delphi 一致）。
-func blocksMovement(obj interface{}) bool {
+func blocksMovement(obj any) bool {
 	base := objectBase(obj)
 	if base == nil || base.Ghost || base.Death {
 		return false
@@ -231,11 +231,11 @@ func (e *Environment) getNpcByID(id int32) (*NpcObject, bool) {
 	return npc, ok
 }
 
-func (e *Environment) getObjectByID(id int32) interface{} {
+func (e *Environment) getObjectByID(id int32) any {
 	return e.objIndex[id]
 }
 
-func objectBase(obj interface{}) *BaseObject {
+func objectBase(obj any) *BaseObject {
 	switch o := obj.(type) {
 	case *PlayObject:
 		return o.BaseObject
@@ -247,7 +247,7 @@ func objectBase(obj interface{}) *BaseObject {
 	return nil
 }
 
-func objectFeature(obj interface{}) int32 {
+func objectFeature(obj any) int32 {
 	switch o := obj.(type) {
 	case *PlayObject:
 		return o.Feature()
@@ -260,7 +260,7 @@ func objectFeature(obj interface{}) int32 {
 }
 
 // objectFeatureEx: 低字节 = 马类型，高字节 = 衣服特效（对应 Delphi MakeWord(HorseType, DressEffType)）。
-func objectFeatureEx(obj interface{}) int32 {
+func objectFeatureEx(obj any) int32 {
 	if p, ok := obj.(*PlayObject); ok {
 		return p.FeatureEx()
 	}
@@ -268,7 +268,7 @@ func objectFeatureEx(obj interface{}) int32 {
 }
 
 // AddObject 在指定位置向地图添加一个对象。
-func (e *Environment) AddObject(x, y int, objType byte, obj interface{}) bool {
+func (e *Environment) AddObject(x, y int, objType byte, obj any) bool {
 	if x < 0 || x >= e.Width || y < 0 || y >= e.Height {
 		return false
 	}
@@ -295,7 +295,7 @@ func (e *Environment) AddObject(x, y int, objType byte, obj interface{}) bool {
 }
 
 // RemoveObject 从地图移除一个对象。
-func (e *Environment) RemoveObject(x, y int, objType byte, obj interface{}) bool {
+func (e *Environment) RemoveObject(x, y int, objType byte, obj any) bool {
 	if x < 0 || x >= e.Width || y < 0 || y >= e.Height {
 		return false
 	}
@@ -315,7 +315,7 @@ func (e *Environment) RemoveObject(x, y int, objType byte, obj interface{}) bool
 }
 
 // GetMovingObject 返回指定位置的第一个移动对象。
-func (e *Environment) GetMovingObject(x, y int) interface{} {
+func (e *Environment) GetMovingObject(x, y int) any {
 	if x < 0 || x >= e.Width || y < 0 || y >= e.Height {
 		return nil
 	}
@@ -330,7 +330,7 @@ func (e *Environment) GetMovingObject(x, y int) interface{} {
 
 // hasBlockingObject 检查目标格是否有阻挡移动的对象。
 // Delphi: MoveToMovingObject (Envir.pas:287) — 非 ghost、非死亡、非潜地的移动对象阻挡通行。
-func (e *Environment) hasBlockingObject(x, y int, self interface{}) bool {
+func (e *Environment) hasBlockingObject(x, y int, self any) bool {
 	if x < 0 || x >= e.Width || y < 0 || y >= e.Height {
 		return false
 	}
@@ -347,9 +347,9 @@ func (e *Environment) hasBlockingObject(x, y int, self interface{}) bool {
 }
 
 // GetRangeObjects 返回指定半径内的所有对象（按指针去重）。
-func (e *Environment) GetRangeObjects(x, y, radius int) []interface{} {
-	var result []interface{}
-	seen := make(map[interface{}]bool)
+func (e *Environment) GetRangeObjects(x, y, radius int) []any {
+	var result []any
+	seen := make(map[any]bool)
 	for dy := -radius; dy <= radius; dy++ {
 		for dx := -radius; dx <= radius; dx++ {
 			cx, cy := x+dx, y+dy

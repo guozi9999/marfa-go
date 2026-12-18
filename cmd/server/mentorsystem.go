@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"time"
 
@@ -41,11 +42,9 @@ func (p *PlayObject) TakeMaster(server *netserver.TCPServer, masterName string) 
 		p.sysMsg(server, masterName+" 的徒弟数量已满")
 		return false
 	}
-	for _, name := range master.ApprenticeNames {
-		if name == p.Name {
-			p.sysMsg(server, "你已经是 "+masterName+" 的徒弟了")
-			return false
-		}
+	if slices.Contains(master.ApprenticeNames, p.Name) {
+		p.sysMsg(server, "你已经是 "+masterName+" 的徒弟了")
+		return false
 	}
 
 	p.MasterName = masterName

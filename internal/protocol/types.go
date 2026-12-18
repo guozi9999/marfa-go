@@ -442,10 +442,7 @@ func getShortString(src []byte) string {
 	if len(src) == 0 {
 		return ""
 	}
-	n := int(src[0])
-	if n > len(src)-1 {
-		n = len(src) - 1
-	}
+	n := min(int(src[0]), len(src)-1)
 	return string(src[1 : 1+n])
 }
 

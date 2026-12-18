@@ -50,7 +50,7 @@ func loadWordFilter(configDir string) {
 		return
 	}
 	var words []string
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		w := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 		if w == "" || strings.HasPrefix(w, "#") || strings.HasPrefix(w, ";") {
 			continue

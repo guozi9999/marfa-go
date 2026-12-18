@@ -34,7 +34,7 @@ func Encode6BitBuf(src []byte) []byte {
 	btRest := byte(0)
 	nDestPos := 0
 
-	for i := 0; i < len(src); i++ {
+	for i := range src {
 		if nDestPos >= dstLen {
 			break
 		}
@@ -87,7 +87,7 @@ func Decode6BitBuf(src []byte) []byte {
 	nBufPos := 0
 	btTmp := byte(0)
 
-	for i := 0; i < len(src); i++ {
+	for i := range src {
 		if int(src[i])-encodeOffset < 0 {
 			nBufPos = 0
 			break

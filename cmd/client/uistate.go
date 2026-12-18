@@ -192,7 +192,7 @@ func (s *PlayScene) buildState() {
 
 	// 魔法图标的命中位置与内页素材对齐（MirClient/FState.pas:1106）。
 	magTops := [5]int{59, 96, 134, 171, 208}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		row := i
 		btn := NewUIControl("DStMag", KindButton)
 		btn.Left, btn.Top = 46, magTops[row]
@@ -454,7 +454,7 @@ func (s *PlayScene) paintMagicList(ax, ay int, proj [16]float32) {
 		return
 	}
 	bbx, bby := ax, ay
-	for m := 0; m < 5; m++ {
+	for m := range 5 {
 		idx := s.magicPage*5 + m
 		if idx >= len(s.State.Magics) {
 			break

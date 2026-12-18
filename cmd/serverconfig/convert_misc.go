@@ -128,7 +128,7 @@ func convertGuardList(envirDir, outputDir string) error {
 		}
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"guards": guards,
 	}
 
@@ -189,7 +189,7 @@ func convertAdminList(envirDir, outputDir string) error {
 		admins = append(admins, entry)
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"admins": admins,
 	}
 
@@ -220,7 +220,7 @@ func convertCastle(inputDir, outputDir string) error {
 	// 输出 schema 与服务端 cmd/server/castle.go 的 CastleConfig 对齐，
 	// 顶层即配置字段（无包裹）。SabukW.txt 中不存在的字段（修理费、
 	// 攻城战参数、税率等）交由服务端 DefaultCastleConfig 提供默认值。
-	config := map[string]interface{}{
+	config := map[string]any{
 		"name":      getINIValue(castleINI, "setup", "CastleName", "沙巴克"),
 		"map":       getINIValue(castleINI, "defense", "CastleMap", "3"),
 		"palaceX":   getINIInt(castleINI, "defense", "CastlePalaceDoorX", 631),
@@ -253,7 +253,7 @@ func convertNotice(inputDir, outputDir string) error {
 		return err
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"content": string(data),
 	}
 

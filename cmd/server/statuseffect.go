@@ -22,7 +22,7 @@ const (
 func (p *PlayObject) ProcessStatusEffects(server *netserver.TCPServer, now int64) {
 	needRecalc := false
 	poisonExpired := false
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if p.StatusTimeArr[i] > 0 {
 			if i == STATE_BUBBLEDEFENCE {
 				// 按实际经过的时间扣减，避免服务器心跳和解毒属性改变盾的寿命。
@@ -117,7 +117,7 @@ func (p *PlayObject) IsStone() bool {
 // 广播状态位给视野内玩家（客户端按位渲染半透明/石化等效果）。
 func (p *PlayObject) BroadcastStatus() {
 	status := uint32(0)
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if p.StatusTimeArr[i] > 0 {
 			status |= 0x80000000 >> uint(i)
 		}

@@ -342,9 +342,10 @@ func (a *Actor) ReadyAction(msg ActorMsg) {
 	}
 	a.RunSound()
 
-	if msg.Ident == protocol.SMWalk || msg.Ident == protocol.SMRun || msg.Ident == protocol.SMHorseRun || msg.Ident == protocol.SMRushKung {
+	switch msg.Ident {
+	case protocol.SMWalk, protocol.SMRun, protocol.SMHorseRun, protocol.SMRushKung:
 		a.Shift(a.Dir, a.MoveStep, 0, a.EndFrame-a.StartFrame+1)
-	} else if msg.Ident == protocol.SMBackStep {
+	case protocol.SMBackStep:
 		a.Shift((a.Dir+4)%8, a.MoveStep, 0, a.EndFrame-a.StartFrame+1)
 	}
 }
@@ -541,10 +542,7 @@ func (a *Actor) calcHumanFrame() {
 		a.WarModeTime = time.Now().UnixMilli()
 	case protocol.SMStruck:
 		action = HA.ActStruck
-		struckTime := 200 - a.Level*5
-		if struckTime < 80 {
-			struckTime = 80
-		}
+		struckTime := max(200-a.Level*5, 80)
 		action.FTime = struckTime
 		a.Shift(a.Dir, 0, 0, 1)
 	case protocol.SMDeath:
@@ -1297,28 +1295,6 @@ func (a *Actor) getHumanBodyImage(resources *engine.ResourceManager, frame int) 
 		}
 	}
 	return img
-}
-
-func (a *Actor) getHumanHairImage(resources *engine.ResourceManager) *wil.Image {
-	if resources.Hair == nil || a.HairOffset < 0 {
-		return nil
-	}
-	idx := a.HairOffset + a.CurrentFrame
-	if idx < 0 || idx >= resources.Hair.Count {
-		return nil
-	}
-	return resources.Hair.GetImage(idx)
-}
-
-func (a *Actor) getHumanWeaponImage(resources *engine.ResourceManager) *wil.Image {
-	if resources.Weapon == nil || a.Weapon == 0 {
-		return nil
-	}
-	idx := HumanFrame*a.Weapon + a.CurrentFrame
-	if idx < 0 || idx >= resources.Weapon.Count {
-		return nil
-	}
-	return resources.Weapon.GetImage(idx)
 }
 
 // getMonsterBodyImage 根据怪物外观和指定帧读取身体精灵。
@@ -2082,10 +2058,7 @@ func (a *Actor) Say(text string) {
 	line := 0
 	start := 0
 	for start < len(runes) && line < 5 {
-		end := start + 20
-		if end > len(runes) {
-			end = len(runes)
-		}
+		end := min(start+20, len(runes))
 		a.SayingArr[line] = string(runes[start:end])
 		line++
 		start = end
@@ -2098,10 +2071,7 @@ func (a *Actor) Say(text string) {
 func (a *Actor) updateScrollHide() {
 	now := time.Now().UnixMilli()
 	elapsed := now - a.ScrollHideTick
-	frame := int(elapsed / 30)
-	if frame > 10 {
-		frame = 10
-	}
+	frame := min(int(elapsed/30), 10)
 	switch a.ScrollHideState {
 	case 1: // 隐藏中
 		a.ScrollHideFrame = 10 - frame

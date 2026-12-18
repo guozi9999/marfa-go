@@ -91,25 +91,19 @@ const (
 	sStruckArmorFist      = 83
 )
 
-// 石矿声（Delphi SoundUtil.pas:105-106）
-const (
-	sStrikeStone    = 91
-	sDropStonepiece = 92
-)
-
 // 系统/UI 声（Delphi SoundUtil.pas:108-119）
 const (
-	sRockDoorOpen    = 100
-	sMeltstone       = 101
-	sMainTheme       = 102
-	sNormButtonClick = 103
-	sRockButtonClick = 104
+	sRockDoorOpen     = 100
+	sMeltstone        = 101
+	sMainTheme        = 102
+	sNormButtonClick  = 103
+	sRockButtonClick  = 104
 	sGlassButtonClick = 105
-	sMoney           = 106
-	sEatDrug         = 107
-	sClickDrug       = 108
-	sSpacemoveOut    = 109
-	sSpacemoveIn     = 110
+	sMoney            = 106
+	sEatDrug          = 107
+	sClickDrug        = 108
+	sSpacemoveOut     = 109
+	sSpacemoveIn      = 110
 )
 
 // 物品点击声（Delphi SoundUtil.pas:121-128）
@@ -337,5 +331,3 @@ func inRanges(v int, ranges ...int) bool {
 	}
 	return false
 }
-
-

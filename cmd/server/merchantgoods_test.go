@@ -131,7 +131,7 @@ func TestMerchantGoodsFlow(t *testing.T) {
 	p.Engine = &UserEngine{Config: &ServerConfig{}, nextItemID: 200000}
 	npc := NewNpcObject("商人", 2, 0)
 	npc.IsMerchant, npc.CanBuy = true, true
-	p.envir = &Environment{objIndex: map[int32]interface{}{npc.ID: npc}}
+	p.envir = &Environment{objIndex: map[int32]any{npc.ID: npc}}
 	p.ItemDB = &ItemDB{Items: []ItemDef{{Idx: 7, Name: "乌木剑", Price: 100, StdMode: 5, DuraMax: 2000}}}
 	def := &p.ItemDB.Items[0]
 	p.ItemDB.byIdx = map[int]*ItemDef{def.Idx: def}

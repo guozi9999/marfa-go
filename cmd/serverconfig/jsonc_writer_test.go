@@ -72,7 +72,7 @@ func TestMarshalJSONCEquivalentToMarshalIndent(t *testing.T) {
 
 // map[string]interface{} 包装（convert_*.go 的主流形态）同样逐字节一致。
 func TestMarshalJSONCMapWrapperEquivalent(t *testing.T) {
-	fixture := map[string]interface{}{
+	fixture := map[string]any{
 		"_source":      "asset/server/Envir/MonGen.txt",
 		"_description": "刷怪配置",
 		"items":        []writerTestInner{{Name: "a", Val: 1}, {Name: "b", Val: 2}},

@@ -98,7 +98,7 @@ func TestCmdMobNpc(t *testing.T) {
 		t.Errorf("npc placement = (%d,%d) env=%v map=%s, want (5,4) on map 0",
 			npc.CurrX, npc.CurrY, npc.envir != nil, npc.MapName)
 	}
-	if got := env.GetMovingObject(5, 4); got != interface{}(npc) {
+	if got := env.GetMovingObject(5, 4); got != any(npc) {
 		t.Error("npc not inserted into map cell (5,4)")
 	}
 	// 缺参：帮助分支，不创建。
@@ -211,7 +211,7 @@ func TestNpcScriptLines(t *testing.T) {
 	}
 	// 截断保护：>100 行追加省略提示（Go 聊天窗口保护）。
 	var sb strings.Builder
-	for i := 0; i < 120; i++ {
+	for i := range 120 {
 		fmt.Fprintf(&sb, "line %d\n", i)
 	}
 	got = npcScriptLines(sb.String(), 100)

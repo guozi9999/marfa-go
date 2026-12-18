@@ -171,7 +171,7 @@ func TestMerchantMenuClicks(t *testing.T) {
 		t.Fatal("点击左箭头外圈没有回到第一页")
 	}
 	s.State.ShopGoods = make([]ShopItem, 24)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		s.OnMouse(float64(left+115), float64(top+187), 0, 1, 0)
 		s.OnMouse(float64(left+115), float64(top+187), 0, 0, 0)
 	}

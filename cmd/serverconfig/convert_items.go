@@ -111,7 +111,7 @@ func convertDisableTakeOffList(envirDir, outputDir string) error {
 		}
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"items": items,
 	}
 
@@ -158,7 +158,7 @@ func convertFilterItems(envirDir, outputDir string) error {
 		}
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"items": items,
 	}
 
@@ -197,7 +197,7 @@ func convertItemRules(envirDir, outputDir string) error {
 		}
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"rules": rules,
 	}
 
@@ -242,7 +242,7 @@ func convertGroupItems(envirDir, outputDir string) error {
 		}
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"groups": groups,
 	}
 
@@ -286,7 +286,7 @@ func convertUnbindList(envirDir, outputDir string) error {
 		}
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"items": items,
 	}
 
@@ -344,7 +344,7 @@ func convertMakeItems(envirDir, outputDir string) error {
 		recipes = append(recipes, *currentRecipe)
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"recipes": recipes,
 	}
 

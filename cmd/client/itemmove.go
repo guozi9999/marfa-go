@@ -36,11 +36,13 @@ func goldStr(n int) string {
 	if first == 0 {
 		first = 3
 	}
-	out := s[:first]
+	var out strings.Builder
+	out.WriteString(s[:first])
 	for i := first; i < len(s); i += 3 {
-		out += "," + s[i:i+3]
+		out.WriteByte(',')
+		out.WriteString(s[i : i+3])
 	}
-	return out
+	return out.String()
 }
 
 // 物品拖拽系统——移植自 Delphi g_boItemMoving/g_MovingItem

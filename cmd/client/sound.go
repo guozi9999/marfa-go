@@ -391,6 +391,9 @@ func loadSoundList(path string) []string {
 		list[n] = strings.TrimSpace(filePart)
 		maxIdx = n
 	}
+	if err := scanner.Err(); err != nil {
+		return nil
+	}
 	return list
 }
 

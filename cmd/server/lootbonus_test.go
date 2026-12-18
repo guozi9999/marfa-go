@@ -64,7 +64,7 @@ func TestMonsterLootSkillAndStatRange(t *testing.T) {
 	cfg.Drop.AddValueChance = 1
 	var id int32
 	var zero, twenty, skill bool
-	for i := 0; i < 1024; i++ {
+	for i := range 1024 {
 		_, item := createDropItem(db, def.Name, &id, cfg, i%2 == 0)
 		dc, mc, sc := protocol.LootBonusStats(item.LootBonus)
 		points := dc + mc + sc

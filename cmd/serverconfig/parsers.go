@@ -228,7 +228,7 @@ func WriteJSONC(filename string, data string, comment string) error {
 
 	// 写入注释头
 	if comment != "" {
-		for _, line := range strings.Split(comment, "\n") {
+		for line := range strings.SplitSeq(comment, "\n") {
 			fmt.Fprintf(f, "// %s\n", line)
 		}
 		fmt.Fprintln(f)

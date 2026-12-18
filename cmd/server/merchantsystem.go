@@ -2,8 +2,8 @@
 package main
 
 import (
+	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/pyq0109/mirgo/internal/netserver"
@@ -56,8 +56,8 @@ func (p *PlayObject) HandleMerchantDlgSelect(msg SendMessage, server *netserver.
 	// @@ 前缀命令（需要用户输入）
 	if strings.HasPrefix(tag, "@@") {
 		cmd, input := tag, ""
-		if i := strings.Index(tag, "\r\n"); i >= 0 {
-			cmd, input = tag[:i], tag[i+2:]
+		if before, after, ok0 := strings.Cut(tag, "\r\n"); ok0 {
+			cmd, input = before, after
 		}
 		if cmd == "@@buildguildnow" && input != "" {
 			build := msg
@@ -197,8 +197,7 @@ func (p *PlayObject) sendGoodsListFromStock(server *netserver.TCPServer, npc *Np
 		if price <= 0 {
 			price = 1
 		}
-		sb.WriteString(name + "/" + strconv.Itoa(goodsSubMenu(def)) + "/" +
-			strconv.Itoa(price) + "/" + strconv.Itoa(len(stock.Items)) + "/")
+		fmt.Fprintf(&sb, "%s/%d/%d/%d/", name, goodsSubMenu(def), price, len(stock.Items))
 		count++
 		seen[name] = true
 	}
@@ -256,7 +255,7 @@ func (p *PlayObject) sendGoodsListFromDB(server *netserver.TCPServer, npc *NpcOb
 	goods := p.ItemDB.fallbackGoods()
 	for _, def := range goods {
 		price := p.calcBuyPrice(npc, def, nil)
-		sb.WriteString(def.Name + "/" + strconv.Itoa(goodsSubMenu(def)) + "/" + strconv.Itoa(price) + "/9999/")
+		fmt.Fprintf(&sb, "%s/%d/%d/9999/", def.Name, goodsSubMenu(def), price)
 	}
 	resp := protocol.MakeDefaultMsg(protocol.SMSendGoodsList, npc.ID, uint16(len(goods)), 0, 0)
 	server.Send(p.Session.ID, resp, protocol.EncodeString(sb.String()))
@@ -272,7 +271,7 @@ func (p *PlayObject) sendMakeDrugList(server *netserver.TCPServer, npc *NpcObjec
 	offers := p.drugOffers()
 	var sb strings.Builder
 	for _, offer := range offers {
-		sb.WriteString(offer.item.Name + "/0/" + strconv.Itoa(offer.price) + "/9999/")
+		fmt.Fprintf(&sb, "%s/0/%d/9999/", offer.item.Name, offer.price)
 	}
 	resp := protocol.MakeDefaultMsg(protocol.SMSendUserMakeDrugItemList, npc.ID, uint16(len(offers)), 0, 0)
 	server.Send(p.Session.ID, resp, protocol.EncodeString(sb.String()))
@@ -330,10 +329,7 @@ func (p *PlayObject) calcBuyPrice(npc *NpcObject, def *ItemDef, item *protocol.U
 		rate := npc.PriceRate
 		if npc.Castle && p.Engine != nil && p.Engine.Castle != nil &&
 			p.Engine.Castle.IsDefendingGuild(p.GuildName) {
-			rate = rate * p.Engine.Config.GetCastleDiscount() / 100
-			if rate < p.Engine.Config.GetCastleMinRate() {
-				rate = p.Engine.Config.GetCastleMinRate()
-			}
+			rate = max(rate*p.Engine.Config.GetCastleDiscount()/100, p.Engine.Config.GetCastleMinRate())
 		}
 		price = price * rate / 100
 	}
@@ -519,7 +515,8 @@ func (p *PlayObject) HandleGetDetailItem(msg SendMessage, server *netserver.TCPS
 			// 原版 TClientItem.DuraMax 为 Word，溢出行为与原版一致。
 			DuraMax: uint16(p.calcBuyPrice(npc, def, item)),
 		}
-		sb.WriteString(protocol.EncodeBuffer(append(protocol.EncodeClientItem(&ci), item.LootBonus)) + "/")
+		sb.WriteString(protocol.EncodeBuffer(append(protocol.EncodeClientItem(&ci), item.LootBonus)))
+		sb.WriteByte('/')
 		count++
 	}
 	// 满十条的最后一页也要让客户端识别为末页。
@@ -561,15 +558,9 @@ func (p *PlayObject) HandleSellItem(msg SendMessage, server *netserver.TCPServer
 		return
 	}
 
-	price := int(def.Price) / 2
-	if price < 1 {
-		price = 1
-	}
+	price := max(int(def.Price)/2, 1)
 	if item.DuraMax > 0 {
-		price = price * int(item.Dura) / int(item.DuraMax)
-		if price < 1 {
-			price = 1
-		}
+		price = max(price*int(item.Dura)/int(item.DuraMax), 1)
 	}
 
 	// 金币超上限则出售失败（Delphi ObjNpc.pas:2160 IncGold 门禁）。
@@ -621,15 +612,9 @@ func (p *PlayObject) HandleQuerySellPrice(msg SendMessage, server *netserver.TCP
 	if def == nil {
 		return
 	}
-	price := int(def.Price) / 2
-	if price < 1 {
-		price = 1
-	}
+	price := max(int(def.Price)/2, 1)
 	if item.DuraMax > 0 {
-		price = price * int(item.Dura) / int(item.DuraMax)
-		if price < 1 {
-			price = 1
-		}
+		price = max(price*int(item.Dura)/int(item.DuraMax), 1)
 	}
 	resp := protocol.MakeDefaultMsg(protocol.SMSendBuyPrice, int32(price), uint16(msg.Param1), 0, 0)
 	server.Send(p.Session.ID, resp, "")
@@ -734,10 +719,7 @@ func (p *PlayObject) calcRepairCost(def *ItemDef, item *protocol.UserItem, isSpe
 	cfg := p.Engine.Config
 	// Delphi 公式: price / 3 / DuraMax * (DuraMax - Dura)
 	lostDura := int(item.DuraMax) - int(item.Dura)
-	cost := int(def.Price) / 3 * lostDura / int(item.DuraMax)
-	if cost < 1 {
-		cost = 1
-	}
+	cost := max(int(def.Price)/3*lostDura/int(item.DuraMax), 1)
 	if isSpecial {
 		cost *= cfg.GetSpecialRepairMult()
 	}

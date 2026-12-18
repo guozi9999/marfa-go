@@ -186,7 +186,7 @@ func convertStdItems(db *sql.DB, outputDir string) error {
 		var item StdItem
 		var expands [5]int
 		var elements [24]int
-		args := []interface{}{
+		args := []any{
 			&item.Idx, &item.Name, &item.StdMode, &item.Shape, &item.Weight,
 			&item.AniCount, &item.Source, &item.Reserved,
 			&item.Looks, &item.DuraMax, &item.AC, &item.ACMax, &item.MAC, &item.MACMax,
@@ -194,11 +194,11 @@ func convertStdItems(db *sql.DB, outputDir string) error {
 			&item.Need, &item.NeedLevel, &item.Price,
 			&item.Stock, &item.Color, &item.OverLap, &item.HP, &item.MP, &item.Light, &item.Horse, &item.Element,
 		}
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			args = append(args, &expands[i])
 		}
 		args = append(args, &item.InsuranceCurrency, &item.InsuranceGold)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			args = append(args, &elements[i])
 		}
 		if err := rows.Scan(args...); err != nil {
@@ -208,8 +208,11 @@ func convertStdItems(db *sql.DB, outputDir string) error {
 		item.Elements = elements[:]
 		items = append(items, item)
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"items": items,
 	}
 
@@ -332,8 +335,11 @@ func convertMonster(db *sql.DB, outputDir string) error {
 		}
 		monsters = append(monsters, m)
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"monsters": monsters,
 	}
 
@@ -444,8 +450,11 @@ func convertMagic(db *sql.DB, outputDir string) error {
 		}
 		magics = append(magics, m)
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"magic": magics,
 	}
 

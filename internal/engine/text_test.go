@@ -91,17 +91,17 @@ func TestFontLoading(t *testing.T) {
 				if gw > 0 && gh > 0 {
 					img := image.NewRGBA(image.Rect(0, 0, gw, gh))
 					d := &font.Drawer{
-						Dst: img,
-						Src: image.White,
+						Dst:  img,
+						Src:  image.White,
 						Face: face,
-						Dot: fixed.P(-minX, -minY),
+						Dot:  fixed.P(-minX, -minY),
 					}
 					d.DrawString(string(ch))
 
 					// 统计非透明像素。
 					pixels := 0
-					for y := 0; y < gh; y++ {
-						for x := 0; x < gw; x++ {
+					for y := range gh {
+						for x := range gw {
 							if img.RGBAAt(x, y).A > 0 {
 								pixels++
 							}

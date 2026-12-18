@@ -29,8 +29,8 @@ func NewMinimap(m *mapformat.MapData) *Minimap {
 	scaleX := float64(m.Width) / float64(minimapSize)
 	scaleY := float64(m.Height) / float64(minimapSize)
 
-	for my := 0; my < minimapSize; my++ {
-		for mx := 0; mx < minimapSize; mx++ {
+	for my := range minimapSize {
+		for mx := range minimapSize {
 			tileX := int(float64(mx) * scaleX)
 			tileY := int(float64(my) * scaleY)
 			if tileX >= m.Width {

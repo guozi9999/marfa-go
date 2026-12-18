@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pyq0109/mirgo/internal/engine"
@@ -232,8 +233,7 @@ func (m *UIManager) dispatchMouseDown(c *UIControl, button, x, y int) bool {
 	// 子控件从后往前 (最上层最后绘制 = 最先检测).
 	// TDGrid 不递归 (其 MouseDown 覆写跳过了 inherited).
 	if c.Kind != KindGrid {
-		for i := len(c.Children) - 1; i >= 0; i-- {
-			ch := c.Children[i]
+		for _, ch := range slices.Backward(c.Children) {
 			if ch.Visible && m.dispatchMouseDown(ch, button, x-c.Left, y-c.Top) {
 				return true
 			}
@@ -294,8 +294,7 @@ func (m *UIManager) dispatchMouseDown(c *UIControl, button, x, y int) bool {
 
 func (m *UIManager) dispatchMouseUp(c *UIControl, button, x, y int) bool {
 	if c.Kind != KindGrid {
-		for i := len(c.Children) - 1; i >= 0; i-- {
-			ch := c.Children[i]
+		for _, ch := range slices.Backward(c.Children) {
 			if ch.Visible && m.dispatchMouseUp(ch, button, x-c.Left, y-c.Top) {
 				return true
 			}
@@ -378,8 +377,7 @@ func (m *UIManager) dispatchMouseUp(c *UIControl, button, x, y int) bool {
 
 func (m *UIManager) dispatchMouseMove(c *UIControl, x, y int) bool {
 	if c.Kind != KindGrid {
-		for i := len(c.Children) - 1; i >= 0; i-- {
-			ch := c.Children[i]
+		for _, ch := range slices.Backward(c.Children) {
 			if ch.Visible && m.dispatchMouseMove(ch, x-c.Left, y-c.Top) {
 				return true
 			}
@@ -445,8 +443,7 @@ func (m *UIManager) dispatchDblClick(c *UIControl, x, y int) bool {
 		}
 		return false
 	}
-	for i := len(c.Children) - 1; i >= 0; i-- {
-		ch := c.Children[i]
+	for _, ch := range slices.Backward(c.Children) {
 		if ch.Visible && m.dispatchDblClick(ch, x-c.Left, y-c.Top) {
 			return true
 		}
@@ -466,8 +463,7 @@ func (m *UIManager) dispatchChar(c *UIControl, ch rune) bool {
 	if c.Background {
 		return false
 	}
-	for i := len(c.Children) - 1; i >= 0; i-- {
-		child := c.Children[i]
+	for _, child := range slices.Backward(c.Children) {
 		if child.Visible && m.dispatchChar(child, ch) {
 			return true
 		}
@@ -485,8 +481,7 @@ func (m *UIManager) dispatchKeyDown(c *UIControl, key int) bool {
 	if c.Background {
 		return false
 	}
-	for i := len(c.Children) - 1; i >= 0; i-- {
-		child := c.Children[i]
+	for _, child := range slices.Backward(c.Children) {
 		if child.Visible && m.dispatchKeyDown(child, key) {
 			return true
 		}
@@ -639,8 +634,7 @@ func (m *UIManager) blocksWorldClick(x, y int) bool {
 func (m *UIManager) HoveredControl(x, y int) *UIControl {
 	var hits []*UIControl
 	m.debugCollectHits(m.Root, x-m.Root.Left, y-m.Root.Top, &hits)
-	for i := len(hits) - 1; i >= 0; i-- {
-		c := hits[i]
+	for _, c := range slices.Backward(hits) {
 		if c.Background || c.Kind == KindWindow {
 			continue
 		}
@@ -657,8 +651,7 @@ func (m *UIManager) HoveredControl(x, y int) *UIControl {
 func (m *UIManager) HoverProvidesHint(x, y int) bool {
 	var hits []*UIControl
 	m.debugCollectHits(m.Root, x-m.Root.Left, y-m.Root.Top, &hits)
-	for i := len(hits) - 1; i >= 0; i-- {
-		c := hits[i]
+	for _, c := range slices.Backward(hits) {
 		if c.Background {
 			continue
 		}
@@ -804,7 +797,7 @@ func (ctx *boundsCtx) drawOne(c *UIControl, proj [16]float32) {
 }
 
 // drawLabel 在控件附近画带半透明底条的名字, 并贪心下移避让已放置标签, 保证可读不重叠。
-func (ctx *boundsCtx) drawLabel(name string, x, y, w, h, r, g, b float32, proj [16]float32) {
+func (ctx *boundsCtx) drawLabel(name string, x, y, _ float32, h, r, g, b float32, proj [16]float32) {
 	text := ctx.m.text
 	if text == nil || name == "" {
 		return

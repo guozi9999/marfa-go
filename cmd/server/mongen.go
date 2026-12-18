@@ -948,9 +948,9 @@ func (e *UserEngine) spawnChild(parent *MonsterObject, childName string, x, y in
 }
 
 // spawnSplitZombies — TZilKinZombi 死亡分裂：生成 2-3 个小僵尸
-func (e *UserEngine) spawnSplitZombies(parent *MonsterObject, server *netserver.TCPServer, now int64) {
+func (e *UserEngine) spawnSplitZombies(parent *MonsterObject, _ *netserver.TCPServer, now int64) {
 	count := 2 + rand.Intn(2) // 2-3 个
-	for i := 0; i < count; i++ {
+	for range count {
 		cx := parent.CurrX + rand.Intn(3) - 1
 		cy := parent.CurrY + rand.Intn(3) - 1
 		if !parent.envir.CanWalk(cx, cy) {

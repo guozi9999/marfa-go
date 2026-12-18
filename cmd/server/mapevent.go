@@ -79,10 +79,7 @@ func (e *Environment) processFireDamage(server *netserver.TCPServer, ev *MapEven
 		// 火墙对玩家造成伤害但不会致死：将 HP 钳制在 1 可以避免
 		// 死亡/PK/掉落流程，地图事件无法干净地驱动这些流程。
 		if !o.Ghost && !o.Death {
-			hp := int(o.WAbil.HP) - ev.Damage
-			if hp < 1 {
-				hp = 1
-			}
+			hp := max(int(o.WAbil.HP)-ev.Damage, 1)
 			o.WAbil.HP = uint16(hp)
 			o.sendHealthSpell(server)
 		}
@@ -168,10 +165,7 @@ func (e *Environment) processHealZone(server *netserver.TCPServer, ev *MapEvent)
 	}
 	obj := e.GetMovingObject(ev.X, ev.Y)
 	if p, ok := obj.(*PlayObject); ok && !p.Ghost && !p.Death {
-		hp := int(p.WAbil.HP) + ev.Damage
-		if hp > int(p.WAbil.MaxHP) {
-			hp = int(p.WAbil.MaxHP)
-		}
+		hp := min(int(p.WAbil.HP)+ev.Damage, int(p.WAbil.MaxHP))
 		if hp != int(p.WAbil.HP) {
 			p.WAbil.HP = uint16(hp)
 			p.sendHealthSpell(server)
@@ -201,10 +195,7 @@ func (e *Environment) processDamageZone(server *netserver.TCPServer, ev *MapEven
 		}
 	case *PlayObject:
 		if !o.Ghost && !o.Death {
-			hp := int(o.WAbil.HP) - ev.Damage
-			if hp < 1 {
-				hp = 1
-			}
+			hp := max(int(o.WAbil.HP)-ev.Damage, 1)
 			o.WAbil.HP = uint16(hp)
 			o.sendHealthSpell(server)
 		}

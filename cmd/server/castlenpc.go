@@ -12,7 +12,7 @@ import (
 )
 
 // 城堡 NPC 权限检查：仅城主行会掌门人或 GM（权限≥3）可访问
-func (p *PlayObject) canAccessCastleNpc(npc *NpcObject) bool {
+func (p *PlayObject) canAccessCastleNpc(_ *NpcObject) bool {
 	if p.Permission >= 3 {
 		return true
 	}
@@ -116,7 +116,7 @@ func (p *PlayObject) HandleCastleNpcSelect(tag string, npc *NpcObject, server *n
 	}
 }
 
-func (p *PlayObject) hireCastleGuard(castle *CastleObject, server *netserver.TCPServer, race byte) {
+func (p *PlayObject) hireCastleGuard(castle *CastleObject, server *netserver.TCPServer, _ byte) {
 	if castle.GuardCount() >= castle.Config.MaxGuards {
 		p.sysMsg(server, fmt.Sprintf("守卫数量已达上限 (%d)", castle.Config.MaxGuards))
 		return

@@ -7,14 +7,14 @@ import "github.com/pyq0109/mirgo/internal/log"
 type SceneType int
 
 const (
-	SceneIntro         SceneType = iota // 0：启动画面（空）
-	SceneLogin                          // 1：账号/密码登录界面
-	SceneSelectServer                   // 2：选服对话框
-	SceneSelectChr                      // 3：角色选择
-	SceneNewChr                         // 4：创建角色（未使用）
-	SceneLoading                        // 5：加载界面（未使用）
-	SceneLoginNotice                    // 6：登录公告
-	ScenePlayGame                       // 7：主游戏场景
+	SceneIntro        SceneType = iota // 0：启动画面（空）
+	SceneLogin                         // 1：账号/密码登录界面
+	SceneSelectServer                  // 2：选服对话框
+	SceneSelectChr                     // 3：角色选择
+	SceneNewChr                        // 4：创建角色（未使用）
+	SceneLoading                       // 5：加载界面（未使用）
+	SceneLoginNotice                   // 6：登录公告
+	ScenePlayGame                      // 7：主游戏场景
 )
 
 // String 返回场景类型名称。

@@ -107,7 +107,7 @@ func readStdItemsFrames(t *testing.T, conn net.Conn, want int) (map[int]uint16, 
 			}
 			count := int(binary.LittleEndian.Uint16(raw[0:2]))
 			off := 2
-			for i := 0; i < count; i++ {
+			for i := range count {
 				if off+38 > len(raw) {
 					t.Fatalf("chunk truncated at record %d (off=%d, len=%d)", i, off, len(raw))
 				}

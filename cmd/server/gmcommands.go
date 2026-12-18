@@ -126,7 +126,7 @@ func findWalkableNear(env *Environment, cx, cy, radius int) (int, int, bool) {
 
 // randomMapPosition 地图内随机可走落点（Delphi MapRandomMove 简化）。
 func randomMapPosition(env *Environment, tries int) (int, int) {
-	for i := 0; i < tries; i++ {
+	for range tries {
 		x := rand.Intn(env.Width)
 		y := rand.Intn(env.Height)
 		if env.CanWalk(x, y) {

@@ -44,21 +44,6 @@ type AuditIssue struct {
 // 登记原则: 只登记 "故意的", 每个条目必须写清原因。
 var auditWhitelist = map[string]string{}
 
-// imageRect 返回带图控件的默认绘制矩形与图片偏移。
-// BlitImage 语义 (uimanager.go): 画在 AbsX/AbsY, 取图片自身宽高,
-// 不叠加 HotX/HotY; 而部分自定义 OnDirectPaint (如 uistate.go) 会
-// 叠加 HotX/HotY — 两者同时返回供审计对照。
-func (c *UIControl) imageRect() (x, y, w, h, hotX, hotY int, ok bool) {
-	if c.WLib == nil {
-		return 0, 0, 0, 0, 0, 0, false
-	}
-	img := c.WLib.GetImage(c.FaceIndex)
-	if img == nil {
-		return 0, 0, 0, 0, 0, 0, false
-	}
-	return c.AbsX(), c.AbsY(), int(img.Width), int(img.Height), int(img.HotX), int(img.HotY), true
-}
-
 // Audit 遍历整棵控件树 (含 Modal, 不论可见性) 收集问题, error 优先排序。
 func (m *UIManager) Audit() []AuditIssue {
 	var issues []AuditIssue
@@ -78,7 +63,7 @@ func (m *UIManager) auditWalk(c *UIControl, issues *[]AuditIssue) {
 }
 
 func (m *UIManager) auditControl(c *UIControl, issues *[]AuditIssue) {
-	add := func(rule string, level AuditLevel, format string, args ...interface{}) {
+	add := func(rule string, level AuditLevel, format string, args ...any) {
 		path := c.DebugPath()
 		msg := fmt.Sprintf(format, args...)
 		if reason, ok := auditWhitelist[path+"|"+rule]; ok {

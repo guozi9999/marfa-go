@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -91,12 +92,7 @@ func (d *DialogBox) complete(mr ModalResult) {
 // Ok/Yes 时 Enter 确认; 有 Cancel 时 Esc 取消。
 func (d *DialogBox) handleKey(key int) bool {
 	has := func(mr ModalResult) bool {
-		for _, b := range d.buttons {
-			if b == mr {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(d.buttons, mr)
 	}
 	switch key {
 	case keyEnter, keyKPEnter:
@@ -179,11 +175,8 @@ func showDialog(scene *PlayScene, size int, msg string, buttons []ModalResult, i
 	layout := dialogButtonLayout[size]
 	ordered := make([]ModalResult, 0, len(buttons))
 	for _, mr := range dialogButtonOrder {
-		for _, b := range buttons {
-			if b == mr {
-				ordered = append(ordered, mr)
-				break
-			}
+		if slices.Contains(buttons, mr) {
+			ordered = append(ordered, mr)
 		}
 	}
 	lx, ly := layout.lx, layout.ly
@@ -225,11 +218,9 @@ func showDialog(scene *PlayScene, size int, msg string, buttons []ModalResult, i
 		edit.Ctrl.Top = win.Height/2 - edit.Ctrl.Height/2 - 10
 		edit.OnEnter = func(text string) { d.complete(MrOk) }
 		edit.OnEsc = func() {
-			for _, b := range d.buttons {
-				if b == MrCancel {
-					d.complete(MrCancel)
-					return
-				}
+			if slices.Contains(d.buttons, MrCancel) {
+				d.complete(MrCancel)
+				return
 			}
 		}
 		win.AddChild(edit.Ctrl)
@@ -306,7 +297,7 @@ func wrapDialogText(text *engine.TextRenderer, msg string, maxWidth int) []strin
 		measure = text.MeasureText
 	}
 	var out []string
-	for _, segment := range strings.Split(msg, "\\") {
+	for segment := range strings.SplitSeq(msg, "\\") {
 		start := 0
 		for offset := 0; offset < len(segment); {
 			_, size := utf8.DecodeRuneInString(segment[offset:])

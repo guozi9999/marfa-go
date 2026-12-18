@@ -9,10 +9,10 @@ const (
 
 // Camera2D 提供平移/缩放功能，左上角为原点（Y 轴向下）。
 type Camera2D struct {
-	X, Y   float64 // 世界坐标（视口左上角）
-	Zoom   float64
-	ViewW  int // 视口像素尺寸
-	ViewH  int
+	X, Y  float64 // 世界坐标（视口左上角）
+	Zoom  float64
+	ViewW int // 视口像素尺寸
+	ViewH int
 }
 
 // NewCamera 创建默认设置的相机。

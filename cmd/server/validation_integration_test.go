@@ -110,7 +110,7 @@ func realLogin(t *testing.T, ts *testServer, user, pass string) *mockClient {
 	t.Helper()
 	msg := protocol.MakeDefaultMsg(protocol.CMIDPassword, 0, 0, 0, 0)
 	var lastResp protocol.DefaultMessage
-	for attempt := 0; attempt < 5; attempt++ {
+	for range 5 {
 		c := newMockClient(t, ts.addr())
 		c.send(msg, user+"/"+pass)
 		resp, _ := c.recv()
@@ -197,7 +197,7 @@ func TestIntegrationReal_RegisterValidation(t *testing.T) {
 // 创建角色校验（CMNewChr）
 // ============================================================================
 
-func newChrMsg(name string) protocol.DefaultMessage {
+func newChrMsg(_ string) protocol.DefaultMessage {
 	return protocol.MakeDefaultMsg(protocol.CMNewChr, 0, 0, 0, 0)
 }
 
@@ -303,7 +303,7 @@ func TestIntegrationReal_NewChrStartingSupplies(t *testing.T) {
 				t.Fatal(err)
 			}
 			var swordID int32
-			for i := 0; i < 2; i++ {
+			for i := range 2 {
 				chr, err := ts.db.GetCharacterByName(accountID, name)
 				if err != nil {
 					t.Fatal(err)
@@ -427,7 +427,7 @@ func TestIntegrationReal_ChangePasswordValidation(t *testing.T) {
 	c.close()
 
 	// 旧密码错误 5 次 → 第 6 次锁定 Recog=-2（改密限流 5 秒/连接，须用新连接）
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		c = newMockClient(t, ts.addr())
 		c.send(msg, "chgpw1\twrongpw\tnewpass")
 		resp, _ = c.recv()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,22 +58,15 @@ func (ue *UserEngine) FindGuild(name string) *Guild {
 
 func (ue *UserEngine) PlayerGuild(name string) *Guild {
 	for _, g := range ue.Guilds {
-		for _, m := range g.Members {
-			if m == name {
-				return g
-			}
+		if slices.Contains(g.Members, name) {
+			return g
 		}
 	}
 	return nil
 }
 
 func (g *Guild) IsMember(name string) bool {
-	for _, m := range g.Members {
-		if m == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(g.Members, name)
 }
 
 func (g *Guild) IsWarGuild(name string) bool {
@@ -86,12 +80,7 @@ func (g *Guild) IsWarGuild(name string) bool {
 }
 
 func (g *Guild) IsAllyGuild(name string) bool {
-	for _, a := range g.AllyGuilds {
-		if a == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(g.AllyGuilds, name)
 }
 
 func (g *Guild) GetRank(name string) string {
@@ -279,7 +268,7 @@ func (p *PlayObject) HandleGuildUpdateRankInfo(msg SendMessage, server *netserve
 	if guild.Ranks == nil {
 		guild.Ranks = make(map[string]string)
 	}
-	for _, line := range strings.Split(msg.Msg, "\n") {
+	for line := range strings.SplitSeq(msg.Msg, "\n") {
 		parts := strings.SplitN(strings.TrimSpace(line), "/", 2)
 		if len(parts) == 2 && parts[0] != "" && guild.IsMember(parts[0]) {
 			oldRank := guild.Ranks[parts[0]]
@@ -536,15 +525,17 @@ func (p *PlayObject) HandleGuildUpdateNotice(msg SendMessage, server *netserver.
 }
 
 func (p *PlayObject) sendGuildMemberList(server *netserver.TCPServer, guild *Guild) {
-	memberStr := ""
+	var memberStr strings.Builder
 	for i, m := range guild.Members {
 		if i > 0 {
-			memberStr += "/"
+			memberStr.WriteString("/")
 		}
-		memberStr += m + "/" + guild.GetRank(m)
+		memberStr.WriteString(m)
+		memberStr.WriteByte('/')
+		memberStr.WriteString(guild.GetRank(m))
 	}
 	resp := protocol.MakeDefaultMsg(protocol.SMSendGuildMemberList, int32(len(guild.Members)), 0, 0, 0)
-	server.Send(p.Session.ID, resp, protocol.EncodeString(memberStr))
+	server.Send(p.Session.ID, resp, protocol.EncodeString(memberStr.String()))
 }
 
 func (p *PlayObject) HandleGuildWar(msg SendMessage, server *netserver.TCPServer) {

@@ -137,7 +137,7 @@ func TestDeathEffectFrameIndex(t *testing.T) {
 		t.Fatalf("动画起始 CurrentFrame = %d, want StartFrame %d", a.CurrentFrame, a.StartFrame)
 	}
 	// 模拟播到第 k 帧
-	for k := 0; k < 10; k++ {
+	for k := range 10 {
 		a.CurrentFrame = a.StartFrame + k
 		rel := a.CurrentFrame - a.StartFrame
 		idx := a.EffSpec.Base + effectDirOffset(a.EffSpec.DirMode, a.Dir, a.Fire16Dir) + rel
@@ -230,7 +230,7 @@ func TestProjectileSpawnFrames(t *testing.T) {
 
 	// 掷斧骷髅 rel=2
 	a := newMon(15, 21)
-	for k := 0; k < 2; k++ {
+	for k := range 2 {
 		a.CurrentFrame = a.StartFrame + k
 		a.effSpawned = false
 		a.PendingProjectile = nil
@@ -450,12 +450,12 @@ func TestMonEffectTableWilBounds(t *testing.T) {
 				continue
 			}
 			var f *wil.File
-			switch {
-			case l.Wil == WilDragon:
+			switch l.Wil {
+			case WilDragon:
 				f = dragon
-			case l.Wil == WilEffect:
+			case WilEffect:
 				f = effect
-			case l.Wil == WilMonSelf:
+			case WilMonSelf:
 				continue // 与身体同文件，帧段随本体模板已验证
 			default:
 				f = mons[l.Wil]

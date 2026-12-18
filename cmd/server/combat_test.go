@@ -109,7 +109,7 @@ func TestLuckFormula(t *testing.T) {
 
 	// Luck=9: Random(10-9)==0 → Random(1)==0 → always true → always max
 	p.Luck = 9
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		dmg := p.rollMeleePower(nil, protocol.CMHit)
 		if dmg != 20 {
 			t.Fatalf("luck=9: expected always 20, got %d", dmg)
@@ -119,7 +119,7 @@ func TestLuckFormula(t *testing.T) {
 	// Luck=0: normal random between 10-20
 	p.Luck = 0
 	seenMin, seenMax := false, false
-	for i := 0; i < 10000; i++ {
+	for range 10000 {
 		dmg := p.rollMeleePower(nil, protocol.CMHit)
 		if dmg < 10 || dmg > 20 {
 			t.Fatalf("luck=0: damage %d out of range [10,20]", dmg)
@@ -137,7 +137,7 @@ func TestLuckFormula(t *testing.T) {
 
 	// Luck=-9: Random(10-9)==0 → always min
 	p.Luck = -9
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		dmg := p.rollMeleePower(nil, protocol.CMHit)
 		if dmg != 10 {
 			t.Fatalf("luck=-9: expected always 10, got %d", dmg)
@@ -154,7 +154,7 @@ func TestHitMiss(t *testing.T) {
 
 	hits := 0
 	trials := 100000
-	for i := 0; i < trials; i++ {
+	for range trials {
 		if p.hitCheck(target) {
 			hits++
 		}
@@ -174,7 +174,7 @@ func TestHitMissAlwaysHit(t *testing.T) {
 	target := NewBaseObject("target", 2)
 	target.SpeedPoint = 10
 
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		if !p.hitCheck(target) {
 			t.Fatal("HitPoint=100 vs SpeedPoint=10 should always hit")
 		}
@@ -265,7 +265,7 @@ func TestGreenPoisonKill(t *testing.T) {
 }
 
 func TestAttackModePeace(t *testing.T) {
-	envir := &Environment{Width: 10, Height: 10, Cells: make([]MapCellInfo, 100), objIndex: make(map[int32]interface{})}
+	envir := &Environment{Width: 10, Height: 10, Cells: make([]MapCellInfo, 100), objIndex: make(map[int32]any)}
 
 	p := &PlayObject{BaseObject: NewBaseObject("player1", 1)}
 	p.AttackMode = AttackModePeace
@@ -576,7 +576,7 @@ func TestParalysisRingFormula(t *testing.T) {
 	// AntiPoison=0: 1/5 chance
 	trials := 100000
 	procs := 0
-	for i := 0; i < trials; i++ {
+	for range trials {
 		if rand.Intn(0+5) == 0 {
 			procs++
 		}
@@ -588,7 +588,7 @@ func TestParalysisRingFormula(t *testing.T) {
 
 	// AntiPoison=15: 1/20 chance
 	procs = 0
-	for i := 0; i < trials; i++ {
+	for range trials {
 		if rand.Intn(15+5) == 0 {
 			procs++
 		}
@@ -600,9 +600,7 @@ func TestParalysisRingFormula(t *testing.T) {
 }
 
 // Helper stubs for protocol constants in tests
-func protocol_CMHit() int      { return 3014 }
-func protocol_CMPowerHit() int { return 3018 }
-func protocol_CMHeavyHit() int { return 3015 }
+func protocol_CMHit() int { return 3014 }
 
 // TestMeleeSafeZone 验证安全区内的普通攻击与剑术命中仍会扣除怪物血量。
 func TestMeleeSafeZone(t *testing.T) {
@@ -634,7 +632,7 @@ func TestMeleeSafeZone(t *testing.T) {
 			p, server := newTestPlayer()
 			p.Engine = &UserEngine{Config: &ServerConfig{}}
 			p.envir = &Environment{Name: mapName, Width: 10, Height: 10,
-				Cells: make([]MapCellInfo, 100), objIndex: make(map[int32]interface{})}
+				Cells: make([]MapCellInfo, 100), objIndex: make(map[int32]any)}
 			p.envir.Flag.Safe = tc.wholeMap
 			p.AttackMode = AttackModeAll
 			p.longHitDisabled = tc.longHitDisabled
@@ -647,7 +645,7 @@ func TestMeleeSafeZone(t *testing.T) {
 			}
 
 			var base *BaseObject
-			var target interface{}
+			var target any
 			if tc.player {
 				tp, _ := newTestPlayer()
 				tp.ID = 2

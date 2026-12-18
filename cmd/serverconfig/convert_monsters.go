@@ -128,7 +128,7 @@ func convertMonGen(envirDir, outputDir string) error {
 	}
 
 	gens = append(gens, expansionConfig.Spawns...)
-	result := map[string]interface{}{
+	result := map[string]any{
 		"spawns": gens,
 	}
 
@@ -236,7 +236,7 @@ func convertMonItems(envirDir, outputDir string) error {
 			}
 		}
 
-		result := map[string]interface{}{
+		result := map[string]any{
 			"monster": monsterName,
 			"items":   items,
 		}

@@ -157,7 +157,7 @@ func convertMapInfo(envirDir, outputDir string) error {
 		maps = append(maps, entry.MapInfo)
 	}
 	routes = append(routes, expansionConfig.Routes...)
-	mapResult := map[string]interface{}{
+	mapResult := map[string]any{
 		"maps": maps,
 	}
 	mapJSON, err := MarshalJSONC(mapResult, mapInfoComments, false)
@@ -170,7 +170,7 @@ func convertMapInfo(envirDir, outputDir string) error {
 	}
 
 	// 传送路线 → maps/map_routes.jsonc（与 server MapManager.InitRoutes 约定一致）
-	routeResult := map[string]interface{}{
+	routeResult := map[string]any{
 		"routes": routes,
 	}
 	routeJSON, err := MarshalJSONC(routeResult, mapRouteComments, false)
@@ -223,7 +223,7 @@ func convertMiniMap(envirDir, outputDir string) error {
 			miniMaps = append(miniMaps, MiniMap{MapName: entry.Index, MiniMapID: entry.MiniMapID})
 		}
 	}
-	result := map[string]interface{}{
+	result := map[string]any{
 		"miniMaps": miniMaps,
 	}
 
@@ -264,7 +264,7 @@ func convertStartPoint(envirDir, outputDir string) error {
 		}
 	}
 
-	result := map[string]interface{}{
+	result := map[string]any{
 		"startPoints": startPoints,
 	}
 

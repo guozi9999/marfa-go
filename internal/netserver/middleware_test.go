@@ -11,7 +11,7 @@ func TestAllowMessageTokenBucket(t *testing.T) {
 	session := &Session{ID: 1}
 
 	// 突发容量内全部放行
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if !s.allowMessage(session) {
 			t.Fatalf("第 %d 条在突发容量内应放行", i+1)
 		}
@@ -30,7 +30,7 @@ func TestAllowMessageTokenBucket(t *testing.T) {
 func TestAllowMessageDisabled(t *testing.T) {
 	s := NewTCPServer(":0") // msgRate=0 默认不限流
 	session := &Session{ID: 1}
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		if !s.allowMessage(session) {
 			t.Fatal("未配置限流时应全部放行")
 		}

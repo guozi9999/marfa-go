@@ -183,10 +183,7 @@ func (p *PlayObject) cmdTestStatus(server *netserver.TCPServer, params []string)
 	if tickMs <= 0 {
 		tickMs = 100
 	}
-	ticks := int64(nTime) * 1000 / tickMs
-	if ticks > 32767 {
-		ticks = 32767
-	}
+	ticks := min(int64(nTime)*1000/tickMs, 32767)
 	p.StatusTimeArr[nType] = int16(ticks)
 	p.BroadcastStatus() // Delphi StatusChanged（ObjBase.pas:20139-20142）
 	p.sysMsgGreen(server, fmt.Sprintf("状态编号:%d 时间长度: %d 秒", nType, nTime))

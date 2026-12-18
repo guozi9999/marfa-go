@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -97,9 +98,7 @@ func LoadNpcScript(path string) (*NpcScript, error) {
 				}
 				label = label[:idx]
 			}
-			if strings.HasPrefix(label, "@") {
-				label = label[1:]
-			}
+			label = strings.TrimPrefix(label, "@")
 			currentLabel = label
 			currentSection = &ScriptSection{ExtJmp: extJmp}
 			script.Labels[currentLabel] = append(script.Labels[currentLabel], currentSection)
@@ -141,9 +140,7 @@ func LoadNpcScript(path string) (*NpcScript, error) {
 			continue
 		case strings.HasPrefix(upper, "#CALL"):
 			// #CALL [file] @label — 外部脚本包含 (Delphi LocalDB.pas:1714-1734)
-			if currentSection != nil {
-				processCallDirective(line, path, script, currentSection)
-			}
+			processCallDirective(line, path, script, currentSection)
 			continue
 		}
 
@@ -161,6 +158,9 @@ func LoadNpcScript(path string) (*NpcScript, error) {
 		default:
 			currentSection.SayText = append(currentSection.SayText, line)
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
 	}
 
 	return script, nil
@@ -216,8 +216,8 @@ func loadCallSection(path, label string) ([]string, error) {
 		line := strings.TrimSpace(scanner.Text())
 		if !found {
 			// 查找 [@label] 或 [label]
-			if strings.HasPrefix(line, "[") {
-				l := strings.TrimSuffix(strings.TrimPrefix(line, "["), "]")
+			if after, ok := strings.CutPrefix(line, "["); ok {
+				l := strings.TrimSuffix(after, "]")
 				if idx := strings.IndexByte(l, ' '); idx > 0 {
 					l = l[:idx]
 				}
@@ -232,6 +232,9 @@ func loadCallSection(path, label string) ([]string, error) {
 			break
 		}
 		lines = append(lines, line)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
 	}
 	if !found {
 		return nil, os.ErrNotExist
@@ -248,20 +251,20 @@ func parseCallLines(lines []string) *ScriptSection {
 			continue
 		}
 		upper := strings.ToUpper(line)
-		switch {
-		case upper == "#IF":
+		switch upper {
+		case "#IF":
 			mode = "IF"
 			continue
-		case upper == "#ACT":
+		case "#ACT":
 			mode = "ACT"
 			continue
-		case upper == "#SAY":
+		case "#SAY":
 			mode = "SAY"
 			continue
-		case upper == "#ELSESAY" || upper == "#ELSE":
+		case "#ELSESAY", "#ELSE":
 			mode = "ELSESAY"
 			continue
-		case upper == "#ELSEACT" || upper == "#ELACT":
+		case "#ELSEACT", "#ELACT":
 			mode = "ELSEACT"
 			continue
 		}
@@ -302,8 +305,8 @@ func parseMerchantHeader(line string, script *NpcScript) {
 
 	if strings.HasPrefix(line, "(") && strings.HasSuffix(line, ")") {
 		inner := line[1 : len(line)-1]
-		caps := strings.Fields(inner)
-		for _, cap := range caps {
+		caps := strings.FieldsSeq(inner)
+		for cap := range caps {
 			cap = strings.ToLower(strings.TrimPrefix(cap, "@"))
 			script.Capabilities[cap] = true
 		}
@@ -393,7 +396,7 @@ func (s *NpcScript) sendMerchantSay(text string, p *PlayObject, npc *NpcObject, 
 // Delphi: ObjBase.pas:25372-25399 GetScriptLabel。
 func extractDialogLabels(text string) []string {
 	var labels []string
-	for _, line := range strings.Split(text, "\\") {
+	for line := range strings.SplitSeq(text, "\\") {
 		rest := line
 		for {
 			lt := strings.IndexByte(rest, '<')
@@ -411,8 +414,8 @@ func extractDialogLabels(text string) []string {
 			if tag == "" || tag == "C" || tag == "/C" {
 				continue
 			}
-			if slash := strings.IndexByte(tag, '/'); slash >= 0 {
-				labels = append(labels, strings.TrimPrefix(tag[slash+1:], "@"))
+			if _, after, ok := strings.Cut(tag, "/"); ok {
+				labels = append(labels, strings.TrimPrefix(after, "@"))
 			}
 		}
 	}
@@ -1741,7 +1744,7 @@ func (s *NpcScript) execOneAction(act string, p *PlayObject, npc *NpcObject, ser
 		questSetBit(&p.QuestUnit, idx)
 	case "MAPTING":
 		if p.envir != nil {
-			for i := 0; i < 20; i++ {
+			for range 20 {
 				nx := p.CurrX + rand.Intn(21) - 10
 				ny := p.CurrY + rand.Intn(21) - 10
 				if p.envir.CanWalk(nx, ny) {
@@ -2135,7 +2138,7 @@ func (p *PlayObject) getEquipWeight(slot int) int {
 
 func (p *PlayObject) getTotalEquipWeight() int {
 	total := 0
-	for i := 0; i < len(p.UseItems); i++ {
+	for i := range len(p.UseItems) {
 		total += p.getEquipWeight(i)
 	}
 	return total
@@ -2464,7 +2467,7 @@ func (p *PlayObject) getFacingPlayer() *PlayObject {
 	return nil
 }
 
-func (p *PlayObject) summonPlayerTo(target *PlayObject, server *netserver.TCPServer) {
+func (p *PlayObject) summonPlayerTo(target *PlayObject, _ *netserver.TCPServer) {
 	if p.envir == nil || target.envir == nil {
 		return
 	}
@@ -2486,10 +2489,8 @@ func (p *PlayObject) addNameList(listName, name string) {
 	if p.nameLists == nil {
 		p.nameLists = make(map[string][]string)
 	}
-	for _, n := range p.nameLists[listName] {
-		if n == name {
-			return
-		}
+	if slices.Contains(p.nameLists[listName], name) {
+		return
 	}
 	p.nameLists[listName] = append(p.nameLists[listName], name)
 }
@@ -2505,12 +2506,7 @@ func (p *PlayObject) delNameList(listName, name string) {
 }
 
 func (p *PlayObject) inNameList(listName, name string) bool {
-	for _, n := range p.nameLists[listName] {
-		if n == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(p.nameLists[listName], name)
 }
 
 func (p *PlayObject) clearNameList(listName string) {
@@ -2530,9 +2526,10 @@ func (p *PlayObject) exchangeMap(server *netserver.TCPServer, map1, map2 string)
 		if pl.Ghost || pl.Death {
 			continue
 		}
-		if pl.MapName == map1 {
+		switch pl.MapName {
+		case map1:
 			pl.EnterAnotherMap(server, env2, pl.CurrX, pl.CurrY)
-		} else if pl.MapName == map2 {
+		case map2:
 			pl.EnterAnotherMap(server, env1, pl.CurrX, pl.CurrY)
 		}
 	}

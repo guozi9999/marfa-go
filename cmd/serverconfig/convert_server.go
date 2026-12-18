@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 )
 
@@ -880,9 +881,7 @@ func getINIInt(ini map[string]map[string]string, section, key string, defaultVal
 func getINISection(ini map[string]map[string]string, section string) map[string]string {
 	if sec, ok := ini[section]; ok {
 		result := make(map[string]string)
-		for k, v := range sec {
-			result[k] = v
-		}
+		maps.Copy(result, sec)
 		return result
 	}
 	return make(map[string]string)

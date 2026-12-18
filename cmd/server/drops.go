@@ -126,10 +126,7 @@ func (m *MonsterObject) DropLootWithTable(envir *Environment, nextItemID *int32,
 	addGold := func(totalGold int) {
 		// 分堆（Delphi: ScatterGolds, ObjBase.pas:20655）
 		for totalGold > 0 && len(dropped) < cfg.GetMaxGoldPiles() {
-			pile := totalGold
-			if pile > cfg.GetMaxGoldPerPile() {
-				pile = cfg.GetMaxGoldPerPile()
-			}
+			pile := min(totalGold, cfg.GetMaxGoldPerPile())
 			totalGold -= pile
 			x, y := getDropPosition(envir, m.CurrX, m.CurrY, 3)
 			item := &GroundItem{

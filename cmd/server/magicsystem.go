@@ -511,7 +511,7 @@ func (p *PlayObject) castWarriorSpell(server *netserver.TCPServer, magID, power,
 			break
 		}
 		// 检测路径上的目标（1-3格）
-		var target interface{}
+		var target any
 		var targetDist int
 		rushDist := 0
 		for dist := 1; dist <= 3; dist++ {
@@ -774,10 +774,7 @@ func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx
 		}
 	case 22:
 		fireDuration := p.Engine.Config.GetFireWallDuration()
-		perTick := power / int(fireDuration/100)
-		if perTick < 1 {
-			perTick = 1
-		}
+		perTick := max(power/int(fireDuration/100), 1)
 		for dy := -1; dy <= 1; dy++ {
 			for dx := -1; dx <= 1; dx++ {
 				p.envir.AddFireEvent(server, tx+dx, ty+dy, perTick, fireDuration, p.ID)
@@ -1341,10 +1338,7 @@ func (p *PlayObject) encodeMyMagicBody(magics []*PlayerMagic) string {
 				name = def.MagName
 			}
 		}
-		lv := pm.Level
-		if lv > 3 {
-			lv = 3
-		}
+		lv := min(pm.Level, 3)
 		// MagID u16, Level u8, Key u8, IconIdx u16, CurTrain u16, MaxTrain u16。
 		entry := make([]byte, 10)
 		binary.LittleEndian.PutUint16(entry[0:2], uint16(pm.MagID))

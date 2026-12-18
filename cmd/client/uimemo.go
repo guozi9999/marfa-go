@@ -116,10 +116,7 @@ func (m *MemoBox) clampX() {
 
 // keepVisible 滚动以保证光标所在行可见.
 func (m *MemoBox) keepVisible() {
-	vis := m.Ctrl.Height / m.lineH
-	if vis < 1 {
-		vis = 1
-	}
+	vis := max(m.Ctrl.Height/m.lineH, 1)
 	if m.curY < m.scroll {
 		m.scroll = m.curY
 	}

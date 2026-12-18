@@ -163,7 +163,7 @@ func Load(wilPath string) (*File, error) {
 		f.Close()
 		return nil, fmt.Errorf("read palette: %w", err)
 	}
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		off := i * 4
 		wf.Palette[i] = color.RGBA{
 			R: palData[off+2],
@@ -338,9 +338,9 @@ func (wf *File) decodeImage(idx int) *Image {
 			log.Logf(log.LevelWarn, "WIL", "image %d: read %d bytes failed: %v", idx, len(raw), err)
 			return &Image{}
 		}
-		for y := 0; y < h; y++ {
+		for y := range h {
 			rowOff := y * rowBytes
-			for x := 0; x < w; x++ {
+			for x := range w {
 				v := uint16(raw[rowOff+x*2]) | uint16(raw[rowOff+x*2+1])<<8
 				off := (y*w + x) * 4
 				if v == 0 {
@@ -365,9 +365,9 @@ func (wf *File) decodeImage(idx int) *Image {
 			log.Logf(log.LevelWarn, "WIL", "image %d: read %d bytes failed: %v", idx, len(raw), err)
 			return &Image{}
 		}
-		for y := 0; y < h; y++ {
+		for y := range h {
 			rowOff := y * rowBytes
-			for x := 0; x < w; x++ {
+			for x := range w {
 				pidx := raw[rowOff+x]
 				off := (y*w + x) * 4
 				c := wf.Palette[pidx]

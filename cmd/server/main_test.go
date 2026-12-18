@@ -278,8 +278,8 @@ func newTestServer(t *testing.T) *testServer {
 				sendCharacterList(ts.server, session, db)
 			case protocol.CMSelChr:
 				charName := body
-				if idx := strings.Index(body, "/"); idx >= 0 {
-					charName = body[idx+1:]
+				if _, after, ok := strings.Cut(body, "/"); ok {
+					charName = after
 				}
 				charData, err := db.GetCharacterByName(session.CharacterID, charName)
 				if err != nil {

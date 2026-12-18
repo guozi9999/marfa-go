@@ -189,7 +189,7 @@ func (w *jsoncWriter) writeSlice(v reflect.Value, path string, depth int, active
 	w.sb.WriteString("[\n")
 	indent := strings.Repeat("  ", depth+1)
 	elemPath := path + "[]"
-	for i := 0; i < n; i++ {
+	for i := range n {
 		elemActive := active && (i == 0 || w.commentAll)
 		above := placementOf(v.Index(i)) == placeAbove
 		if elemActive && above {
@@ -217,7 +217,7 @@ func (w *jsoncWriter) writeAboveComment(path, indent string) {
 	if c == "" {
 		return
 	}
-	for _, line := range strings.Split(c, "\n") {
+	for line := range strings.SplitSeq(c, "\n") {
 		w.sb.WriteString(indent)
 		w.sb.WriteString("// ")
 		w.sb.WriteString(line)
@@ -256,7 +256,7 @@ func placementOf(v reflect.Value) bool {
 
 // unwrap 解引用指针/接口；nil 返回无效 Value（序列化为 null）。
 func unwrap(v reflect.Value) reflect.Value {
-	for v.IsValid() && (v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface) {
+	for v.IsValid() && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
 		if v.IsNil() {
 			return reflect.Value{}
 		}
@@ -292,7 +292,7 @@ func isEmptyValue(v reflect.Value) bool {
 		return v.Uint() == 0
 	case reflect.Float32, reflect.Float64:
 		return v.Float() == 0
-	case reflect.Interface, reflect.Ptr:
+	case reflect.Interface, reflect.Pointer:
 		return v.IsNil()
 	}
 	return false

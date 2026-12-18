@@ -205,7 +205,7 @@ func (s *PlayScene) buildHUD() {
 
 	// 腰带: 6 个隐形命中格, 物品图标居中 (FState:1245-1273,
 	// 3836-3920).
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		slot := i
 		btn := NewUIControl("DBelt", KindButton)
 		btn.Left, btn.Top = beltLefts[slot], 59
@@ -249,7 +249,7 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 	barH := float32(ScreenHeight - barY)
 	if prg != nil {
 		img := prg.GetImage(ImgBottomBar)
-		tex := prg != nil && img != nil && img.RGBA != nil
+		tex := img != nil && img.RGBA != nil
 		if debugRenderFrame <= 2 {
 			log.Logf(log.LevelInfo, "UI", "paintBottomBar: barY=%d barH=%.0f img=%v rgba=%v tex=%v", barY, barH, img != nil, img != nil && img.RGBA != nil, tex)
 		}
@@ -391,14 +391,8 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 
 		// 聊天板: 9 行 × 12px (FState:3692-3706).
 		total := len(s.chatMessages)
-		end := total - s.chatScroll
-		if end > total {
-			end = total
-		}
-		start := end - ViewChatLine
-		if start < 0 {
-			start = 0
-		}
+		end := min(total-s.chatScroll, total)
+		start := max(end-ViewChatLine, 0)
 		for i, row := start, 0; i < end; i, row = i+1, row+1 {
 			msg := s.chatMessages[i]
 			lw := s.text.MeasureText(msg.Text)
@@ -556,10 +550,7 @@ func (s *PlayScene) bottomMouseDown(x, y int) {
 	row := (absY - chatBoardTop) / chatLineH
 	total := len(s.chatMessages)
 	end := total - s.chatScroll
-	start := end - ViewChatLine
-	if start < 0 {
-		start = 0
-	}
+	start := max(end-ViewChatLine, 0)
 	idx := start + row
 	if idx < 0 || idx >= total {
 		return

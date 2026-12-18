@@ -2,6 +2,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -127,11 +128,11 @@ type BaseObject struct {
 
 	// outer 指向具体外层对象（*MonsterObject/*PlayObject/*NpcObject）。
 	// 地图格子必须存具体类型，否则 objectBase 匹配/类型断言全部失效。
-	outer interface{}
+	outer any
 }
 
 // self 返回存入地图格子的对象：优先具体外层对象，回退裸 BaseObject。
-func (o *BaseObject) self() interface{} {
+func (o *BaseObject) self() any {
 	if o.outer != nil {
 		return o.outer
 	}
@@ -243,13 +244,7 @@ func (o *BaseObject) ClearQueuedMsgs(idents ...int) {
 	defer o.msgMu.Unlock()
 	keep := o.msgList[:0]
 	for _, m := range o.msgList {
-		drop := false
-		for _, id := range idents {
-			if m.Ident == id {
-				drop = true
-				break
-			}
-		}
+		drop := slices.Contains(idents, m.Ident)
 		if !drop {
 			keep = append(keep, m)
 		}

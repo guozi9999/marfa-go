@@ -47,7 +47,7 @@ func (s *PlayScene) parseNpcDialog(body string) {
 	if s.text != nil {
 		measure = s.text.MeasureText
 	}
-	for _, line := range strings.Split(body, "\\") {
+	for line := range strings.SplitSeq(body, "\\") {
 		var segs []npcSegment
 		centered := false
 		rest := line
@@ -83,8 +83,8 @@ func (s *PlayScene) parseNpcDialog(body string) {
 			}
 			// <显示文本/链接值>
 			display, link := tag, ""
-			if slash := strings.IndexByte(tag, '/'); slash >= 0 {
-				display, link = tag[:slash], tag[slash+1:]
+			if before, after, ok := strings.Cut(tag, "/"); ok {
+				display, link = before, after
 			}
 			segs = append(segs, npcSegment{text: display, tag: link})
 		}
@@ -442,10 +442,7 @@ func (s *PlayScene) paintNpcDialog(c *UIControl, proj [16]float32) {
 			for _, seg := range segs {
 				totalW += s.text.MeasureText(seg.text)
 			}
-			x = (c.Width - totalW) / 2
-			if x < npcTextX {
-				x = npcTextX
-			}
+			x = max((c.Width-totalW)/2, npcTextX)
 		}
 		for _, seg := range segs {
 			w := s.text.MeasureText(seg.text)
@@ -605,11 +602,8 @@ func (s *PlayScene) paintShopMenu(c *UIControl, proj [16]float32) {
 		s.text.DrawText("耐久", float32(ax+gradeColX), float32(ay+10), 1, 1, 1, 1, proj)
 	}
 	goods := s.State.ShopGoods
-	rows := len(goods) - s.menuTop
-	if rows > menuMaxRows {
-		rows = menuMaxRows
-	}
-	for m := 0; m < rows; m++ {
+	rows := min(len(goods)-s.menuTop, menuMaxRows)
+	for m := range rows {
 		idx := s.menuTop + m
 		g := goods[idx]
 		y := ay + menuRowY + m*menuRowH

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -140,9 +141,9 @@ func parseMapFlag(props []string) MapFlag {
 	f.MusicID = -1
 	for _, tok := range props {
 		name, arg := tok, ""
-		if i := strings.IndexByte(tok, '('); i >= 0 {
-			name = tok[:i]
-			arg = strings.TrimSuffix(tok[i+1:], ")")
+		if before, after, ok := strings.Cut(tok, "("); ok {
+			name = before
+			arg = strings.TrimSuffix(after, ")")
 		}
 		switch strings.ToUpper(name) {
 		case "SAFE":
@@ -198,8 +199,8 @@ func parseMapFlag(props []string) MapFlag {
 
 // parsePair 解析 "point/time" 形式（Delphi DECHP/INCHP 参数，LocalDB.pas:678-684）。
 func parsePair(s string) (int, int) {
-	if i := strings.IndexByte(s, '/'); i >= 0 {
-		return atoiOr(s[:i], -1), atoiOr(s[i+1:], -1)
+	if before, after, ok := strings.Cut(s, "/"); ok {
+		return atoiOr(before, -1), atoiOr(after, -1)
 	}
 	return -1, atoiOr(s, -1)
 }
@@ -244,8 +245,7 @@ func (m *MapManager) AddRoute(srcMap string, srcX, srcY int, dstMap string, dstX
 
 // FindRoute 查找指定位置的传送路线。同一坐标按原版规则使用最后配置的路线。
 func (m *MapManager) FindRoute(mapName string, x, y int) *MapRoute {
-	for i := len(m.routes) - 1; i >= 0; i-- {
-		r := m.routes[i]
+	for _, r := range slices.Backward(m.routes) {
 		if strings.EqualFold(r.SrcMap, mapName) && r.SrcX == x && r.SrcY == y {
 			return &r
 		}

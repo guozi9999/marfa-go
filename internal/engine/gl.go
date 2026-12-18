@@ -4,6 +4,7 @@ package engine
 import (
 	"fmt"
 	"image"
+	"strings"
 	"unsafe"
 
 	"github.com/go-gl/gl/v3.3-core/gl"
@@ -102,22 +103,22 @@ func (s *GLState) UploadTexture(img *image.RGBA) uint32 {
 		// 采样首行和末行的 alpha 值
 		iw := img.Bounds().Dx()
 		ih := img.Bounds().Dy()
-		firstAlphas := ""
+		var firstAlphas strings.Builder
 		for x := 0; x < iw && x < 8; x++ {
 			off := x * 4
-			firstAlphas += fmt.Sprintf("%d ", img.Pix[off+3])
+			fmt.Fprintf(&firstAlphas, "%d ", img.Pix[off+3])
 		}
-		lastAlphas := ""
+		var lastAlphas strings.Builder
 		if ih > 0 {
 			lastRow := (ih - 1) * iw * 4
 			for x := 0; x < iw && x < 8; x++ {
 				off := lastRow + x*4
-				lastAlphas += fmt.Sprintf("%d ", img.Pix[off+3])
+				fmt.Fprintf(&lastAlphas, "%d ", img.Pix[off+3])
 			}
 		}
 		stride := img.Stride
 		log.Logf(log.LevelInfo, "GL", "UploadTexture #%d tex=%d %dx%d stride=%d pixLen=%d firstRow_A=[%s] lastRow_A=[%s]",
-			uploadCount, tex, w, h, stride, len(img.Pix), firstAlphas, lastAlphas)
+			uploadCount, tex, w, h, stride, len(img.Pix), firstAlphas.String(), lastAlphas.String())
 	}
 	return tex
 }

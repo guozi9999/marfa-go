@@ -245,10 +245,7 @@ func (r *GLRenderer) drawFront(info *mapformat.CellInfo, x, y int, proj [16]floa
 	// 动画
 	ani := int(info.FrontAniFrame & 0x7F)
 	if ani > 0 {
-		tick := int(info.FrontAniTick)
-		if tick < 1 {
-			tick = 1
-		}
+		tick := max(int(info.FrontAniTick), 1)
 		cycleLen := ani + ani*tick
 		if cycleLen > 0 {
 			frame := (r.animCounter % cycleLen) / (1 + tick)
@@ -294,7 +291,7 @@ func (r *GLRenderer) drawFront(info *mapformat.CellInfo, x, y int, proj [16]floa
 
 // drawGrid 用批量线段绘制渲染格子网格叠加层。
 // 对应 C++ MapRenderer::RenderGrid。
-func (r *GLRenderer) drawGrid(cam *Camera2D, startX, startY, endX, endY int, proj [16]float32) {
+func (r *GLRenderer) drawGrid(_ *Camera2D, startX, startY, endX, endY int, proj [16]float32) {
 	gl.UseProgram(r.glState.GridShader.ID)
 	gl.UniformMatrix4fv(r.glState.GridShader.ProjLoc, 1, false, &proj[0])
 	gl.Uniform4f(r.glState.GridShader.ColorLoc, 0.5, 0.5, 0.5, 0.3)
@@ -332,7 +329,7 @@ func (r *GLRenderer) drawGrid(cam *Camera2D, startX, startY, endX, endY int, pro
 
 // drawMapBorder 在地图边界绘制蓝色矩形。
 // 对应 C++ MapRenderer::RenderMapBorder。
-func (r *GLRenderer) drawMapBorder(cam *Camera2D, m *mapformat.MapData, proj [16]float32) {
+func (r *GLRenderer) drawMapBorder(_ *Camera2D, m *mapformat.MapData, proj [16]float32) {
 	mapW := float32(m.Width * TileWidth)
 	mapH := float32(m.Height * TileHeight)
 

@@ -20,12 +20,12 @@ func TestDropItemConsecutive(t *testing.T) {
 	p.CurrX, p.CurrY = 20, 20
 
 	const n = 3
-	for i := 0; i < n; i++ {
+	for i := range n {
 		p.ItemList = append(p.ItemList, &protocol.UserItem{MakeIndex: int32(100 + i), WIndex: 1})
 	}
 
 	server := &netserver.TCPServer{}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		before := len(env.GroundItems)
 		p.HandleDropItem(SendMessage{Ident: int(protocol.CMDropItem), Param1: 100 + i}, server)
 		if len(env.GroundItems) != before+1 {

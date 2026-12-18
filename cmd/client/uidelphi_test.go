@@ -136,7 +136,7 @@ func parseDelphiDlgConf(src string) (map[string]delphiDlgEntry, error) {
 func parseDelphiFields(name, body string) (delphiDlgEntry, error) {
 	var e delphiDlgEntry
 	n := 0
-	for _, field := range strings.Split(body, ";") {
+	for field := range strings.SplitSeq(body, ";") {
 		field = strings.TrimSpace(field)
 		if field == "" {
 			continue
@@ -175,7 +175,7 @@ func parseDelphiFields(name, body string) (delphiDlgEntry, error) {
 // stripDelphiComments 去掉 // 行注释与 {..} 块注释 (后者可跨行)。
 func stripDelphiComments(src string) string {
 	var lines []string
-	for _, ln := range strings.Split(src, "\n") {
+	for ln := range strings.SplitSeq(src, "\n") {
 		if i := strings.Index(ln, "//"); i >= 0 {
 			ln = ln[:i]
 		}
@@ -360,7 +360,7 @@ func TestDelphiExprEval(t *testing.T) {
 		{"0", 0},
 		{"219 + 30", 249},
 		{"219 + 30*2", 279},
-		{"SCREENWIDTH div 2 + (SCREENWIDTH div 2 - (400 - 353))", 753},  // DBotMemo
+		{"SCREENWIDTH div 2 + (SCREENWIDTH div 2 - (400 - 353))", 753},      // DBotMemo
 		{"SCREENWIDTH div 2 + (SCREENWIDTH div 2 - (400 - 160)) - 30", 530}, // DBotLogout
 	}
 	for _, tc := range cases {

@@ -50,10 +50,7 @@ func snapCheck(t *testing.T, name, got string) {
 	}
 	wl := strings.Split(string(want), "\n")
 	gl := strings.Split(got, "\n")
-	n := len(wl)
-	if len(gl) > n {
-		n = len(gl)
-	}
+	n := max(len(gl), len(wl))
 	var sb strings.Builder
 	shown := 0
 	for i := 0; i < n && shown < 20; i++ {

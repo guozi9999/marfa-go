@@ -50,7 +50,7 @@ func (ls *LightingSystem) load(dataDir string) {
 		ls.fogs[i] = &FogTexture{Width: w, Height: h}
 
 		rgba := make([]byte, expected*4)
-		for j := 0; j < expected; j++ {
+		for j := range expected {
 			rgba[j*4+0] = 255
 			rgba[j*4+1] = 255
 			rgba[j*4+2] = 255
@@ -87,13 +87,7 @@ func (ls *LightingSystem) Render(proj [16]float32, camX, camY float64, viewW, vi
 	if len(lightSources) > 0 {
 		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
 		for _, src := range lightSources {
-			level := src.Level
-			if level < 0 {
-				level = 0
-			}
-			if level > 5 {
-				level = 5
-			}
+			level := min(max(src.Level, 0), 5)
 			tex := ls.fogTexID[level]
 			if tex == 0 || ls.fogs[level] == nil {
 				continue

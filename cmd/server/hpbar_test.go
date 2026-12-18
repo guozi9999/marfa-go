@@ -152,7 +152,7 @@ func TestGetRPow(t *testing.T) {
 		t.Errorf("getRPow(35) = %d, want 35", got)
 	}
 	// 打包 [10, 20] → 结果在区间内
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		got := getRPow(10 | 20<<16)
 		if got < 10 || got > 20 {
 			t.Fatalf("getRPow([10,20]) = %d, 超出区间", got)

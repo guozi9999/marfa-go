@@ -80,7 +80,7 @@ func (p *PlayObject) cmdSuperMake(server *netserver.TCPServer, params []string) 
 	// 完整属性串：wIndex-MakeIndex Dura/DuraMax bt0/bt1/.../bt13
 	//（ObjBase.pas:14929-14944，蓝字 c_Blue）。
 	bts := make([]string, 0, 14)
-	for i := 0; i < 14; i++ {
+	for i := range 14 {
 		bts = append(bts, strconv.Itoa(int(item.BtValue[i])))
 	}
 	sShowMsg := fmt.Sprintf("%d-%d %d/%d %s",

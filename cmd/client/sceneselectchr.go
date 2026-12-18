@@ -152,7 +152,7 @@ func (s *SelectChrScene) buildUI() {
 	// Root 绘制所有非交互游戏画面：背景、角色立绘、动画、文字。
 	s.ui.Root.OnDirectPaint = func(c *UIControl, proj [16]float32) {
 		s.paintBackground(proj)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			s.paintCharSlot(proj, i)
 		}
 		s.paintInfoText(proj)
@@ -198,7 +198,7 @@ func (s *SelectChrScene) buildUI() {
 
 	// 按下贴图对齐 Prguse[73] 的按钮外沿，选中贴图对齐内侧高光。
 	jobLefts := [3]int{47, 92, 137}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		idx := i
 		jb := NewUIControl(fmt.Sprintf("BtnJob%d", i), KindButton)
 		if prg != nil {
@@ -226,7 +226,7 @@ func (s *SelectChrScene) buildUI() {
 
 	sexLefts := [2]int{92, 137}
 	sexHi := [2]int{ImgGenderHiM, ImgGenderHiF}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		idx := i
 		sb := NewUIControl(fmt.Sprintf("BtnSex%d", i), KindButton)
 		if prg != nil {
@@ -359,7 +359,7 @@ func (s *SelectChrScene) syncUI() {
 
 func (s *SelectChrScene) Update(dt float64) {
 	now := time.Now()
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		ch := &s.Characters[i]
 		if !ch.Valid {
 			continue
@@ -574,7 +574,7 @@ func (s *SelectChrScene) paintInfoText(proj [16]float32) {
 		{665, 492, 669, 523, 665, 553},
 	}
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		ch := s.Characters[i]
 		if !ch.Valid {
 			continue
@@ -750,7 +750,7 @@ func (s *SelectChrScene) selectChar(idx int) {
 
 func (s *SelectChrScene) startCreate() {
 	emptyIdx := -1
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if !s.Characters[i].Valid {
 			emptyIdx = i
 			break

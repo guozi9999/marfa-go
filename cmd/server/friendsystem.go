@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/pyq0109/mirgo/internal/log"
@@ -19,11 +20,9 @@ func (p *PlayObject) HandleAddFriend(msg SendMessage, server *netserver.TCPServe
 		p.sendAddFriendFail(server)
 		return
 	}
-	for _, f := range p.Friends {
-		if f == targetName {
-			p.sendAddFriendFail(server)
-			return
-		}
+	if slices.Contains(p.Friends, targetName) {
+		p.sendAddFriendFail(server)
+		return
 	}
 	p.Friends = append(p.Friends, targetName)
 	p.sendAddFriendOK(server, targetName)

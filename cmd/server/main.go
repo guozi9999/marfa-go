@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -940,7 +939,7 @@ func handleConnectedMessage(server *netserver.TCPServer, session *netserver.Sess
 }
 
 // handleAuthenticatedMessage 处理 Authenticated 状态（选角）的消息。
-func handleAuthenticatedMessage(server *netserver.TCPServer, session *netserver.Session, msg protocol.DefaultMessage, body, rawBody string, config *ServerConfig, db *storage.Database, userEngine *UserEngine, mapMgr *MapManager) {
+func handleAuthenticatedMessage(server *netserver.TCPServer, session *netserver.Session, msg protocol.DefaultMessage, body, rawBody string, config *ServerConfig, db *storage.Database, userEngine *UserEngine, _ *MapManager) {
 	switch msg.Ident {
 	case protocol.CMSelectServer:
 		log.Logf(log.LevelInfo, "Server", "[CMSelectServer] body=%q", body)
@@ -1134,8 +1133,8 @@ func handleAuthenticatedMessage(server *netserver.TCPServer, session *netserver.
 		// Fix 4: 从 body 解析角色名，而非 msg.Recog
 		// 客户端发送: "loginID/charName"
 		charName := body
-		if idx := strings.Index(body, "/"); idx >= 0 {
-			charName = body[idx+1:]
+		if _, after, ok := strings.Cut(body, "/"); ok {
+			charName = after
 		}
 		log.Logf(log.LevelInfo, "Server", "[CMSelChr] body=%q character=%q account ID=%d", body, charName, session.AccountID)
 
@@ -1359,13 +1358,13 @@ func sendCharacterList(server *netserver.TCPServer, session *netserver.Session, 
 		}
 		sb.WriteString(c.Name)
 		sb.WriteByte('/')
-		sb.WriteString(fmt.Sprintf("%d", c.Job))
+		fmt.Fprintf(&sb, "%d", c.Job)
 		sb.WriteByte('/')
-		sb.WriteString(fmt.Sprintf("%d", c.Hair))
+		fmt.Fprintf(&sb, "%d", c.Hair)
 		sb.WriteByte('/')
-		sb.WriteString(fmt.Sprintf("%d", c.Level))
+		fmt.Fprintf(&sb, "%d", c.Level)
 		sb.WriteByte('/')
-		sb.WriteString(fmt.Sprintf("%d", c.Sex))
+		fmt.Fprintf(&sb, "%d", c.Sex)
 	}
 
 	// msg.Param = 角色数量
@@ -1546,7 +1545,7 @@ func savePlayerItems(db *storage.Database, player *PlayObject) {
 	}
 
 	equip := make([]*savedUserItem, 13)
-	for i := 0; i < 13; i++ {
+	for i := range 13 {
 		if player.UseItems[i] != nil {
 			equip[i] = &savedUserItem{
 				MakeIndex: player.UseItems[i].MakeIndex,
@@ -1695,22 +1694,4 @@ func sendNeedUpdateAccount(server *netserver.TCPServer, session *netserver.Sessi
 	resp := protocol.MakeDefaultMsg(protocol.SMNeedUpdateAccount, 0, 0, 0, 0)
 	server.Send(session.ID, resp, protocol.EncodeBuffer(ue.Bytes()))
 	log.Logf(log.LevelInfo, "Server", "[SMNeedUpdateAccount] sent to session %d (account %s)", session.ID, username)
-}
-
-// encodeCharacterInfo 编码角色信息用于网络传输。
-func encodeCharacterInfo(c storage.CharacterInfo) []byte {
-	buf := make([]byte, 24) // name(20) + job(1) + hair(1) + level(1) + sex(1)
-	copy(buf[:20], c.Name)
-	buf[20] = byte(c.Job)
-	buf[21] = 0 // 发型
-	buf[22] = byte(c.Level)
-	buf[23] = byte(c.Sex)
-	return buf
-}
-
-// encodeUint16 将 uint16 编码为字节（小端序）。
-func encodeUint16(v uint16) []byte {
-	buf := make([]byte, 2)
-	binary.LittleEndian.PutUint16(buf, v)
-	return buf
 }

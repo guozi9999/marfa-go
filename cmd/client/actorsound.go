@@ -43,9 +43,10 @@ func (a *Actor) initSoundDefaults() {
 
 // SetSound 按当前动作和角色属性计算声音字段（Delphi Actor.pas:2129-2332）。
 func (a *Actor) SetSound(mapData *mapformat.MapData) {
-	if a.Type == ActorHuman {
+	switch a.Type {
+	case ActorHuman:
 		a.setSoundHuman(mapData)
-	} else if a.Type == ActorMonster {
+	case ActorMonster:
 		a.setSoundMonster()
 	}
 }

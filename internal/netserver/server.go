@@ -59,7 +59,7 @@ type Session struct {
 
 	// 背压：已发送但未被客户端 '*' 回显确认的字节数
 	//（= Delphi nCheckSendLength，RunGate/Main.pas:501-553）
-	unackedBytes int64
+	unackedBytes atomic.Int64
 	// boSendCheck：本轮已累计 >=512B 且尚未在发送块前插入 '*' 探针
 	//（RunGate/Main.pas:529-533）
 	probeSent atomic.Bool
@@ -368,7 +368,7 @@ func (s *TCPServer) writeLoop(session *Session) {
 			}
 			// >=512B 未回显时在发送块前插入 '*' 探针，客户端收到后立即回显
 			//（Main.pas:529-533；回显由 readLoop keepalive → resumeSend 处理）。
-			if atomic.LoadInt64(&session.unackedBytes) >= sendCheckSize && !session.probeSent.Load() {
+			if session.unackedBytes.Load() >= sendCheckSize && !session.probeSent.Load() {
 				session.probeSent.Store(true)
 				data = append([]byte{'*'}, data...)
 			}
@@ -377,7 +377,7 @@ func (s *TCPServer) writeLoop(session *Session) {
 				log.Logf(log.LevelDebug, "Server", "写入 %d 出错：%v", session.ID, err)
 				return
 			}
-			if n := atomic.AddInt64(&session.unackedBytes, int64(len(data))); n >= sendCheckSizeMax {
+			if n := session.unackedBytes.Add(int64(len(data))); n >= sendCheckSizeMax {
 				session.pauseUntil.Store(time.Now().UnixMilli() + clientCheckTimeoutMs)
 			}
 		}
@@ -389,7 +389,7 @@ func (s *TCPServer) writeLoop(session *Session) {
 // 超时恢复（Main.pas:520-527）同样走这里——原版超时不清 boSendCheck，
 // 此处一并清零，保证下一轮累计到 512B 时能重新发探针。
 func (session *Session) resumeSend() {
-	atomic.StoreInt64(&session.unackedBytes, 0)
+	session.unackedBytes.Store(0)
 	session.probeSent.Store(false)
 	session.pauseUntil.Store(0)
 	select {

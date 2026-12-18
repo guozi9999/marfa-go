@@ -5,7 +5,6 @@ import (
 	"io"
 	"net"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,7 +72,7 @@ func TestBackpressureProbe(t *testing.T) {
 	server := &TCPServer{done: make(chan struct{})}
 	go server.writeLoop(session)
 
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		session.SendChan <- bytes.Repeat([]byte{'a'}, 10)
 	}
 	waitFor(t, 2*time.Second, "60 帧写完", func() bool { return conn.len() >= 601 })
@@ -113,7 +112,7 @@ func TestBackpressureTimeoutResume(t *testing.T) {
 		t.Fatal("恢复后暂停状态应清零")
 	}
 	// 恢复清零后 tail（4B）正常累计
-	if n := atomic.LoadInt64(&session.unackedBytes); n != int64(len("tail")) {
+	if n := session.unackedBytes.Load(); n != int64(len("tail")) {
 		t.Fatalf("恢复后计数应仅含 tail 的 %d 字节，实际 %d", len("tail"), n)
 	}
 }
@@ -177,7 +176,7 @@ func TestReadLoopEchoResetsBackpressure(t *testing.T) {
 	server.wg.Add(1)
 	go server.readLoop(session)
 
-	atomic.StoreInt64(&session.unackedBytes, 3000)
+	session.unackedBytes.Store(3000)
 	session.probeSent.Store(true)
 	session.pauseUntil.Store(time.Now().UnixMilli() + 5000)
 
@@ -185,7 +184,7 @@ func TestReadLoopEchoResetsBackpressure(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, 2*time.Second, "回显重置背压状态", func() bool {
-		return atomic.LoadInt64(&session.unackedBytes) == 0 &&
+		return session.unackedBytes.Load() == 0 &&
 			!session.probeSent.Load() && session.pauseUntil.Load() == 0
 	})
 }

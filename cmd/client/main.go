@@ -600,9 +600,8 @@ type NetHandler struct {
 	errCh chan error
 
 	// 回调（由 main 设置）
-	onReconnect func(addr string, loginID string, certification int)
-	onFail      func() // 登录失败时调用，在 main 中重置 handler
-	onExit      func() // 退出游戏时调用，在 main 中关闭窗口
+	onFail func() // 登录失败时调用，在 main 中重置 handler
+	onExit func() // 退出游戏时调用，在 main 中关闭窗口
 }
 
 // enqueue 追加已解码消息供主线程分发（从 ReadLoop 调用）。
@@ -2255,7 +2254,7 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		h.playScene.menuTop = 0
 		h.playScene.menuIndex = -1
 		st.ShopGoods = nil
-		for _, seg := range strings.Split(body, "/") {
+		for seg := range strings.SplitSeq(body, "/") {
 			if seg == "" {
 				break
 			}
@@ -2434,7 +2433,7 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		if len(raw) >= 2 {
 			count := int(binary.LittleEndian.Uint16(raw[0:2]))
 			st.StorageItems = make([]BagItem, 0, count)
-			for i := 0; i < count; i++ {
+			for i := range count {
 				off := 2 + i*protocol.ItemInstanceSize
 				if off+protocol.ItemInstanceSize > len(raw) {
 					break
@@ -3188,7 +3187,7 @@ func (h *NetHandler) parseTradeItem(body string) *BagItem {
 func (h *NetHandler) parseFriendList(body string) {
 	s := h.playScene
 	friends := s.State.Friends[:0]
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		parts := strings.SplitN(line, "/", 2)
 		if len(parts) == 2 {
 			friends = append(friends, FriendInfo{Name: parts[0], Online: parts[1] == "1"})

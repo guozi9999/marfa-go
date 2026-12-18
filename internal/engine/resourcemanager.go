@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/pyq0109/mirgo/internal/log"
@@ -29,29 +30,29 @@ type ResourceManager struct {
 	gl      *GLState
 
 	// WIL 文件
-	Tiles    *wil.File
-	SmTiles  *wil.File
-	Objects  [15]*wil.File
-	Hum      *wil.File
-	Hair     *wil.File
-	Weapon   *wil.File
-	Mon      [28]*wil.File
-	Npc      *wil.File
-	Magic    *wil.File
-	Magic2   *wil.File
-	Items    *wil.File
+	Tiles     *wil.File
+	SmTiles   *wil.File
+	Objects   [15]*wil.File
+	Hum       *wil.File
+	Hair      *wil.File
+	Weapon    *wil.File
+	Mon       [28]*wil.File
+	Npc       *wil.File
+	Magic     *wil.File
+	Magic2    *wil.File
+	Items     *wil.File
 	StateItem *wil.File
-	DnItems  *wil.File
-	Prguse   *wil.File
-	Prguse2  *wil.File
-	Prguse3  *wil.File
-	ChrSel   *wil.File
-	Mmap     *wil.File
-	Effect   *wil.File
-	Dragon   *wil.File
-	Event    *wil.File
+	DnItems   *wil.File
+	Prguse    *wil.File
+	Prguse2   *wil.File
+	Prguse3   *wil.File
+	ChrSel    *wil.File
+	Mmap      *wil.File
+	Effect    *wil.File
+	Dragon    *wil.File
+	Event     *wil.File
 	HumEffect *wil.File
-	MagIcon  *wil.File
+	MagIcon   *wil.File
 
 	// 纹理缓存（LRU：长期未访问的纹理被淘汰释放显存）
 	mu       sync.RWMutex
@@ -108,7 +109,7 @@ func (rm *ResourceManager) loadAll() error {
 	}
 
 	// Objects（1-15）
-	for i := 0; i < 15; i++ {
+	for i := range 15 {
 		name := fmt.Sprintf("Objects%d.wil", i+1)
 		if i == 0 {
 			name = "Objects.wil"
@@ -131,7 +132,7 @@ func (rm *ResourceManager) loadAll() error {
 	}
 
 	// 怪物文件（Mon1-Mon28，可选）
-	for i := 0; i < 28; i++ {
+	for i := range 28 {
 		name := fmt.Sprintf("Mon%d.wil", i+1)
 		rm.Mon[i], _ = load(name)
 	}
@@ -218,16 +219,16 @@ func (rm *ResourceManager) GetTexture(f *wil.File, index int) uint32 {
 	if texLogCount <= 30 {
 		iw := img.Width
 		midRow := img.Height / 2
-		midSample := ""
+		var midSample strings.Builder
 		if midRow < img.Height {
 			rowOff := midRow * iw * 4
 			for x := 0; x < iw && x < 8; x++ {
 				off := rowOff + x*4
-				midSample += fmt.Sprintf("(%d,%d,%d,%d) ", img.RGBA.Pix[off], img.RGBA.Pix[off+1], img.RGBA.Pix[off+2], img.RGBA.Pix[off+3])
+				fmt.Fprintf(&midSample, "(%d,%d,%d,%d) ", img.RGBA.Pix[off], img.RGBA.Pix[off+1], img.RGBA.Pix[off+2], img.RGBA.Pix[off+3])
 			}
 		}
 		log.Logf(log.LevelInfo, "GL", "GetTexture #%d file=%s idx=%d %dx%d tex=%d midRow_RGBA=[%s]",
-			texLogCount, f.Title, index, img.Width, img.Height, tex, midSample)
+			texLogCount, f.Title, index, img.Width, img.Height, tex, midSample.String())
 	}
 
 	rm.mu.Lock()

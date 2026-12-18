@@ -60,7 +60,7 @@ func TestSMSkeletonCreatesCorpseActor(t *testing.T) {
 }
 
 // TestSkeletonCorpseIdleFrame 骨架尸体的空闲帧 = ActDeath.start
-//（Delphi TSkeletonOma.GetDefaultFrame，AxeMon.pas:420-422），
+// （Delphi TSkeletonOma.GetDefaultFrame，AxeMon.pas:420-422），
 // 普通尸体 = ActDie 末帧（Actor.pas:2104-2107）。
 func TestSkeletonCorpseIdleFrame(t *testing.T) {
 	a := NewActor(1, 0, 0, 0)

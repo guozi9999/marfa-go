@@ -819,7 +819,7 @@ func TestStruckAnimation(t *testing.T) {
 // Recog=x 坐标)。旧实现按首字符 '=' 一律当短消息丢弃, 导致 SM_NEWMAP
 // 丢失、进游戏黑屏。标准消息必须先按长度 (≥DefBlockSize) 判定。
 func TestClassifyPayloadEqPrefixStandardMsg(t *testing.T) {
-	for recog := int32(0); recog < 16; recog++ {
+	for recog := range int32(16) {
 		msg := protocol.MakeDefaultMsg(protocol.SMNewMap, recog, 13, 0, 0)
 		payload := protocol.EncodeMessage(msg) + protocol.EncodeString("0141")
 		e, ok := classifyPayload(payload)

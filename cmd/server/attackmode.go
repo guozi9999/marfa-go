@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"time"
 
 	"github.com/pyq0109/mirgo/internal/netserver"
@@ -119,10 +120,8 @@ func (p *PlayObject) isGroupMember(other *PlayObject) bool {
 		if party.Leader == p.ID || party.Leader == other.ID {
 			for _, m := range party.Members {
 				if m == p.ID {
-					for _, m2 := range party.Members {
-						if m2 == other.ID {
-							return true
-						}
+					if slices.Contains(party.Members, other.ID) {
+						return true
 					}
 				}
 			}

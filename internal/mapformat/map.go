@@ -254,8 +254,8 @@ func Parse(path string) (*MapData, error) {
 
 	// 读取格子：文件按列优先存储，转换为行优先
 	cells := make([]Cell, totalCells)
-	for col := 0; col < width; col++ {
-		for row := 0; row < height; row++ {
+	for col := range width {
+		for row := range height {
 			fileOff := headerSize + (col*height+row)*detectedCellSize
 			arrayIdx := row*width + col
 			raw := data[fileOff : fileOff+cellSize]
@@ -288,7 +288,7 @@ func Parse(path string) (*MapData, error) {
 func (m *MapData) parseCells() {
 	total := len(m.Cells)
 	m.CellInfos = make([]CellInfo, total)
-	for i := 0; i < total; i++ {
+	for i := range total {
 		raw := &m.Cells[i]
 		info := &m.CellInfos[i]
 

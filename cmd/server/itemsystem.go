@@ -58,7 +58,7 @@ func (p *PlayObject) HandleAdjustBonus(msg SendMessage, server *netserver.TCPSer
 	}
 	var deltas [9]int
 	spent := 0
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		deltas[i] = int(binary.LittleEndian.Uint16(raw[i*2 : i*2+2]))
 		spent += deltas[i]
 	}
@@ -334,30 +334,25 @@ func (p *PlayObject) HandleEatItem(msg SendMessage, server *netserver.TCPServer)
 			p.sendEatFail(server)
 			return
 		}
-		if def.Shape == 1 {
+		switch def.Shape {
+		case 1:
 			// 太阳水：即时回复（Delphi IncHealthSpell）
 			if def.AC > 0 {
-				hp := int(p.WAbil.HP) + int(def.AC)
-				if hp > int(p.WAbil.MaxHP) {
-					hp = int(p.WAbil.MaxHP)
-				}
+				hp := min(int(p.WAbil.HP)+int(def.AC), int(p.WAbil.MaxHP))
 				p.WAbil.HP = uint16(hp)
 				used = true
 			}
 			if def.MAC > 0 {
-				mp := int(p.WAbil.MP) + int(def.MAC)
-				if mp > int(p.WAbil.MaxMP) {
-					mp = int(p.WAbil.MaxMP)
-				}
+				mp := min(int(p.WAbil.MP)+int(def.MAC), int(p.WAbil.MaxMP))
 				p.WAbil.MP = uint16(mp)
 				used = true
 			}
-		} else if def.Shape == 2 {
+		case 2:
 			// 解锁药（Delphi ObjBase.pas:23344-23348）：解除 Reserved&2
 			// 与首饰封印（btValue[7]）的禁脱状态。
 			p.UserUnLockDurg = true
 			used = true
-		} else {
+		default:
 			// 金创药/魔法药：渐进回复（Delphi m_nIncHealth/m_nIncSpell）
 			if def.AC > 0 {
 				p.IncHealth += int(def.AC)
@@ -515,10 +510,7 @@ func (p *PlayObject) useSpecialItem(def *ItemDef, server *netserver.TCPServer) b
 			return false
 		}
 		weapon.DuraMax -= (weapon.DuraMax - weapon.Dura) / 30
-		add := int(weapon.DuraMax - weapon.Dura)
-		if add > 5000 {
-			add = 5000
-		}
+		add := min(int(weapon.DuraMax-weapon.Dura), 5000)
 		if add <= 0 {
 			return false
 		}
@@ -611,7 +603,7 @@ func (p *PlayObject) teleportRandomTo(server *netserver.TCPServer, env *Environm
 		return false
 	}
 	if env != nil {
-		for tries := 0; tries < 50; tries++ {
+		for range 50 {
 			x, y := rand.Intn(env.Width), rand.Intn(env.Height)
 			if (env != p.envir || x != p.CurrX || y != p.CurrY) && env.CanWalk(x, y) {
 				return p.EnterAnotherMap(server, env, x, y)
@@ -743,7 +735,7 @@ func (p *PlayObject) usePackItem(def *ItemDef, bagIdx int, server *netserver.TCP
 		}
 		p.ItemList = append(p.ItemList[:bagIdx], p.ItemList[bagIdx+1:]...)
 		server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMDelItem, id, 0, 0, 0), "")
-		for i := 0; i < medicinePackCount; i++ {
+		for range medicinePackCount {
 			added, _ := p.GiveItem(medicine.Idx)
 			p.sendBagAddition(server, added)
 		}
@@ -821,10 +813,7 @@ func levelFormula(level int, divisor float64) int {
 
 // RecalcAbilitys 按职业、装备和临时状态重新结算角色属性。
 func (p *PlayObject) RecalcAbilitys() {
-	level := int(p.WAbil.Level)
-	if level < 1 {
-		level = 1
-	}
+	level := max(int(p.WAbil.Level), 1)
 
 	p.HitSpeed = 0
 	// 各职业基础属性，Delphi RecalcLevelAbilitys（ObjBase.pas:1880-1941），
@@ -888,7 +877,7 @@ func (p *PlayObject) RecalcAbilitys() {
 		p.SpellRecover = 0
 		p.AntiMagic = 0
 
-		for i := 0; i < 13; i++ {
+		for i := range 13 {
 			if p.UseItems[i] == nil {
 				continue
 			}
@@ -915,8 +904,8 @@ func (p *PlayObject) RecalcAbilitys() {
 			p.WAbil.SC += makeLong(sc, sc)
 
 			// Delphi ApplyItemParameters (ItmUnit.pas:556): 按 StdMode 映射特殊属性。
-			switch {
-			case def.StdMode == 5 || def.StdMode == 6: // 武器
+			switch def.StdMode {
+			case 5, 6: // 武器
 				p.HitPoint += int(def.ACMax)
 				if def.MACMax > 10 {
 					p.HitSpeed += int(def.MACMax)
@@ -958,7 +947,7 @@ func (p *PlayObject) RecalcAbilitys() {
 					dcMax = dcMax * (100 - penalty) / 100
 					p.WAbil.DC = uint32(dcMin) | uint32(dcMax)<<16
 				}
-			case def.StdMode == 10 || def.StdMode == 11: // 衣服
+			case 10, 11: // 衣服
 				if def.Source > 0 {
 					p.Luck += int(def.Source)
 				} else if def.Source < 0 {
@@ -970,29 +959,29 @@ func (p *PlayObject) RecalcAbilitys() {
 				p.WAbil.DC += uint32(item.BtValue[2]) | uint32(item.BtValue[2])<<16
 				p.WAbil.MC += uint32(item.BtValue[3]) | uint32(item.BtValue[3])<<16
 				p.WAbil.SC += uint32(item.BtValue[4]) | uint32(item.BtValue[4])<<16
-			case def.StdMode == 19: // 项链（抗魔）
+			case 19: // 项链（抗魔）
 				p.AntiMagic += int(def.ACMax)
 				p.Luck += int(def.MACMax)
-			case def.StdMode == 20 || def.StdMode == 24: // 项链（命中+敏捷）
+			case 20, 24: // 项链（命中+敏捷）
 				p.HitPoint += int(def.ACMax)
 				p.SpeedPoint += int(def.MACMax)
-			case def.StdMode == 21 || def.StdMode == 54 || def.StdMode == 64: // 项链（恢复）
+			case 21, 54, 64: // 项链（恢复）
 				p.HealthRecover += int(def.ACMax)
 				p.SpellRecover += int(def.MACMax)
 				p.HitSpeed += int(def.AC)
 				p.HitSpeed -= int(def.MAC)
-			case def.StdMode == 22 || def.StdMode == 23: // 戒指（抗毒）
+			case 22, 23: // 戒指（抗毒）
 				p.AntiPoison += int(def.ACMax)
 				p.PoisonRecover += int(def.MACMax)
 				if def.StdMode == 23 {
 					// 狂风戒指等 23 类戒指用 AC/MAC 表示攻速加减（ItmUnit.pas:659-666）。
 					p.HitSpeed += int(def.AC) - int(def.MAC)
 				}
-			case def.StdMode == 62: // 腰带（负重）
+			case 62: // 腰带（负重）
 				p.WAbil.MaxHandWeight += uint16(def.ACMax)
 				p.WAbil.MaxWeight += uint16(def.MAC)
 				p.WAbil.MaxWearWeight += uint16(def.MACMax)
-			case def.StdMode == 63: // 宝石（HP/MP）
+			case 63: // 宝石（HP/MP）
 				p.WAbil.MaxHP += uint16(def.AC)
 				p.WAbil.MaxMP += uint16(def.ACMax)
 			}
@@ -1010,7 +999,7 @@ func (p *PlayObject) RecalcAbilitys() {
 		}
 
 		var wearWeight, handWeight uint16
-		for i := 0; i < 13; i++ {
+		for i := range 13 {
 			if p.UseItems[i] == nil {
 				continue
 			}
@@ -1200,7 +1189,7 @@ func (p *PlayObject) checkAutoTakeOff(server *netserver.TCPServer) {
 		return
 	}
 	changed := false
-	for i := 0; i < 13; i++ {
+	for i := range 13 {
 		it := p.UseItems[i]
 		if it == nil {
 			continue
@@ -1436,7 +1425,7 @@ func (p *PlayObject) CheckSpecialItemEffects() {
 			p.HasNoDropUseItem = true
 		}
 	}
-	for i := 0; i < 13; i++ {
+	for i := range 13 {
 		if p.UseItems[i] == nil {
 			continue
 		}
@@ -1480,7 +1469,7 @@ func (p *PlayObject) applyRingSkills(hadFlame, hadRecovery bool) {
 
 func (p *PlayObject) checkSetBonuses() {
 	nameCounts := make(map[string]int)
-	for i := 0; i < 13; i++ {
+	for i := range 13 {
 		if p.UseItems[i] == nil {
 			continue
 		}
@@ -1563,23 +1552,6 @@ func (p *PlayObject) checkSetBonuses() {
 		p.WAbil.MaxHP = uint16(min(65535, int(p.WAbil.MaxHP)*130/100))
 		p.HitPoint += 2
 	}
-}
-
-func (p *PlayObject) countItem(name string) int {
-	count := 0
-	if p.ItemDB == nil {
-		return 0
-	}
-	def := p.ItemDB.GetByName(name)
-	if def == nil {
-		return 0
-	}
-	for _, item := range p.ItemList {
-		if item != nil && int(item.WIndex) == def.Idx {
-			count++
-		}
-	}
-	return count
 }
 
 // questCheckItem 对应 Delphi QuestCheckItem（ObjBase.pas:24539-24567）：
@@ -1679,10 +1651,7 @@ func (p *PlayObject) weaponMakeLuck(server *netserver.TCPServer, weapon *protoco
 			if diff < 0 {
 				diff = -diff
 			}
-			nRand = diff / 5
-			if nRand < 1 {
-				nRand = 1
-			}
+			nRand = max(diff/5, 1)
 		}
 	}
 

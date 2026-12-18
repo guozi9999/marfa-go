@@ -234,7 +234,7 @@ func bagSlotIndex(col, row int) int {
 // paintBagCell 绘制单个背包格 (DItemGridGridPaint, FState:
 // 4643-4661): 无格子背景 (已烘焙在 [3] 中), 图标原始尺寸居中
 // 带 (-1,+1) 偏移, 无选中高亮 (处理函数忽略 gdSelected)。
-func (s *PlayScene) paintBagCell(col, row, x, y, w, h int, selected bool, proj [16]float32) {
+func (s *PlayScene) paintBagCell(col, row, x, y, w, h int, _ bool, proj [16]float32) {
 	idx := bagSlotIndex(col, row)
 	if idx < 0 {
 		return
@@ -362,24 +362,6 @@ func returnItemToBag(gs *GameState, item BagItem) {
 			return
 		}
 	}
-}
-
-// takeOnTargetSlot 为手持物品选择装备槽: 主槽位,
-// 或双槽物品的空余侧 (戒指/手镯)。
-func (s *PlayScene) takeOnTargetSlot(stdMode byte) int {
-	switch stdMode {
-	case 22, 23:
-		if s.State.UseItems[protocol.URingL] == nil {
-			return protocol.URingL
-		}
-		return protocol.URingR
-	case 24, 26:
-		if s.State.UseItems[protocol.UArmRingL] == nil {
-			return protocol.UArmRingL
-		}
-		return protocol.UArmRingR
-	}
-	return getTakeOnPosition(stdMode)
 }
 
 // useHeldItem 使用手持物品 (Delphi EatItem -1 分支,

@@ -190,7 +190,7 @@ func (o *MonsterObject) runExplodeAI(server *netserver.TCPServer, target *PlayOb
 	o.chaseTarget(target.BaseObject, now)
 }
 
-func (o *MonsterObject) explode(server *netserver.TCPServer, target *PlayObject, now int64) {
+func (o *MonsterObject) explode(server *netserver.TCPServer, _ *PlayObject, now int64) {
 	if o.envir == nil {
 		return
 	}
@@ -202,10 +202,7 @@ func (o *MonsterObject) explode(server *netserver.TCPServer, target *PlayObject,
 		explodePowerDiv = o.engine.Config.GetExplodePowerDiv()
 		explodePowerMin = o.engine.Config.GetExplodePowerMin()
 	}
-	power := o.MaxHP / explodePowerDiv
-	if power < explodePowerMin {
-		power = explodePowerMin
-	}
+	power := max(o.MaxHP/explodePowerDiv, explodePowerMin)
 	for dy := -1; dy <= 1; dy++ {
 		for dx := -1; dx <= 1; dx++ {
 			obj := o.envir.GetMovingObject(o.CurrX+dx, o.CurrY+dy)
@@ -318,10 +315,7 @@ func (o *MonsterObject) runPoisonAI(server *netserver.TCPServer, target *PlayObj
 		}
 		o.HitTick = now
 		o.Dir = dirToward(o.CurrX, o.CurrY, target.CurrX, target.CurrY)
-		spd := target.SpeedPoint
-		if spd < 1 {
-			spd = 1
-		}
+		spd := max(target.SpeedPoint, 1)
 		if rand.Intn(spd) < o.HitPoint {
 			damage := o.calcMonsterMagicDamage(target.BaseObject)
 			o.applyMonsterDamageToPlayer(server, target, damage, now)
@@ -418,10 +412,7 @@ func (o *MonsterObject) runDualAxeAI(server *netserver.TCPServer, target *PlayOb
 				}
 				o.HitTick = now + o.AttackSpeed
 			}
-			spd := target.SpeedPoint
-			if spd < 1 {
-				spd = 1
-			}
+			spd := max(target.SpeedPoint, 1)
 			if rand.Intn(spd) < o.HitPoint {
 				damage := o.calcMonsterDamage(target.BaseObject)
 				// Delphi FlyAxeAttack: 伤害延迟与距离成正比
@@ -493,10 +484,7 @@ func (o *MonsterObject) runLeechAI(server *netserver.TCPServer, target *PlayObje
 		}
 		leech := damage / divisor
 		if leech > 0 {
-			hp := int(o.WAbil.HP) + leech
-			if hp > o.MaxHP {
-				hp = o.MaxHP
-			}
+			hp := min(int(o.WAbil.HP)+leech, o.MaxHP)
 			o.WAbil.HP = uint16(hp)
 		}
 		o.FocusTick = now
@@ -525,10 +513,7 @@ func (o *MonsterObject) runCriticalAI(server *netserver.TCPServer, target *PlayO
 		if now-o.HitTick > o.AttackSpeed {
 			o.HitTick = now
 			o.Dir = dirToward(o.CurrX, o.CurrY, target.CurrX, target.CurrY)
-			spd := target.SpeedPoint
-			if spd < 1 {
-				spd = 1
-			}
+			spd := max(target.SpeedPoint, 1)
 			if rand.Intn(spd) < o.HitPoint {
 				damage := o.calcMonsterDamage(target.BaseObject)
 				if rand.Intn(critChance) == 0 {
@@ -621,7 +606,7 @@ func (o *MonsterObject) runSpitAI(server *netserver.TCPServer, target *PlayObjec
 // runSpawnHiveAI — Delphi TBeeQueen/TSpiderHouseMonster (ObjMon2.pas:368/646)：
 // 固定不动、自身不攻击；有目标时每隔 AttackSpeed 尝试生成 1 只子体（存活上限 15）。
 // 蜂王在自身格生成；蜘蛛巢只在 (x, y+1) 可走时生成，否则跳过。
-func (o *MonsterObject) runSpawnHiveAI(server *netserver.TCPServer, e *UserEngine, target *PlayObject, now int64) {
+func (o *MonsterObject) runSpawnHiveAI(_ *netserver.TCPServer, e *UserEngine, target *PlayObject, now int64) {
 	if now-o.HitTick <= o.AttackSpeed {
 		return
 	}
@@ -955,7 +940,7 @@ func (o *MonsterObject) runBoneKingAI(server *netserver.TCPServer, e *UserEngine
 	if now-o.lastSummonTick > boneKingCooldown && e.countLiveChildren(o.ID) < boneKingMaxChildren {
 		o.lastSummonTick = now
 		names := []string{"骷髅战士", "骷髅精灵"}
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			x := o.CurrX + rand.Intn(3) - 1
 			y := o.CurrY + rand.Intn(3) - 1
 			e.spawnChild(o, names[rand.Intn(len(names))], x, y, now)
@@ -979,10 +964,7 @@ func (o *MonsterObject) runTouchPoisonAI(server *netserver.TCPServer, target *Pl
 	dx := abs(target.CurrX - o.CurrX)
 	dy := abs(target.CurrY - o.CurrY)
 	if dx == 1 && dy == 1 && target.StatusTimeArr[POISON_DECHEALTH] == 0 {
-		anti := target.AntiPoison
-		if anti < 0 {
-			anti = 0
-		}
+		anti := max(target.AntiPoison, 0)
 		if rand.Intn(anti+7) <= 6 {
 			// Delphi 30s；Go 玩家状态每 100ms -1 → ×10。
 			// 注：Go 绿毒每 tick 结算与 Delphi 每 2.5s 结算的速率差异是既有问题。
@@ -1014,10 +996,7 @@ func (o *MonsterObject) runKhazardAI(server *netserver.TCPServer, target *PlayOb
 		if doPull || int(target.WAbil.HP) <= int(target.WAbil.MaxHP)/2 {
 			fx, fy := o.frontPosition()
 			o.pullTargetTo(server, target, fx, fy)
-			anti := target.AntiPoison
-			if anti < 0 {
-				anti = 0
-			}
+			anti := max(target.AntiPoison, 0)
 			// Delphi Random(1)=0 恒真，判定只剩 Random(AntiPoison+7)<=6
 			if rand.Intn(anti+7) <= 6 {
 				target.MakePoison(POISON_DECHEALTH, 350, 1)
@@ -1112,7 +1091,7 @@ func (o *MonsterObject) runFrostTigerAI(server *netserver.TCPServer, target *Pla
 // enterAmbush — Delphi MagMakePrivateTransparent(Self, 180)（Magic.pas:734-761）：
 // 进入隐身 180s，9 格内以本怪为目标的怪物丢失目标（距离>1 必清，贴脸 50%）。
 // 怪物状态每 250ms -1 → 180s = 720。
-func (o *MonsterObject) enterAmbush(server *netserver.TCPServer) {
+func (o *MonsterObject) enterAmbush(_ *netserver.TCPServer) {
 	if o.envir != nil {
 		for _, obj := range o.envir.GetRangeObjects(o.CurrX, o.CurrY, 9) {
 			m, ok := obj.(*MonsterObject)
@@ -1134,7 +1113,7 @@ func (o *MonsterObject) enterAmbush(server *netserver.TCPServer) {
 // State = Param<<16 | Tag，故高 16 位放 Param。
 func (o *MonsterObject) broadcastMonsterStatus() {
 	status := uint32(0)
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if o.StatusTimeArr[i] > 0 {
 			status |= 0x80000000 >> uint(i)
 		}
@@ -1174,7 +1153,7 @@ func (o *MonsterObject) soccerTargetInDir(dir, steps int) (int, int) {
 		return tx, ty
 	}
 	dx, dy := dirToOffset(dir)
-	for i := 0; i < steps; i++ {
+	for range steps {
 		nx, ny := tx+dx, ty+dy
 		if nx < 0 || nx >= o.envir.Width || ny < 0 || ny >= o.envir.Height {
 			break
@@ -1187,7 +1166,7 @@ func (o *MonsterObject) soccerTargetInDir(dir, steps int) (int, int) {
 // runSoccerRoll — Delphi TSoccerBall.Run（ObjMon2.pas:320-357）：
 // 每 tick 向滚动目标移动一格；路径受阻时按 Delphi 反弹方向表反向并重算目标，
 // 到达目标后动量清零（Delphi 原文在可走时反向，按其设计意图实现为受阻反弹）。
-func (o *MonsterObject) runSoccerRoll(now int64) {
+func (o *MonsterObject) runSoccerRoll(_ int64) {
 	if o.rollDist <= 0 {
 		return
 	}

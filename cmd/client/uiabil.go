@@ -11,7 +11,6 @@ import (
 // 6510-6710 行为) — 外加只读查看窗口 DUserState1 (:1088-1163).
 
 // 行序与 Delphi AdjustAbilHints / TNakedAbility 字段一致.
-var abilStatNames = [9]string{"DC", "MC", "SC", "AC", "MAC", "HP", "MP", "Hit", "Speed"}
 var abilRowTops = [9]int{101, 121, 140, 160, 181, 201, 220, 240, 261}
 
 // 逐行悬停提示 (Delphi AdjustAbilHints, FState:18-28).
@@ -262,7 +261,7 @@ func (s *PlayScene) paintAbilPanel(c *UIControl, proj [16]float32) {
 		fmt.Sprintf("%d", st.Hit),
 		fmt.Sprintf("%d", st.Speed),
 	}
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		y := float32(c.AbsY() + abilRowTops[i])
 		s.text.DrawText(values[i], float32(l), y, 1, 1, 1, 1, proj)
 		if s.abilDeltas[i] > 0 {

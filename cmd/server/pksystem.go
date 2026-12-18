@@ -9,11 +9,6 @@ import (
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
-const (
-	pkLevel1Threshold = 100
-	pkLevel2Threshold = 200
-)
-
 func (p *PlayObject) PKLevel() int {
 	return p.PkPoint / 100
 }

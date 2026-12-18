@@ -16,10 +16,10 @@ const uiLogTag = "UIDebug"
 
 // uiLogf 把 UI 调试命令的输出打印到控制台, 并按行写入日志 (tag UIDebug),
 // 使每次 ui 调试的命令与结果可在日志中回溯。
-func (dc *DebugConsole) uiLogf(format string, args ...interface{}) {
+func (dc *DebugConsole) uiLogf(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	dc.Print(line)
-	for _, l := range strings.Split(line, "\n") {
+	for l := range strings.SplitSeq(line, "\n") {
 		log.Logf(log.LevelInfo, uiLogTag, "%s", l)
 	}
 }
@@ -111,7 +111,7 @@ func (dc *DebugConsole) Toggle() {
 
 // --- 输出 ---
 
-func (dc *DebugConsole) Printf(format string, args ...interface{}) {
+func (dc *DebugConsole) Printf(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	dc.Lines = append(dc.Lines, line)
 	if len(dc.Lines) > 200 {
@@ -122,7 +122,7 @@ func (dc *DebugConsole) Printf(format string, args ...interface{}) {
 
 // Print 输出可能含换行的文本, 按行拆分加入日志。
 func (dc *DebugConsole) Print(text string) {
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		dc.Lines = append(dc.Lines, line)
 	}
 	if len(dc.Lines) > 200 {
@@ -257,14 +257,8 @@ func (dc *DebugConsole) clampScroll() {
 		}
 	}
 	outputH := dc.panelH - 40
-	maxVisible := outputH / lineH
-	if maxVisible < 1 {
-		maxVisible = 1
-	}
-	maxOff := len(dc.Lines) - maxVisible
-	if maxOff < 0 {
-		maxOff = 0
-	}
+	maxVisible := max(outputH/lineH, 1)
+	maxOff := max(len(dc.Lines)-maxVisible, 0)
 	if dc.ScrollOff > maxOff {
 		dc.ScrollOff = maxOff
 	}
@@ -307,17 +301,8 @@ func (dc *DebugConsole) OnMouseButton(x, y float64, button int, action int) bool
 	outputH := float32(dc.panelH - 40)
 	maxVisible := int(outputH / lineH)
 	total := len(dc.Lines)
-	endIdx := total - dc.ScrollOff
-	if endIdx > total {
-		endIdx = total
-	}
-	if endIdx < 0 {
-		endIdx = 0
-	}
-	startIdx := endIdx - maxVisible
-	if startIdx < 0 {
-		startIdx = 0
-	}
+	endIdx := max(min(total-dc.ScrollOff, total), 0)
+	startIdx := max(endIdx-maxVisible, 0)
 	relLine := int((float32(y) - float32(outputTop)) / lineH)
 	lineIdx := startIdx + relLine
 	if lineIdx >= endIdx {
@@ -340,13 +325,7 @@ func (dc *DebugConsole) OnMouseButton(x, y float64, button int, action int) bool
 // OnMouseMoveSelect 拖拽时更新选择范围。
 func (dc *DebugConsole) OnMouseMoveSelect(x, y float64) {
 	if dc.resizing {
-		newH := ScreenHeight - int(y)
-		if newH < 150 {
-			newH = 150
-		}
-		if newH > 550 {
-			newH = 550
-		}
+		newH := min(max(ScreenHeight-int(y), 150), 550)
 		dc.panelH = newH
 		return
 	}
@@ -364,17 +343,8 @@ func (dc *DebugConsole) OnMouseMoveSelect(x, y float64) {
 	outputH := float32(dc.panelH - 40)
 	maxVisible := int(outputH / lineH)
 	total := len(dc.Lines)
-	endIdx := total - dc.ScrollOff
-	if endIdx > total {
-		endIdx = total
-	}
-	if endIdx < 0 {
-		endIdx = 0
-	}
-	startIdx := endIdx - maxVisible
-	if startIdx < 0 {
-		startIdx = 0
-	}
+	endIdx := max(min(total-dc.ScrollOff, total), 0)
+	startIdx := max(endIdx-maxVisible, 0)
 	relLine := int((float32(y) - float32(outputTop)) / lineH)
 	lineIdx := startIdx + relLine
 	if lineIdx >= endIdx {
@@ -579,23 +549,11 @@ func (dc *DebugConsole) renderPanel(proj [16]float32) {
 	}
 	outputTop := baseY + 8
 	outputH := consoleH - 40
-	maxVisible := int(outputH / lineH)
-	if maxVisible < 1 {
-		maxVisible = 1
-	}
+	maxVisible := max(int(outputH/lineH), 1)
 
 	total := len(dc.Lines)
-	endIdx := total - dc.ScrollOff
-	if endIdx > total {
-		endIdx = total
-	}
-	if endIdx < 0 {
-		endIdx = 0
-	}
-	startIdx := endIdx - maxVisible
-	if startIdx < 0 {
-		startIdx = 0
-	}
+	endIdx := max(min(total-dc.ScrollOff, total), 0)
+	startIdx := max(endIdx-maxVisible, 0)
 	for i := startIdx; i < endIdx; i++ {
 		y := outputTop + float32(i-startIdx)*lineH
 		if dc.selStart >= 0 {

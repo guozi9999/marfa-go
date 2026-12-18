@@ -138,29 +138,14 @@ type serverInfo struct {
 
 // 选服对话框常量。
 const (
-	srvDlgImg   = 256
-	srvBtnImg   = 286
-	srvCloseImg = 83
+	srvDlgImg = 256
+	srvBtnImg = 286
 	// 热区对齐 Prguse[256] 原画烘焙的 X 图案（约 (247,27)-(267,48)）。
 	srvCloseDX = float32(244)
 	srvCloseDY = float32(26)
 	srvCloseW  = float32(24)
 	srvCloseH  = float32(24)
 )
-
-func srvButtonTop(i, count int) float32 {
-	switch count {
-	case 1:
-		return 204
-	case 2:
-		if i == 0 {
-			return 190
-		}
-		return 235
-	default:
-		return float32(100 + i*45)
-	}
-}
 
 func serverDisplayName(srv serverInfo) (string, float32, float32, float32) {
 	switch srv.Status {
@@ -652,7 +637,7 @@ func (s *LoginScene) buildLoginUI() {
 
 	// 服务器按钮（最多6个）
 	s.srvBtns = make([]*UIControl, 6)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		btn := NewUIControl(fmt.Sprintf("BtnSrv%d", i), KindButton)
 		btn.Width = int(srvBtnDispW)
 		btn.Height = int(srvBtnDispH)
@@ -703,7 +688,7 @@ func (s *LoginScene) paintSrvButton(c *UIControl, idx int, proj [16]float32) {
 func (s *LoginScene) layoutSrvButtons() {
 	count := len(s.servers)
 	bxOff := (s.srvPanel.Width - int(srvBtnDispW)) / 2
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		btn := s.srvBtns[i]
 		if i < count {
 			btn.Visible = true
@@ -1045,9 +1030,7 @@ func (s *LoginScene) submitRegister() {
 			return
 		}
 		log.Logf(log.LevelInfo, "LoginScene", "submit account update: %s", ue.Account())
-		for i, f := range fields {
-			s.regCache[i] = f
-		}
+		copy(s.regCache[:], fields)
 		s.connecting = true
 		s.updateFunc(ue, ua)
 		return
@@ -1058,9 +1041,7 @@ func (s *LoginScene) submitRegister() {
 		return
 	}
 	log.Logf(log.LevelInfo, "LoginScene", "submit register: %s", ue.Account())
-	for i, f := range fields {
-		s.regCache[i] = f
-	}
+	copy(s.regCache[:], fields)
 	s.connecting = true
 	s.registerFunc(ue, ua)
 	s.mode = modeLogin
@@ -1398,27 +1379,4 @@ func (s *LoginScene) getChrSelSize(index int) (int, int) {
 		return 0, 0
 	}
 	return img.Width, img.Height
-}
-
-func (s *LoginScene) getPrguseTexture(index int) (uint32, error) {
-	if s.resources.Prguse == nil {
-		return 0, fmt.Errorf("resource not loaded")
-	}
-	return s.resources.GetTexture(s.resources.Prguse, index), nil
-}
-
-func (s *LoginScene) getPrguseSize(index int) (int, int) {
-	if s.resources.Prguse == nil || index >= s.resources.Prguse.Count {
-		return 0, 0
-	}
-	img := s.resources.Prguse.GetImage(index)
-	if img == nil {
-		return 0, 0
-	}
-	return img.Width, img.Height
-}
-
-// hitTest 检查 (x, y) 是否在区域内。
-func hitTest(x, y float32, a loginArea) bool {
-	return x >= a.X && x <= a.X+a.W && y >= a.Y && y <= a.Y+a.H
 }
