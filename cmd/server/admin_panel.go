@@ -1,46 +1,43 @@
-// 本文件提供本机 GM 管理面板，在线操作由游戏主循环执行。
+// 本文件提供仅本机可访问的 GM 控制接口，在线操作由游戏主循环执行。
 package main
 
 import (
 	"context"
-	_ "embed"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
 	"net"
 	"net/http"
-	"slices"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/pyq0109/mirgo/internal/gmconfig"
 	"github.com/pyq0109/mirgo/internal/log"
 	"github.com/pyq0109/mirgo/internal/netserver"
 )
 
-//go:embed admin_panel.html
-var adminPanelHTML []byte
+const adminControlAddr = "127.0.0.1:7072"
 
 type adminJob struct {
-	ctx        context.Context
-	action     adminAction
-	saveConfig func(*UserEngine, *netserver.TCPServer) error
-	result     chan adminResult
+	ctx    context.Context
+	action adminAction
+	task   func(*UserEngine, *netserver.TCPServer) error
+	result chan adminResult
 }
 
 type adminAction struct {
-	Action   string `json:"action"`
-	Player   int32  `json:"player"`
-	Item     string `json:"item"`
-	Amount   int    `json:"amount"`
-	Map      string `json:"map"`
-	X        *int   `json:"x"`
-	Y        *int   `json:"y"`
-	Name     string `json:"name"`
-	Level    uint16 `json:"level"`
-	Range    int    `json:"range"`
-	ActivePK bool   `json:"activePK"`
+	Action string `json:"action"`
+	Player int32  `json:"player"`
+	Item   string `json:"item"`
+	Amount int    `json:"amount"`
+	Map    string `json:"map"`
+	X      *int   `json:"x"`
+	Y      *int   `json:"y"`
 }
 
 type adminPlayer struct {
@@ -57,50 +54,35 @@ type adminPlayer struct {
 type adminResult struct {
 	Message string        `json:"message,omitempty"`
 	Players []adminPlayer `json:"players"`
-	Bots    []adminBot    `json:"bots"`
 }
 
-// adminBot 是主循环生成的假玩家配置和状态快照。
-type adminBot struct {
-	Name     string           `json:"name"`
-	Level    uint16           `json:"level"`
-	ActivePK bool             `json:"activePK"`
-	Status   string           `json:"status"`
-	Zones    []fakePlayerZone `json:"zones"`
-}
-
-// startAdminPanel 在回环地址启动管理服务，并在端口不可用时返回错误。
-func startAdminPanel(configDir string, rate int, actions chan<- adminJob) (net.Listener, error) {
-	listener, err := net.Listen("tcp", spawnEditorAddr)
+// startAdminControl 在回环地址启动 GM 控制接口，并在端口不可用时返回错误。
+func startAdminControl(configDir, token string, actions chan<- adminJob) (net.Listener, error) {
+	listener, err := net.Listen("tcp", adminControlAddr)
 	if err != nil {
 		return nil, err
 	}
 	server := &http.Server{
-		Handler: newAdminPanel(configDir, rate, actions), ReadHeaderTimeout: 5 * time.Second,
+		Handler: newAdminControl(configDir, token, actions), ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() { server.Serve(listener) }()
-	log.Logf(log.LevelInfo, "AdminPanel", "游戏管理面板：http://%s", spawnEditorAddr)
+	log.Logf(log.LevelInfo, "AdminControl", "GM 控制接口：http://%s", adminControlAddr)
 	return listener, nil
 }
 
-// newAdminPanel 注册首页与 GM 接口，并保留原刷怪配置入口。
-func newAdminPanel(configDir string, rate int, jobs chan<- adminJob) http.Handler {
+// newAdminControl 注册 GM 操作和配置热重载接口，所有请求必须携带本机控制令牌。
+func newAdminControl(configDir, token string, jobs chan<- adminJob) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(adminPanelHTML)
-	})
 	mux.HandleFunc("GET /api/gm/players", func(w http.ResponseWriter, r *http.Request) {
 		if jobs == nil {
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]bool{"connected": false})
+			http.Error(w, "游戏服务端不可用", http.StatusServiceUnavailable)
 			return
 		}
 		runAdminRequest(w, r, jobs, adminAction{})
 	})
 	mux.HandleFunc("POST /api/gm/actions", func(w http.ResponseWriter, r *http.Request) {
 		if jobs == nil {
-			http.Error(w, "当前为独立配置模式，请在游戏服务端开启管理面板", http.StatusServiceUnavailable)
+			http.Error(w, "游戏服务端不可用", http.StatusServiceUnavailable)
 			return
 		}
 		contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -117,9 +99,60 @@ func newAdminPanel(configDir string, rate int, jobs chan<- adminJob) http.Handle
 		}
 		runAdminRequest(w, r, jobs, action)
 	})
-	registerGameplayEditor(mux, configDir, jobs)
-	mux.Handle("/", newSpawnEditor(configDir, rate, jobs))
-	return localAdminOnly(mux)
+	mux.HandleFunc("POST /api/reload/gameplay", func(w http.ResponseWriter, r *http.Request) {
+		runAdminTask(w, r, jobs, func(engine *UserEngine, server *netserver.TCPServer) error {
+			return reloadGameplayRates(engine, server, configDir)
+		})
+	})
+	mux.HandleFunc("POST /api/reload/spawns", func(w http.ResponseWriter, r *http.Request) {
+		runAdminTask(w, r, jobs, func(engine *UserEngine, _ *netserver.TCPServer) error {
+			return reloadSpawnTable(engine, configDir)
+		})
+	})
+	return requireAdminToken(token, mux)
+}
+
+// requireAdminToken 拒绝未携带匹配控制令牌的请求。
+func requireAdminToken(token string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get(gmconfig.AdminTokenHeader)
+		if token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			http.Error(w, "控制接口令牌无效", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// reloadGameplayRates 读取磁盘上的玩法配置并在线生效。
+func reloadGameplayRates(engine *UserEngine, server *netserver.TCPServer, configDir string) error {
+	rates, err := loadGameplayRates(configDir)
+	if err != nil {
+		return fmt.Errorf("读取玩法配置失败：%w", err)
+	}
+	old := engine.Config.getGameplayRates()
+	engine.applyGameplayRates(rates)
+	if old.MoveSpeed != rates.MoveSpeed || old.AttackSpeed != rates.AttackSpeed ||
+		old.MagicSpeed != rates.MagicSpeed || old.TaoistSpeed != rates.TaoistSpeed {
+		for _, player := range engine.allPlayers() {
+			engine.Config.sendPlayerActionSpeed(server, player.Session.ID)
+		}
+	}
+	return nil
+}
+
+// reloadSpawnTable 读取磁盘上的刷怪配置并在线生效。
+func reloadSpawnTable(engine *UserEngine, configDir string) error {
+	data, err := os.ReadFile(filepath.Join(configDir, gmconfig.SpawnFile))
+	if err != nil {
+		return fmt.Errorf("读取刷新配置失败：%w", err)
+	}
+	var table spawnTable
+	if err := parseJSONC(data, &table); err != nil || table.Spawns == nil {
+		return fmt.Errorf("刷新表格式无效")
+	}
+	engine.applySpawnTable(table)
+	return nil
 }
 
 // runAdminRequest 把操作交给游戏主循环，避免 HTTP 线程直接修改角色状态。
@@ -145,18 +178,42 @@ func runAdminRequest(w http.ResponseWriter, r *http.Request, jobs chan<- adminJo
 	}{true, result})
 }
 
-// run 在主循环中执行一次查询或授权的本机管理操作。
+// runAdminTask 把配置热重载任务交给游戏主循环执行。
+func runAdminTask(w http.ResponseWriter, r *http.Request, jobs chan<- adminJob, task func(*UserEngine, *netserver.TCPServer) error) {
+	if jobs == nil {
+		http.Error(w, "游戏服务端不可用", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	job := adminJob{ctx: ctx, task: task, result: make(chan adminResult, 1)}
+	select {
+	case jobs <- job:
+	case <-ctx.Done():
+		http.Error(w, "游戏服务端繁忙，操作未执行", http.StatusServiceUnavailable)
+		return
+	}
+	result := <-job.result
+	if result.Message != "" {
+		http.Error(w, result.Message, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+}
+
+// run 在主循环中执行一次授权的本机管理操作或配置重载。
 func (job adminJob) run(engine *UserEngine, server *netserver.TCPServer) {
 	if job.ctx.Err() != nil {
 		job.result <- adminResult{Message: "游戏服务端繁忙，操作未执行"}
 		return
 	}
-	if job.saveConfig != nil {
-		var result adminResult
-		if err := job.saveConfig(engine, server); err != nil {
-			result.Message = err.Error()
+	if job.task != nil {
+		if err := job.task(engine, server); err != nil {
+			job.result <- adminResult{Message: err.Error()}
+		} else {
+			job.result <- adminResult{}
 		}
-		job.result <- result
 		return
 	}
 	if job.action.Action != "" {
@@ -164,8 +221,8 @@ func (job adminJob) run(engine *UserEngine, server *netserver.TCPServer) {
 			job.result <- adminResult{Message: err.Error()}
 			return
 		}
-		log.Logf(log.LevelInfo, "AdminPanel", "GM 操作 %s，角色 ID=%d，假玩家=%q，物品=%q，数量=%d，地图=%q",
-			job.action.Action, job.action.Player, job.action.Name, job.action.Item, job.action.Amount, job.action.Map)
+		log.Logf(log.LevelInfo, "AdminControl", "GM 操作 %s，角色 ID=%d，物品=%q，数量=%d，地图=%q",
+			job.action.Action, job.action.Player, job.action.Item, job.action.Amount, job.action.Map)
 	}
 	players := make([]adminPlayer, 0)
 	for _, p := range engine.allPlayers() {
@@ -174,69 +231,11 @@ func (job adminJob) run(engine *UserEngine, server *netserver.TCPServer) {
 		}
 	}
 	sort.Slice(players, func(i, j int) bool { return players[i].ID < players[j].ID })
-	bots := make([]adminBot, 0, len(engine.fakePlayers))
-	for _, bot := range engine.fakePlayers {
-		p := bot.character
-		status := "活动中"
-		switch {
-		case p.Ghost:
-			status = "已下线"
-		case p.Death:
-			status = "死亡"
-		case bot.paused:
-			status = "已暂停"
-		}
-		bots = append(bots, adminBot{p.Name, p.WAbil.Level, bot.activePK, status, slices.Clone(bot.zones)})
-	}
-	sort.Slice(bots, func(i, j int) bool { return bots[i].Name < bots[j].Name })
-	job.result <- adminResult{Players: players, Bots: bots}
-}
-
-// saveAdminConfig 保存配置并等待在线主循环应用后才向页面确认。
-func saveAdminConfig(w http.ResponseWriter, r *http.Request, jobs chan<- adminJob, path string, data []byte, apply func(*UserEngine, *netserver.TCPServer)) bool {
-	save := func(engine *UserEngine, server *netserver.TCPServer) error {
-		if err := replaceConfigFile(path, data); err != nil {
-			return err
-		}
-		if engine != nil {
-			apply(engine, server)
-		}
-		return nil
-	}
-	var message string
-	if jobs == nil {
-		if err := save(nil, nil); err != nil {
-			message = err.Error()
-		}
-	} else {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		job := adminJob{ctx: ctx, saveConfig: save, result: make(chan adminResult, 1)}
-		select {
-		case jobs <- job:
-			message = (<-job.result).Message
-		case <-ctx.Done():
-			http.Error(w, "游戏服务端繁忙，配置未保存", http.StatusServiceUnavailable)
-			return false
-		}
-	}
-	if message != "" {
-		log.Logf(log.LevelError, "AdminPanel", "保存 %s 失败：%s", path, message)
-		http.Error(w, "配置未保存，请检查服务端日志", http.StatusInternalServerError)
-		return false
-	}
-	if jobs != nil {
-		w.Header().Set("X-Config-Applied", "true")
-	}
-	return true
+	job.result <- adminResult{Players: players}
 }
 
 // apply 执行面板支持的角色操作，并同步客户端状态。
 func (a adminAction) apply(engine *UserEngine, server *netserver.TCPServer) error {
-	switch a.Action {
-	case "bot-add", "bot-zone", "bot-pk":
-		return a.applyBot(engine, server)
-	}
 	p := engine.GetPlayer(a.Player)
 	if p == nil || p.Ghost {
 		return fmt.Errorf("角色已离线，请刷新列表")
@@ -285,36 +284,6 @@ func (a adminAction) apply(engine *UserEngine, server *netserver.TCPServer) erro
 		}
 	default:
 		return fmt.Errorf("未知 GM 操作")
-	}
-	return nil
-}
-
-// applyBot 创建假玩家或更新配置，并保存到假玩家存档。
-func (a adminAction) applyBot(engine *UserEngine, server *netserver.TCPServer) error {
-	name := strings.TrimSpace(a.Name)
-	if a.Action == "bot-pk" {
-		bot := engine.fakePlayers[strings.ToLower(name)]
-		if bot == nil {
-			return fmt.Errorf("找不到假玩家：%s", name)
-		}
-		bot.activePK = a.ActivePK
-	} else {
-		if a.X == nil || a.Y == nil {
-			return fmt.Errorf("请填写练级中心的 X 和 Y 坐标")
-		}
-		zone := fakePlayerZone{Level: a.Level, Map: strings.TrimSpace(a.Map), X: *a.X, Y: *a.Y, Range: a.Range}
-		if a.Action == "bot-add" {
-			zone.Level = 1
-			if err := engine.addFakePlayer(server, name, zone, a.ActivePK); err != nil {
-				return err
-			}
-		} else if err := engine.setFakePlayerZone(name, zone); err != nil {
-			return err
-		}
-	}
-	if err := engine.saveFakePlayers(); err != nil {
-		log.Logf(log.LevelError, "AdminPanel", "保存假玩家配置失败：%v", err)
-		return fmt.Errorf("配置已在游戏内生效，写入存档失败，游戏服将定期重试")
 	}
 	return nil
 }

@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- 本页面用于 GM 面板登录，使用游戏账号密码。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · 游戏管理面板</title>
+<style>
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; display: grid; min-height: 100vh; place-items: center; }
+  form { width: min(380px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; display: grid; gap: 14px; }
+  h1, p { margin: 0; }
+  h1 { font-size: 24px; }
+  p { color: var(--muted); }
+  label { display: grid; gap: 5px; color: var(--muted); }
+  input { min-height: 38px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 6px 10px; font: inherit; }
+  button { min-height: 38px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #182013; font: inherit; font-weight: 700; cursor: pointer; }
+  .error { color: #ffac9e; }
+</style>
+<main>
+  <form method="post" action="/login">
+    <h1>游戏管理面板</h1>
+    <p>使用游戏账号密码登录。</p>
+    {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+    <label>账号<input name="username" autocomplete="username" required></label>
+    <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">登录</button>
+  </form>
+</main>
+</html>

@@ -16,8 +16,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pyq0109/mirgo/internal/gmconfig"
 	"github.com/pyq0109/mirgo/internal/log"
 	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/pyq0109/mirgo/internal/password"
 	"github.com/pyq0109/mirgo/internal/protocol"
 	"github.com/pyq0109/mirgo/internal/storage"
 )
@@ -57,8 +59,6 @@ func loadNoticeText(configDir string) string {
 func main() {
 	configDir := flag.String("config", "serverconfig", "Path to serverconfig directory")
 	mapDir := flag.String("maps", "asset/server/Map", "Path to map directory")
-	spawnEditor := flag.Bool("spawn-editor", false, "Open the local monster spawn configuration server on 127.0.0.1:7071")
-	adminPanel := flag.Bool("admin-panel", false, "Enable the local game administration panel on 127.0.0.1:7071")
 	flag.Parse()
 
 	// 从 serverconfig 目录加载配置
@@ -66,13 +66,6 @@ func main() {
 	if err != nil {
 		log.Logf(log.LevelError, "Server", "failed to load config: %v", err)
 		os.Exit(1)
-	}
-	if *spawnEditor {
-		if err := serveSpawnEditor(*configDir, config.GetMonGenRate()); err != nil {
-			log.Logf(log.LevelError, "SpawnEditor", "%v", err)
-			os.Exit(1)
-		}
-		return
 	}
 
 	// 解析 GM 命令名与权限（commands.names/permissions，Command.ini 转译）。
@@ -147,7 +140,6 @@ func main() {
 
 	sessionMgr := NewSessionManager()
 	userEngine := NewUserEngine(db, mapMgr)
-	userEngine.fakePlayerPath = dbPath + ".fakeplayers.json"
 	if err := userEngine.initItemIDs(); err != nil {
 		log.Logf(log.LevelError, "Server", "无法恢复物品编号：%v", err)
 		os.Exit(1)
@@ -190,10 +182,6 @@ func main() {
 	// LoadDenyChrNameList，svMain.pas:614-616）；Go 用数据库同目录的
 	// deny_lists.json 替代 Delphi Envir 文本文件（usrengine.go）。
 	userEngine.LoadDenyLists(filepath.Join(filepath.Dir(config.GetDatabasePath()), "deny_lists.json"))
-	if err := userEngine.loadFakePlayers(); err != nil {
-		log.Logf(log.LevelError, "FakePlayer", "读取存档失败：%v", err)
-		os.Exit(1)
-	}
 
 	server := netserver.NewTCPServer(listenAddr)
 	// 每连接入站消息限流（路线图 6.3 网关补偿层，默认 60 条/秒突发 40）
@@ -588,16 +576,18 @@ func main() {
 		}
 	})
 
-	var adminActions chan adminJob
-	if *adminPanel {
-		adminActions = make(chan adminJob)
-		listener, err := startAdminPanel(*configDir, config.GetMonGenRate(), adminActions)
-		if err != nil {
-			log.Logf(log.LevelError, "AdminPanel", "启动失败：%v", err)
-			os.Exit(1)
-		}
-		defer listener.Close()
+	adminActions := make(chan adminJob)
+	adminToken, err := gmconfig.LoadOrCreateAdminToken(*configDir)
+	if err != nil {
+		log.Logf(log.LevelError, "AdminControl", "读取控制令牌失败：%v", err)
+		os.Exit(1)
 	}
+	adminListener, err := startAdminControl(*configDir, adminToken, adminActions)
+	if err != nil {
+		log.Logf(log.LevelError, "AdminControl", "控制接口启动失败：%v", err)
+		os.Exit(1)
+	}
+	defer adminListener.Close()
 
 	if err := server.Start(); err != nil {
 		log.Logf(log.LevelError, "Server", "failed to start server: %v", err)
@@ -624,9 +614,7 @@ func main() {
 			job.run(userEngine, server)
 		case <-inputReady:
 			for _, player := range userEngine.allPlayers() {
-				if !player.isFakePlayer {
-					player.processMessages(server)
-				}
+				player.processMessages(server)
 			}
 		case <-meleeTicker.C:
 			now := time.Now().UnixMilli()
@@ -645,14 +633,11 @@ func main() {
 			tickCount++
 			now := time.Now().UnixMilli()
 			userEngine.ProcessHumans(server)
-			userEngine.processFakePlayers(server, now)
 			userEngine.ProcessMonsters(server, now)
 			userEngine.ProcessEvents(server, now)
 			// 怪物和地图伤害在本轮送达，避免等待下一次玩家心跳。
 			for _, player := range userEngine.allPlayers() {
-				if !player.isFakePlayer {
-					player.processMessages(server)
-				}
+				player.processMessages(server)
 			}
 			if now >= nextDoors {
 				nextDoors = now + 100
@@ -698,9 +683,6 @@ func main() {
 			fmt.Println()
 			log.Logf(log.LevelInfo, "Server", "received signal: %v", sig)
 			log.Logf(log.LevelInfo, "Server", "shutting down...")
-			if err := userEngine.saveFakePlayers(); err != nil {
-				log.Logf(log.LevelError, "FakePlayer", "关服存档失败：%v", err)
-			}
 			userEngine.SaveGuilds()
 			if userEngine.Castle != nil {
 				userEngine.Castle.SaveState(db)
@@ -1068,7 +1050,7 @@ func handleAuthenticatedMessage(server *netserver.TCPServer, session *netserver.
 			server.Send(session.ID, resp, "")
 			return
 		}
-		if exists || userEngine.fakePlayerNameExists(charName) {
+		if exists {
 			resp := protocol.MakeDefaultMsg(protocol.SMNewChrFail, 2, 0, 0, 0)
 			server.Send(session.ID, resp, "")
 			return
@@ -1633,19 +1615,15 @@ func parseCredentials(body string) (username, password string) {
 }
 
 // simpleHash 创建用于开发的简单哈希（不可用于生产）。
-func simpleHash(password string) string {
+func simpleHash(pw string) string {
 	// 基于 XOR 的简单哈希，仅用于开发
 	// 生产环境请使用 bcrypt 或 argon2
-	hash := make([]byte, len(password))
-	for i, c := range password {
-		hash[i] = byte(c) ^ 0x5A
-	}
-	return fmt.Sprintf("%x", hash)
+	return password.Hash(pw)
 }
 
 // verifyPassword 验证密码与哈希是否匹配。
-func verifyPassword(password, hash string) bool {
-	return simpleHash(password) == hash
+func verifyPassword(pw, hash string) bool {
+	return password.Verify(pw, hash)
 }
 
 // accountInfoFromEntry 把客户端注册结构转为存储层资料。

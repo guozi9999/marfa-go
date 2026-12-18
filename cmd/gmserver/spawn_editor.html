@@ -40,11 +40,12 @@
   <header>
     <div>
       <h1>怪物刷新配置</h1>
-      <p>按地图和怪物编辑刷新点。通过游戏服务端的管理面板保存后立即更新补怪规则。</p>
+      <p>按地图和怪物编辑刷新点。保存后立即写入配置；游戏服务端运行时自动更新补怪规则，未运行时在下次启动时读取。</p>
     </div>
     <div class="actions">
       <a href="/" style="color: var(--accent); align-self: center">返回管理面板</a>
       <a href="/gameplay" style="color: var(--accent); align-self: center">玩法配置</a>
+      <a href="/login" style="color: var(--accent); align-self: center" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
       <button id="reload">重新加载</button>
       <button class="primary" id="save" disabled>保存修改</button>
     </div>

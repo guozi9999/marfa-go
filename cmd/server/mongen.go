@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pyq0109/mirgo/internal/gmconfig"
 	"github.com/pyq0109/mirgo/internal/log"
 	"github.com/pyq0109/mirgo/internal/netserver"
 	"github.com/pyq0109/mirgo/internal/protocol"
@@ -29,22 +30,12 @@ type MonGenEntry struct {
 	configRow int // 原表行号从 1 起，运行时创建的点为 0。
 }
 
-type monGenSpawn struct {
-	MapName  string `json:"mapName"`
-	X        int    `json:"x"`
-	Y        int    `json:"y"`
-	Name     string `json:"name"`
-	Range    int    `json:"range"`
-	Count    int    `json:"count"`
-	Interval int    `json:"interval"`
-}
+type monGenSpawn = gmconfig.Spawn
 
-type spawnTable struct {
-	Spawns []monGenSpawn `json:"spawns"`
-}
+type spawnTable = gmconfig.SpawnTable
 
 const (
-	defaultSpawnMinutes    = 10
+	defaultSpawnMinutes    = gmconfig.DefaultSpawnMinutes
 	trialScarecrowMonster  = "稻草人"
 	trialScarecrowCellsPer = 36        // 每 36 个可行走格刷 1 只稻草人
 	trialScarecrowZenTime  = 60 * 1000 // 试炼地图刷新间隔 1 分钟

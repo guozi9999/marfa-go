@@ -5,9 +5,12 @@ Set-Location -LiteralPath $PSScriptRoot
 $serverPort = 7000
 $serverExe = Join-Path $PSScriptRoot 'server.exe'
 $nextServerExe = Join-Path $PSScriptRoot 'server.next.exe'
+$gmServerExe = Join-Path $PSScriptRoot 'gmserver.exe'
+$nextGmServerExe = Join-Path $PSScriptRoot 'gmserver.next.exe'
 $clientExe = Join-Path $PSScriptRoot 'client.exe'
 $nextClientExe = Join-Path $PSScriptRoot 'client.next.exe'
 $serverArgs = @('-config', 'serverconfig', '-maps', 'asset/client/Map')
+$gmServerArgs = @('-config', 'serverconfig')
 
 foreach ($path in 'serverconfig/server.jsonc', 'asset/client/Data', 'asset/client/Map') {
     if (-not (Test-Path -LiteralPath $path)) {
@@ -33,25 +36,30 @@ foreach ($server in $runningServers) {
     if ($server.Path -ne $serverExe -and -not (Test-GameExecutable $server.Path 'server')) {
         throw "端口 $serverPort 已被其他程序占用（PID $($server.Id)）。"
     }
-
-    # 重启时保留现有服务端的管理面板设置。
-    $commandLine = (Get-CimInstance Win32_Process -Filter "ProcessId=$($server.Id)").CommandLine
-    if ($commandLine -match '(^|\s)--?admin-panel(?:=true)?(\s|$)' -and '-admin-panel' -notin $serverArgs) {
-        $serverArgs += '-admin-panel'
-    }
 }
 
-# 每次使用当前源码构建，服务端和客户端均编译成功后才关闭现有游戏。
+# 每次使用当前源码构建，服务端、GM 服务和客户端均编译成功后才关闭现有游戏。
 Write-Host '正在编译服务端...'
 go build -o $nextServerExe ./cmd/server
 if ($LASTEXITCODE -ne 0) { throw '服务端编译失败。' }
+Write-Host '正在编译 GM 服务...'
+go build -o $nextGmServerExe ./cmd/gmserver
+if ($LASTEXITCODE -ne 0) { throw 'GM 服务编译失败。' }
 Write-Host '正在编译客户端...'
 go build -tags x11 -o $nextClientExe ./cmd/client
 if ($LASTEXITCODE -ne 0) { throw '客户端编译失败。' }
 
+$runningGmServers = Get-Process -Name gmserver -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -eq $gmServerExe -or
+        ($_.Path -like '*\go-build*\*' -and (Test-GameExecutable $_.Path 'gmserver'))
+}
 $runningClients = Get-Process -Name client -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -eq $clientExe -or
         ($_.Path -like '*\go-build*\*' -and (Test-GameExecutable $_.Path 'client'))
+}
+foreach ($gmServer in $runningGmServers) {
+    Stop-Process -InputObject $gmServer -Force
+    Wait-Process -InputObject $gmServer -Timeout 5
 }
 foreach ($client in $runningClients) {
     if (-not ($client.CloseMainWindow() -and $client.WaitForExit(3000))) {
@@ -65,6 +73,7 @@ foreach ($server in $runningServers) {
 }
 
 Move-Item -LiteralPath $nextServerExe -Destination $serverExe -Force
+Move-Item -LiteralPath $nextGmServerExe -Destination $gmServerExe -Force
 Move-Item -LiteralPath $nextClientExe -Destination $clientExe -Force
 
 Write-Host "正在启动服务端，等待监听 $serverPort 端口..."
@@ -75,6 +84,9 @@ while (-not (Get-NetTCPConnection -LocalPort $serverPort -State Listen -OwningPr
     if ((Get-Date) -ge $deadline) { throw "服务端未在 30 秒内监听端口 $serverPort，请查看服务端窗口。" }
     Start-Sleep -Milliseconds 300
 }
+
+Write-Host '正在启动 GM 服务（http://127.0.0.1:7071）...'
+Start-Process -FilePath $gmServerExe -ArgumentList $gmServerArgs -WorkingDirectory $PSScriptRoot | Out-Null
 
 Write-Host '正在启动客户端...'
 Start-Process -FilePath $clientExe -WorkingDirectory $PSScriptRoot -ArgumentList @(

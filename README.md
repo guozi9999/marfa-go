@@ -56,24 +56,11 @@ go run -tags x11 ./cmd/client -data asset/client/Data -maps asset/client/Map -se
 
 首次进入客户端可在登录界面注册账号，随后登录、选择服务器和角色进入游戏。
 
-## 假玩家
+## GM 服务
 
-假玩家随游戏服运行。默认从一级战士开始，在练级区域内寻怪、拾取掉落和更换装备。默认反击攻击自己的玩家，可为指定角色开启主动 PK。战斗、死亡、复活和掉落由游戏服按玩家规则结算。
+独立 GM 服务（`cmd/gmserver`）提供网页管理面板，默认监听 `http://127.0.0.1:7071`，通过 `serverconfig/guards/admin_control.jsonc` 中的本机令牌调用游戏服的 `127.0.0.1:7072` 控制接口。登录只需填写游戏账号和密码（例如测试账号 `123456` / `123456`）。
 
-以 `-admin-panel` 启动游戏服后，可在 GM 面板的「假玩家配置」中新增角色、按等级添加或编辑练级区，以及切换主动 PK。
-
-游戏内命令默认需要 6 级 GM 权限。可在有低级怪的区域使用以下命令。
-
-| 命令 | 功能 |
-| --- | --- |
-| `@BotAdd 林路客` | 在 GM 身边创建角色，初始练级范围为 24 格 |
-| `@BotZone 林路客 8 0 330 280 20` | 从 8 级起在地图 0 的指定坐标附近练级，半径 20 格 |
-| `@Bot` / `@Bot 林路客` | 列出假玩家 / 查看指定角色 |
-| `@Bot 林路客 pause` / `@Bot 林路客 resume` | 暂停自动行动 / 恢复或重新上线 |
-| `@Bot 林路客 offline` | 下线并存档 |
-| `@Bot 林路客 pk` / `@Bot 林路客 defend` | 开启主动 PK / 仅反击 |
-
-进度与管理状态存放在角色数据库旁的 `<数据库名>.fakeplayers.json`。在线假玩家会在重启后恢复运行。
+登录后可在 GM 面板中执行在线角色操作，以及配置玩法倍率和怪物刷新；游戏服运行中保存配置会立即生效，未运行时会先写入配置并在下次启动时读取。
 
 ## 编译与调试
 
@@ -81,6 +68,7 @@ go run -tags x11 ./cmd/client -data asset/client/Data -maps asset/client/Map -se
 
 ```bash
 go build -o server.exe ./cmd/server
+go build -o gmserver.exe ./cmd/gmserver
 go build -tags x11 -o client.exe ./cmd/client
 go build -tags x11 -o mapviewer.exe ./cmd/mapviewer
 go build -tags x11 -o wilviewer.exe ./cmd/wilviewer

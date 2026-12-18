@@ -16,8 +16,6 @@ import (
 type UserEngine struct {
 	PlayObjectList map[int32]*PlayObject
 	mu             sync.RWMutex
-	fakePlayers    map[string]*fakePlayer
-	fakePlayerPath string
 
 	Config *ServerConfig
 
@@ -107,7 +105,6 @@ type DenyEntry struct {
 func NewUserEngine(db *storage.Database, mapMgr *MapManager) *UserEngine {
 	return &UserEngine{
 		PlayObjectList: make(map[int32]*PlayObject),
-		fakePlayers:    make(map[string]*fakePlayer),
 		db:             db,
 		mapMgr:         mapMgr,
 		nextMonsterID:  100000,
@@ -209,10 +206,8 @@ func (e *UserEngine) GetPlayerCount() int {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	count := 0
-	for _, player := range e.PlayObjectList {
-		if !player.isFakePlayer {
-			count++
-		}
+	for range e.PlayObjectList {
+		count++
 	}
 	return count
 }
@@ -236,12 +231,7 @@ func (e *UserEngine) SaveAllPlayers(db *storage.Database) {
 	}
 	e.mu.RUnlock()
 	for _, p := range players {
-		if !p.isFakePlayer {
-			saveCharacterData(db, p)
-		}
-	}
-	if err := e.saveFakePlayers(); err != nil {
-		log.Logf(log.LevelError, "FakePlayer", "存档失败：%v", err)
+		saveCharacterData(db, p)
 	}
 }
 

@@ -61,15 +61,14 @@ type PendingMagic struct {
 type PlayObject struct {
 	*BaseObject
 
-	Session      *netserver.Session
-	AccountName  string
-	SessionID    int64
-	ReadyToRun   bool
-	isFakePlayer bool // 由服务端 AI 控制，使用无网络连接的会话占位。
-	MapMgr       *MapManager
-	ItemDB       *ItemDB
-	MagicDB      *MagicDB
-	Engine       *UserEngine
+	Session     *netserver.Session
+	AccountName string
+	SessionID   int64
+	ReadyToRun  bool
+	MapMgr      *MapManager
+	ItemDB      *ItemDB
+	MagicDB     *MagicDB
+	Engine      *UserEngine
 
 	LearnedMagics   []*PlayerMagic
 	equipmentMagics []*PlayerMagic // 穿戴期间可用的小极品技能。
@@ -417,7 +416,7 @@ func (p *PlayObject) Operate(server *netserver.TCPServer) {
 		}
 	}
 
-	if !p.isFakePlayer && now-p.lastVisionTick >= p.visionInterval {
+	if now-p.lastVisionTick >= p.visionInterval {
 		p.lastVisionTick = now
 		p.SearchViewRange(server)
 	}
@@ -2000,7 +1999,7 @@ func (p *PlayObject) awardExp(server *netserver.TCPServer, mon *MonsterObject) {
 	}
 	rates := p.Engine.Config.getGameplayRates()
 	for _, recipient := range expRecipients {
-		recipient.addExp(server, exp*rates.killExpMultiplier(recipient.WAbil.Level))
+		recipient.addExp(server, exp*rates.KillExpMultiplier(recipient.WAbil.Level))
 	}
 
 	if len(p.SlaveIDs) > 0 {
@@ -2407,9 +2406,6 @@ func (p *PlayObject) dropItemToGround(item *protocol.UserItem, server *netserver
 func (p *PlayObject) resurrect(server *netserver.TCPServer) {
 	p.Death = false
 	p.skeletonSent = false
-	if p.isFakePlayer {
-		p.LastHiterID, p.LastHiterTick = 0, 0
-	}
 	p.WAbil.HP = uint16(max(1, int(p.WAbil.MaxHP)/p.Engine.Config.GetReviveHPRatio()))
 	p.WAbil.MP = p.WAbil.MaxMP / 2
 	p.lastRegenTick = time.Now().UnixMilli()
@@ -2423,10 +2419,6 @@ func (p *PlayObject) resurrect(server *netserver.TCPServer) {
 
 	resp := protocol.MakeDefaultMsg(protocol.SMAlive, p.ID, uint16(p.CurrX), uint16(p.CurrY), uint16(p.Dir))
 	server.Send(p.Session.ID, resp, protocol.EncodeBuffer(p.encodeCharDesc(p.Feature(), p.FeatureEx())))
-
-	if p.isFakePlayer {
-		p.envir.broadcastRefMsg(p.BaseObject, RM_ALIVE, p.ID, p.CurrX, p.CurrY, p.Dir)
-	}
 	p.SendRefMsg(RM_TURN, p.Dir, p.CurrX, p.CurrY, p.Name)
 	p.sendHealthSpell(server)
 
@@ -3211,9 +3203,7 @@ func (p *PlayObject) EnterAnotherMap(server *netserver.TCPServer, newEnvir *Envi
 	clear(p.knownItems)
 	// 等客户端收到地图切换消息后，立即同步落点附近的对象。
 	p.lastVisionTick = time.Now().UnixMilli()
-	if !p.isFakePlayer {
-		p.SearchViewRange(server)
-	}
+	p.SearchViewRange(server)
 
 	log.Logf(log.LevelInfo, "PlayObject", "%s entered map %s (position %d,%d)", p.Name, p.MapName, p.CurrX, p.CurrY)
 	return true

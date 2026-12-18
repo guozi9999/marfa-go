@@ -1,4 +1,4 @@
-// 本文件验证 GM 管理接口和在线角色操作。
+// 本文件验证游戏服 GM 控制接口的令牌校验、在线角色操作与配置热重载。
 package main
 
 import (
@@ -6,16 +6,44 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/pyq0109/mirgo/internal/gmconfig"
 	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/storage"
 )
 
-// TestAdminPanelActions 通过 HTTP 提交操作，由测试游戏循环执行。
-func TestAdminPanelActions(t *testing.T) {
+const testAdminToken = "test-control-token"
+
+func startTestAdminControl(t *testing.T, configDir string, engine *UserEngine, server *netserver.TCPServer) http.Handler {
+	t.Helper()
+	jobs := make(chan adminJob)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for job := range jobs {
+			job.run(engine, server)
+		}
+	}()
+	t.Cleanup(func() { close(jobs); <-done })
+	return newAdminControl(configDir, testAdminToken, jobs)
+}
+
+func controlRequest(handler http.Handler, method, path, body, token string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "http://"+adminControlAddr+path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set(gmconfig.AdminTokenHeader, token)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// TestAdminControlActions 通过控制接口提交操作，由测试游戏循环执行。
+func TestAdminControlActions(t *testing.T) {
 	player, server := newTestPlayer()
 	maps := NewMapManager("")
 	player.envir = newTestEnv(8, 8)
@@ -31,29 +59,16 @@ func TestAdminPanelActions(t *testing.T) {
 	player.ItemDB = newTestItemDB(ItemDef{Idx: 1, Name: "木剑", StdMode: 5})
 	player.WAbil.MaxHP, player.WAbil.MaxMP, player.Death = 100, 50, true
 
-	jobs := make(chan adminJob)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for job := range jobs {
-			job.run(engine, server)
-		}
-	}()
-	defer func() { close(jobs); <-done }()
-	panel := newAdminPanel(t.TempDir(), 10, jobs)
-
-	request := func(method, path, origin, input string) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequest(method, "http://"+spawnEditorAddr+path, strings.NewReader(input))
-		req.Header.Set("Origin", origin)
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		panel.ServeHTTP(rec, req)
-		return rec
+	panel := startTestAdminControl(t, t.TempDir(), engine, server)
+	if rec := controlRequest(panel, http.MethodGet, "/api/gm/players", "", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("缺少令牌返回 %d", rec.Code)
+	}
+	if rec := controlRequest(panel, http.MethodGet, "/api/gm/players", "", "wrong"); rec.Code != http.StatusForbidden {
+		t.Fatalf("错误令牌返回 %d", rec.Code)
 	}
 	call := func(method, path, payload string) adminPlayer {
 		t.Helper()
-		response := request(method, path, "http://"+spawnEditorAddr, payload)
+		response := controlRequest(panel, method, path, payload, testAdminToken)
 		var result struct {
 			Connected bool `json:"connected"`
 			adminResult
@@ -71,10 +86,6 @@ func TestAdminPanelActions(t *testing.T) {
 		t.Helper()
 		return call(http.MethodPost, "/api/gm/actions", fmt.Sprintf(`{"player":%d,%s}`, player.ID, fields))
 	}
-	foreign := request(http.MethodPost, "/api/gm/actions", "http://example.test", `{"player":1,"action":"add-gold","amount":100}`)
-	if foreign.Code != http.StatusForbidden || player.Gold != 0 {
-		t.Fatalf("跨站请求返回 %d，金币为 %d", foreign.Code, player.Gold)
-	}
 	if got := post(`"action":"heal"`); got.Dead || player.WAbil.HP != 100 || player.WAbil.MP != 50 {
 		t.Fatal("复活未恢复角色状态")
 	}
@@ -88,106 +99,88 @@ func TestAdminPanelActions(t *testing.T) {
 	if got := post(`"action":"move","map":"3","x":0,"y":2`); got.Map != "3" || got.X != 0 || got.Y != 2 {
 		t.Fatalf("传送后坐标错误：%+v", got)
 	}
-	bad := request(http.MethodPost, "/api/gm/actions", "http://"+spawnEditorAddr, `{"player":1,"action":"move","map":"3","x":9,"y":2}`)
+	bad := controlRequest(panel, http.MethodPost, "/api/gm/actions", `{"player":1,"action":"move","map":"3","x":9,"y":2}`, testAdminToken)
 	if bad.Code != http.StatusBadRequest || player.CurrX != 0 {
 		t.Fatal("不可通行的坐标改变了角色位置")
 	}
 }
 
-// TestAdminPanelFakePlayers 验证从面板独立创建角色、配置练级区和保存 PK 策略。
-func TestAdminPanelFakePlayers(t *testing.T) {
-	dir := t.TempDir()
-	db, err := storage.Open(filepath.Join(dir, "game.db"))
-	if err != nil {
+// TestAdminControlReloadConfig 验证玩法倍率与刷怪配置热重载。
+func TestAdminControlReloadConfig(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(configDir, "monsters"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	spawnPath := filepath.Join(configDir, gmconfig.SpawnFile)
+	if err := os.WriteFile(spawnPath, []byte(`{"spawns":[
+		{"mapName":"0","name":"鹿","count":2,"interval":10,"x":4,"y":4,"range":3}
+	]}`), 0644); err != nil {
+		t.Fatal(err)
+	}
 	maps := NewMapManager("")
-	env := newTestEnv(20, 20)
-	maps.maps[env.Name] = env
-	engine := NewUserEngine(db, maps)
-	engine.Config = &ServerConfig{}
-	engine.ItemDB = newTestItemDB(ItemDef{Idx: 10, Name: "木剑", StdMode: 5, DuraMax: 100})
-	engine.fakePlayerPath = filepath.Join(dir, "game.db.fakeplayers.json")
-	server := netserver.NewTCPServer("")
-	jobs := make(chan adminJob)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for job := range jobs {
-			job.run(engine, server)
-		}
-	}()
-	defer func() { close(jobs); <-done }()
-	panel := newAdminPanel(dir, 10, jobs)
-	call := func(payload string, code int) adminResult {
-		t.Helper()
-		method, path := http.MethodPost, "/api/gm/actions"
-		if payload == "" {
-			method, path = http.MethodGet, "/api/gm/players"
-		}
-		request := httptest.NewRequest(method, "http://"+spawnEditorAddr+path, strings.NewReader(payload))
-		request.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		panel.ServeHTTP(response, request)
-		if response.Code != code {
-			t.Fatalf("GM 接口返回 %d %s", response.Code, response.Body)
-		}
-		var result adminResult
-		if code == http.StatusOK {
-			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return result
+	maps.maps["0"] = newTestEnv(10, 10)
+	_, server := newTestPlayer()
+	engine := NewUserEngine(nil, maps)
+	engine.Config = DefaultConfig()
+	engine.monGenPath = spawnPath
+	def := &MonsterDef{Name: "鹿", Race: 52, HP: 20}
+	engine.MonsterDB = &MonsterDB{byName: map[string]*MonsterDef{def.Name: def}}
+	engine.LoadMonGen()
+	engine.Config.Game.ZenLimit = 1000
+	engine.processMonsterSpawns(server, 1)
+	entry := engine.MonGenList[0]
+	if len(entry.LiveList) != 10 {
+		t.Fatalf("修改前的刷新点存量为 %d", len(entry.LiveList))
 	}
-	call(`{"action":"bot-add","name":"林路客","map":"test","x":0,"range":24}`, http.StatusBadRequest)
-	create := `{"action":"bot-add","name":"林路客","map":"test","x":0,"y":0,"range":24,"activePK":true}`
-	created := call(create, http.StatusOK)
-	if len(created.Bots) != 1 || created.Bots[0].Level != 1 || !created.Bots[0].ActivePK ||
-		len(created.Bots[0].Zones) != 1 || created.Bots[0].Zones[0].X != 0 {
-		t.Fatalf("创建返回了错误的假玩家配置：%+v", created.Bots)
+	panel := startTestAdminControl(t, configDir, engine, server)
+
+	want := gmconfig.GameplayRates{
+		SpawnMultiplier: 3, LowExpLevel: 32, LowExpMultiplier: 60, ExpMultiplier: 2, DropMultiplier: 7,
+		MoveSpeed: 200, AttackSpeed: 50, MagicSpeed: 25, TaoistSpeed: 200,
 	}
-	call(create, http.StatusBadRequest)
-	call(`{"action":"bot-zone","name":"林路客","level":8,"map":"missing","x":5,"y":6,"range":20}`, http.StatusBadRequest)
-	call(`{"action":"bot-zone","name":"林路客","level":8,"map":"test","x":5,"y":6,"range":20}`, http.StatusOK)
-	call(`{"action":"bot-zone","name":"林路客","level":8,"map":"test","x":9,"y":6,"range":20}`, http.StatusOK)
-	call(`{"action":"bot-pk","name":"林路客","activePK":false}`, http.StatusOK)
-	listed := call("", http.StatusOK)
-	if len(listed.Bots) != 1 || listed.Bots[0].ActivePK || len(listed.Bots[0].Zones) != 2 ||
-		listed.Bots[0].Zones[1].X != 9 {
-		t.Fatalf("列表没有反映已保存的配置：%+v", listed.Bots)
-	}
-	loadMaps := NewMapManager("")
-	loadMaps.maps[env.Name] = newTestEnv(20, 20)
-	restarted := NewUserEngine(db, loadMaps)
-	restarted.Config, restarted.ItemDB, restarted.fakePlayerPath = engine.Config, engine.ItemDB, engine.fakePlayerPath
-	if err := restarted.loadFakePlayers(); err != nil {
+	body, _ := json.Marshal(want)
+	if err := os.WriteFile(filepath.Join(configDir, gmconfig.GameplayRatesFile), body, 0644); err != nil {
 		t.Fatal(err)
 	}
-	bot := restarted.fakePlayers["林路客"]
-	if bot == nil || bot.activePK || len(bot.zones) != 2 || bot.zones[1].X != 9 {
-		t.Fatal("重启后没有恢复面板配置")
+	if rec := controlRequest(panel, http.MethodPost, "/api/reload/gameplay", "", testAdminToken); rec.Code != http.StatusOK {
+		t.Fatalf("重载玩法配置返回 %d %s", rec.Code, rec.Body)
 	}
-}
+	if engine.Config.getGameplayRates() != want {
+		t.Fatalf("在线倍率未更新：%+v", engine.Config.getGameplayRates())
+	}
+	if cfg := engine.Config; cfg.GetWalkInterval() != 300 || cfg.GetRunInterval() != 300 ||
+		cfg.GetHitIntervalTime() != 2800 || cfg.playerSpellInterval(1) != 2400 || cfg.playerSpellInterval(2) != 300 {
+		t.Fatalf("速度配置未按新倍率生效：%d %d %d %d %d", cfg.GetWalkInterval(), cfg.GetRunInterval(),
+			cfg.GetHitIntervalTime(), cfg.playerSpellInterval(1), cfg.playerSpellInterval(2))
+	}
+	if err := os.WriteFile(filepath.Join(configDir, gmconfig.GameplayRatesFile), []byte(`{"spawnMultiplier":0}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := controlRequest(panel, http.MethodPost, "/api/reload/gameplay", "", testAdminToken); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("无效玩法配置返回 %d", rec.Code)
+	}
+	if engine.Config.getGameplayRates() != want {
+		t.Fatal("无效配置覆盖了在线倍率")
+	}
 
-// TestAdminPanelStandalone 验证配置模式仍可打开面板，同时阻止在线操作。
-func TestAdminPanelStandalone(t *testing.T) {
-	panel := newAdminPanel(t.TempDir(), 10, nil)
-	for _, endpoint := range []struct {
-		method, path, contains string
-		code                   int
-	}{
-		{http.MethodGet, "/", "在线角色", http.StatusOK},
-		{http.MethodGet, "/spawns", "刷新点配置", http.StatusOK},
-		{http.MethodGet, "/api/gm/players", `"connected":false`, http.StatusOK},
-		{http.MethodPost, "/api/gm/actions", "独立配置模式", http.StatusServiceUnavailable},
-	} {
-		req := httptest.NewRequest(endpoint.method, "http://"+spawnEditorAddr+endpoint.path, nil)
-		rec := httptest.NewRecorder()
-		panel.ServeHTTP(rec, req)
-		if rec.Code != endpoint.code || !strings.Contains(rec.Body.String(), endpoint.contains) {
-			t.Errorf("%s %s 返回 %d", endpoint.method, endpoint.path, rec.Code)
-		}
+	updated := `{"spawns":[{"mapName":"0","name":"鹿","count":4,"interval":1,"x":4,"y":4,"range":3}]}`
+	if err := os.WriteFile(spawnPath, []byte(updated), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := controlRequest(panel, http.MethodPost, "/api/reload/spawns", "", testAdminToken); rec.Code != http.StatusOK {
+		t.Fatalf("重载刷怪配置返回 %d %s", rec.Code, rec.Body)
+	}
+	if live := engine.MonGenList[0]; live.Count != 4 || live.ZenTime != 60000 ||
+		len(live.LiveList) != 10 || live.LiveList[0] != entry.LiveList[0] {
+		t.Fatalf("在线刷新点状态错误：%+v", live)
+	}
+	if err := os.WriteFile(spawnPath, []byte(`{`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := controlRequest(panel, http.MethodPost, "/api/reload/spawns", "", testAdminToken); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("无效刷怪配置返回 %d", rec.Code)
+	}
+	if got := engine.MonGenList[0].Count; got != 4 {
+		t.Fatalf("无效配置覆盖了在线刷新点：%d", got)
 	}
 }
