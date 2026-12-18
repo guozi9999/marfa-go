@@ -17,9 +17,11 @@ type assistOptions struct {
 	Zoom, HuntRadius int
 	MonsterFilter    string
 	HideNames        bool
+	HideCorpses      bool
 	AutoFire         bool
 	CloseFire        bool
 	AutoShield       bool
+	MagicLock        bool
 	AutoHeal         bool
 	AutoSummon       bool
 	DisableThrust    bool
@@ -47,6 +49,7 @@ func (s *PlayScene) loadAssistSettings(server, account, character string) {
 	s.State.BeltItems = [6]*BagItem{}
 	s.State.beltTypes = [6]uint16{}
 	s.assistOptions = defaultAssistOptions()
+	s.spellTarget = nil
 	s.assistItems = assistItemSettings{}
 	s.protection = newAssistProtection()
 	s.autoPickup, s.gapThrust, s.smartWideHit = false, false, false

@@ -20,15 +20,41 @@ func sendCtrl(server *netserver.TCPServer, sessionID int64, tag string) {
 	server.SendRaw(sessionID, "#+"+tag+"/"+strconv.FormatInt(time.Now().UnixMilli(), 10)+"!")
 }
 
+// combatAction 保存已起手、等待动画命中帧的动作。
+type combatAction struct {
+	tick    int64
+	envir   *Environment
+	resolve func()
+}
+
+// processCombatActions 在主循环内结算到期动作，换图或死亡时取消未出手的动作。
+func (p *PlayObject) processCombatActions(now int64) {
+	pending := p.combatActions[:0]
+	for _, action := range p.combatActions {
+		if p.Death || p.Ghost || p.envir != action.envir {
+			continue
+		}
+		if now < action.tick {
+			pending = append(pending, action)
+			continue
+		}
+		action.resolve()
+	}
+	clear(p.combatActions[len(pending):])
+	p.combatActions = pending
+}
+
 // PendingMagic 延迟魔法（火球等弹道技能的飞行时间）。
 type PendingMagic struct {
-	MagID    int
-	Power    int
-	TargetX  int
-	TargetY  int
-	TargetID int32
-	Envir    *Environment // 施法时所在地图，切图后不再结算
-	FireTick int64        // 预计命中时间
+	OriginX, OriginY int // 弹道或射线的发射点。
+	Dir              int // 直线法术发射方向。
+	MagID            int
+	Power            int
+	TargetX          int
+	TargetY          int
+	TargetID         int32
+	Envir            *Environment // 施法时所在地图，切图后不再结算
+	FireTick         int64        // 预计命中时间
 }
 
 type PlayObject struct {
@@ -200,6 +226,7 @@ type PlayObject struct {
 	SlaveIDs []int32 // 当前宠物 ID 列表
 
 	// Delphi: RM_DELAYMAGIC 延迟魔法队列 (ObjBase.pas:4565-4582)
+	combatActions []combatAction
 	PendingMagics []PendingMagic
 
 	// E2: 任务位标志（3×1024 bits，Delphi m_QuestUnitOpen/m_QuestUnit/m_QuestFlag）
@@ -333,7 +360,6 @@ func (p *PlayObject) Operate(server *netserver.TCPServer) {
 	p.ProcessStatusEffects(server, now)
 	p.DecayPkPoint(now)
 	p.CheckPKStatus(now)
-	p.processPendingMagics(server, now)
 	p.processLampDura(server, now)
 
 	if p.Death {
@@ -1227,7 +1253,50 @@ func (p *PlayObject) handleHit(msg SendMessage, server *netserver.TCPServer, now
 		sendCtrl(server, p.Session.ID, "GOOD")
 	}
 
+	// 对齐客户端 HA 挥刀模板的第 2 帧（从 0 计数），逐帧缩放攻速。
+	frame := int64(85)
+	switch rmIdent {
+	case RM_HEAVYHIT:
+		frame = 90
+	case RM_BIGHIT:
+		frame = 70
+	}
+	impact := now + 2*protocol.ScaleActionInterval(frame, p.Engine.Config.getGameplayRates().AttackSpeed)
+	x, y := p.CurrX, p.CurrY
+	p.combatActions = append(p.combatActions, combatAction{impact, p.envir, func() {
+		if p.CurrX == x && p.CurrY == y {
+			p.resolveMelee(server, msg, longHit, fireHit)
+		}
+	}})
+}
+
+// resolveMelee 按命中帧的刀口位置判定正面、刺杀和范围伤害。
+func (p *PlayObject) resolveMelee(server *netserver.TCPServer, msg SendMessage, longHit bool, fireHit *PlayerMagic) {
+	dir := msg.Param1
 	dx, dy := dirToOffset(dir)
+
+	// 一刀可能命中多格，每种剑术只练一次，升级后的属性从下一刀生效。
+	var frontHit, pierced, splash bool
+	defer func() {
+		if !frontHit && !pierced && !splash {
+			return
+		}
+		if basic := p.findMagic(3); basic != nil && p.UseItems[protocol.UWeapon] != nil {
+			p.trainSkill(basic, server)
+		}
+		if pierced {
+			p.trainSkill(p.findMagic(12), server)
+		}
+		if frontHit && msg.Ident == protocol.CMPowerHit {
+			p.trainSkill(p.findMagic(7), server)
+		}
+		if msg.Ident == protocol.CMWideHit && (frontHit || splash) {
+			p.trainSkill(p.findMagic(25), server)
+		}
+		if fireHit != nil && (frontHit || pierced) {
+			p.trainSkill(fireHit, server)
+		}
+	}()
 
 	// 刺杀对正前方第二格造成双倍伤害，无视物防，并计入同一刀的烈火加成。
 	if longHit {
@@ -1237,6 +1306,7 @@ func (p *PlayObject) handleHit(msg SendMessage, server *netserver.TCPServer, now
 				if p.hitCheck(target) {
 					attack := p.rollMeleePower(fireHit, protocol.CMLongHit)
 					p.applyDamage(server, target, max(1, attack)*2, protocol.StruckMelee)
+					pierced = true
 				} else {
 					p.sendMeleeDodge(server, target)
 				}
@@ -1247,9 +1317,9 @@ func (p *PlayObject) handleHit(msg SendMessage, server *netserver.TCPServer, now
 	// 半月与十字斩附带范围伤害，正前方仍走普通近战结算。
 	attack := p.rollMeleePower(fireHit, msg.Ident)
 	if msg.Ident == protocol.CMWideHit {
-		p.doWideAttack(server, dir, 25, attack, []int{-1, 1, 2})
+		splash = p.doWideAttack(server, dir, 25, attack, []int{-1, 1, 2})
 	} else if msg.Ident == protocol.CMCrsHit {
-		p.doWideAttack(server, dir, 39, attack, []int{-1, 1, 2, 3, 4, 5, 6})
+		splash = p.doWideAttack(server, dir, 39, attack, []int{-1, 1, 2, 3, 4, 5, 6})
 	}
 
 	target := p.findAttackTarget(p.CurrX+dx, p.CurrY+dy)
@@ -1286,9 +1356,7 @@ func (p *PlayObject) handleHit(msg SendMessage, server *netserver.TCPServer, now
 		return
 	}
 	p.applyDamage(server, target, damage, protocol.StruckMelee)
-	if fireHit != nil {
-		p.trainSkill(fireHit, server)
-	}
+	frontHit = true
 }
 
 // canMeleeAttackTarget 检查攻击模式及安全区保护，普通怪物可在区内受击。
@@ -1310,14 +1378,15 @@ func (p *PlayObject) canMeleeAttackTarget(target *BaseObject) bool {
 }
 
 // doWideAttack 结算主目标以外的剑气伤害（ObjBase.pas:22028-22075）。
-func (p *PlayObject) doWideAttack(server *netserver.TCPServer, dir, magID, attack int, offsets []int) {
+func (p *PlayObject) doWideAttack(server *netserver.TCPServer, dir, magID, attack int, offsets []int) bool {
 	pm := p.findMagic(magID)
 	// 技能等级上限为 3，先做等级缩放再按 Delphi Round 取整。
 	damage := int(math.RoundToEven(float64(attack*(pm.Level+2)) / 13))
 	if damage <= 0 {
-		return
+		return false
 	}
 
+	hit := false
 	for _, off := range offsets {
 		d := ((dir+off)%8 + 8) % 8
 		ddx, ddy := dirToOffset(d)
@@ -1337,7 +1406,9 @@ func (p *PlayObject) doWideAttack(server *netserver.TCPServer, dir, magID, attac
 			continue
 		}
 		p.applyDamage(server, t, damage, protocol.StruckMelee)
+		hit = true
 	}
+	return hit
 }
 
 // sendMeleeDodge 仅向出刀者反馈闪避。SM_STRUCK 的伤害为 0，客户端仅显示飘字。
@@ -1347,14 +1418,13 @@ func (p *PlayObject) sendMeleeDodge(server *netserver.TCPServer, target *BaseObj
 	server.Send(p.Session.ID, msg, body)
 }
 
-// hitCheck — Delphi 命中判定 (ObjBase.pas:22243):
-// m_btHitPoint < Random(target.m_btSpeedPoint) → MISS
+// hitCheck 沿用 Delphi 命中判定，战士近战打怪时每 5 级额外获得 1 点准确。
 func (p *PlayObject) hitCheck(target *BaseObject) bool {
-	spd := target.SpeedPoint
-	if spd < 1 {
-		spd = 1
+	hit := p.HitPoint
+	if p.Job == 0 && p.envir != nil && p.envir.getMonsterByBase(target) != nil {
+		hit += int(p.WAbil.Level) / 5
 	}
-	return !(p.HitPoint < rand.Intn(spd))
+	return hit >= rand.Intn(max(1, target.SpeedPoint))
 }
 
 // rollDC — 仅掷 DC 骰（不含防御减伤），用于攻城等场景。

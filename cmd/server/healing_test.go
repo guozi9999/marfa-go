@@ -60,7 +60,7 @@ func TestTaoistHealingTargets(t *testing.T) {
 		t.Fatalf("单体治愈结算后目标血量为 %d，期望 45", target.WAbil.HP)
 	}
 
-	caster.castTaoistSpell(server, 29, 10, 8, 5, 0)
+	caster.castTaoistSpell(server, 29, 10, 8, 5, 0, 0)
 	if target.WAbil.HP != 55 || edge.WAbil.HP != 100 || outside.WAbil.HP != 40 ||
 		caster.WAbil.HP != 40 || dead.WAbil.HP != 0 {
 		t.Fatalf("群体治愈范围错误：施法者=%d 目标=%d 范围边缘=%d 范围外=%d 死亡角色=%d",

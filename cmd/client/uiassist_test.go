@@ -10,6 +10,35 @@ import (
 	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
+// TestHideMonsterCorpses 验证战斗页开关、死亡动画和角色配置恢复。
+func TestHideMonsterCorpses(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AppData", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.loadAssistSettings("local", "test", "甲")
+	s.State.MySelf = NewActor(1, 3, 3, 0)
+	corpse := &Actor{Type: ActorMonster, Death: true}
+	if s.hideMonsterCorpse(corpse) {
+		t.Fatal("默认应显示尸体")
+	}
+	s.OnKey(combatAssistKey, 1)
+	x, y := s.combatAssist.AbsX()+100, s.combatAssist.AbsY()+295
+	s.ui.RouteMouseDown(x, y, 0)
+	s.ui.RouteMouseUp(x, y, 0)
+	s.loadAssistSettings("local", "test", "甲")
+	if !s.hideMonsterCorpse(corpse) || !s.hideMonsterCorpse(&Actor{Type: ActorMonster, Death: true, Skeleton: true, CurrentAction: protocol.SMSkeleton}) {
+		t.Fatal("开启后应隐藏怪物尸体及骨架")
+	}
+	if s.hideMonsterCorpse(&Actor{Type: ActorHuman, Death: true}) || s.hideMonsterCorpse(&Actor{Type: ActorMonster}) {
+		t.Fatal("玩家尸体和活怪应保持可见")
+	}
+	corpse.CurrentAction = protocol.SMNowDeath
+	if s.hideMonsterCorpse(corpse) {
+		t.Fatal("应保留倒地动画")
+	}
+}
+
 // TestAssistItemVisibility 验证逐项隐藏、全部隐藏和重新显示后的过滤结果。
 func TestAssistItemVisibility(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
@@ -47,6 +76,48 @@ func TestAssistItemVisibility(t *testing.T) {
 	}
 }
 
+// TestAssistItemTiers 验证等级边界、跨页批量操作和搜索范围。
+func TestAssistItemTiers(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.State.MySelf = NewActor(1, 3, 3, 0)
+	for i, level := range []byte{1, 2, 3, 4, 5, 20, 21, 35, 36, 0} {
+		s.State.ItemDefs[i] = &ClientItemDef{Name: string(rune('A' + i)), NeedLevel: level}
+	}
+	s.State.ItemDefs[10] = &ClientItemDef{Name: "戒指", Need: 2, NeedLevel: 10}
+	s.AddGroundItem(1, 3, 3, 0, "金币")
+	s.assistItems.rules = map[string]assistItemRule{"A": {HuntPickup: true, Priority: true}}
+	s.OnKey(combatAssistKey, 1)
+	click := func(dx, dy int) {
+		x, y := s.combatAssist.AbsX()+dx, s.combatAssist.AbsY()+dy
+		s.ui.RouteMouseDown(x, y, 0)
+		s.ui.RouteMouseUp(x, y, 0)
+	}
+	click(78, 45)
+	click(95, 265)
+	items := &s.assistItems
+	if items.tier != itemBasic || len(items.names) != 6 {
+		t.Fatalf("初级列表=%v", items.names)
+	}
+	click(390, 295)
+	if len(items.rules) != 6 || !items.rules["F"].Hidden || !items.rules["A"].Hidden {
+		t.Fatalf("跨页隐藏结果=%v", items.rules)
+	}
+	items.query = "a"
+	s.refreshAssistItems()
+	click(310, 295)
+	if items.rules["A"] != (assistItemRule{HuntPickup: true, Priority: true}) || !items.rules["F"].Hidden {
+		t.Fatalf("搜索后批量显示结果=%v", items.rules)
+	}
+	items.query = ""
+	for tier, count := range map[assistItemTier]int{itemAll: 12, itemMiddle: 2, itemHigh: 1, itemAttribute: 1, itemOther: 2} {
+		items.tier = tier
+		s.refreshAssistItems()
+		if len(items.names) != count {
+			t.Errorf("分类%d的列表=%v", tier, items.names)
+		}
+	}
+}
+
 // TestAssistPickupRules 验证同格物品按编号拾取且显示规则独立。
 func TestAssistPickupRules(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
@@ -61,6 +132,12 @@ func TestAssistPickupRules(t *testing.T) {
 	}
 	var picked int32
 	s.sendPickupItem = func(id int32) { picked = id }
+	s.State.MySelf.CurrentAction = protocol.SMRun
+	s.updateAssistPickup(900)
+	if picked != 0 {
+		t.Fatal("跑动途中提前自动拾取")
+	}
+	s.State.MySelf.CurrentAction = 0
 	s.updateAssistPickup(1000)
 	if picked != 12 {
 		t.Fatalf("普通拾取应选隐藏但优先的物品，实际编号 %d", picked)
@@ -86,17 +163,52 @@ func TestAssistSettingsRoundTrip(t *testing.T) {
 	s.assistOptions.Zoom = 85
 	s.saveAssistSettings()
 	s.assistOptions.Zoom = 90
+	s.assistOptions.MagicLock = true
 	s.protection.rules[protectHealth].Item = "强效金创药"
 	s.assistItems.rules = map[string]assistItemRule{"金币": {HuntPickup: true}}
 	s.saveAssistSettings()
 	s.loadAssistSettings("test:7000", "account", "角色甲")
-	if s.assistOptions.Zoom != 90 || s.protection.rules[protectHealth].Item != "强效金创药" || !s.assistItems.rules["金币"].HuntPickup {
+	if s.assistOptions.Zoom != 90 || !s.assistOptions.MagicLock || s.protection.rules[protectHealth].Item != "强效金创药" || !s.assistItems.rules["金币"].HuntPickup {
 		t.Fatal("重读配置后未恢复最后一次设置")
 	}
 	s.loadAssistSettings("test:7000", "account", "角色乙")
-	if s.assistOptions.Zoom != 100 || s.assistItems.rules["金币"].HuntPickup {
+	if s.assistOptions.Zoom != 100 || s.assistOptions.MagicLock || s.assistItems.rules["金币"].HuntPickup {
 		t.Fatal("另一个角色继承了旧角色设置")
 	}
+}
+
+// TestMagicLockHotkey 验证内挂开关、快捷键保持目标和 Esc 解除锁定。
+func TestMagicLockHotkey(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.State.MySelf = NewActor(1, 4, 4, 0)
+	s.State.Magics = []LearnedMagic{{MagID: 22, Key: '1'}}
+	s.cam = engine.NewCamera(ScreenWidth, ScreenHeight)
+	monster := NewActor(2, 6, 5, 0)
+	monster.Type = ActorMonster
+	s.State.Actors.Add(monster)
+	var skill int
+	var target int32
+	s.SetSendSpell(func(id, _, _ int, actorID int32) { skill, target = id, actorID })
+
+	s.OnKey(combatAssistKey, 1)
+	s.OnMouse(float64(s.combatAssist.AbsX()+300), float64(s.combatAssist.AbsY()+280), 0, 1, 0)
+	s.OnMouse(float64(s.combatAssist.AbsX()+300), float64(s.combatAssist.AbsY()+280), 0, 0, 0)
+	s.OnKey(combatAssistKey, 1)
+	s.mouseX, s.mouseY = 6*engine.TileWidth, 5*engine.TileHeight-10
+
+	cast := func(wantTarget int32) {
+		t.Helper()
+		s.lastSpellTick = 0
+		s.OnKey(290, 1)
+		if skill != 22|spellLockFlag || target != wantTarget {
+			t.Fatalf("施法技能=%d，目标=%d，预期锁定目标=%d", skill, target, wantTarget)
+		}
+	}
+	cast(monster.RecogID)
+	s.mouseX, s.mouseY = 0, 0
+	cast(monster.RecogID)
+	s.OnKey(keyEscape, 1)
+	cast(0)
 }
 
 // TestAssistHunt 验证客户端走可通行的下一步，死亡后结束挂机。
@@ -174,5 +286,26 @@ func TestAssistProtection(t *testing.T) {
 	s.updateProtection(20000)
 	if used != 0 {
 		t.Fatal("角色死亡后不应自动使用物品")
+	}
+}
+
+// TestPickupAfterWalk 验证移动中的手动拾取仅在落脚后发送一次。
+func TestPickupAfterWalk(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	my := NewActor(1, 3, 3, 0)
+	s.State.MySelf = my
+	calls := 0
+	s.sendPickup = func() { calls++ }
+	my.CurrentAction = protocol.SMWalk
+	s.pickupRequested = true
+	s.updateAssistPickup(1000)
+	if calls != 0 {
+		t.Fatal("移动中提前拾取")
+	}
+	my.CurrentAction = 0
+	s.updateAssistPickup(1100)
+	s.updateAssistPickup(1200)
+	if calls != 1 {
+		t.Fatalf("拾取请求次数 %d", calls)
 	}
 }

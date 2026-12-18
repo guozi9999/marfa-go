@@ -156,53 +156,59 @@ func TestWorldExpansion(t *testing.T) {
 		player.ProcessMessage(SendMessage{Ident: protocol.CMMerchantDlgSelect, Param1: int(npc.ID), Msg: "@" + label}, srv)
 	}
 	visited := make(map[string]bool)
-	for page, previous := "teleport-expansion", ""; page != ""; {
-		section := script.Labels[page][0]
-		next := ""
-		for _, tag := range extractDialogLabels(strings.Join(section.SayText, "\\")) {
-			if !strings.HasPrefix(tag, "teleport-expansion-dest-") {
-				if strings.HasPrefix(tag, "teleport-expansion-page-") && tag != previous {
-					next = tag
-				}
-				continue
-			}
-			if player.envir != nil {
-				player.envir.RemoveObject(player.CurrX, player.CurrY, OS_MOVINGOBJECT, player)
-			}
-			player.envir, player.MapName, player.CurrX, player.CurrY = source, source.Name, 330, 270
-			source.AddObject(player.CurrX, player.CurrY, OS_MOVINGOBJECT, player)
-			player.ProcessMessage(SendMessage{Ident: protocol.CMClickNPC, Param1: int(npc.ID)}, srv)
-			read(protocol.SMMerchantSay)
-			for link := "teleport-expansion"; ; {
-				click(link)
-				menu := read(protocol.SMMerchantSay)
-				if link == page {
-					break
-				}
-				_, after, _ := strings.Cut(menu, "<下一页/@")
-				link, _, _ = strings.Cut(after, ">")
-				if link == "" {
-					t.Fatalf("无法翻到 %s", page)
-				}
-			}
-			click(tag)
-			name := read(protocol.SMChangeMap)
-			point, ok := maps.expansionEntries[player.envir]
-			if !ok || visited[name] || player.MapName != name || point != [2]int{player.CurrX, player.CurrY} || player.Gold != 0 {
-				t.Fatalf("传送目的地异常 %s (%d,%d)", name, player.CurrX, player.CurrY)
-			}
-			visited[name] = true
-			for _, route := range config.Routes {
-				if route.SrcMap == name && abs(route.SrcX-point[0])+abs(route.SrcY-point[1]) == 1 {
-					player.CheckMapRoute(srv, [2]int{route.SrcX, route.SrcY})
-					if returned := read(protocol.SMChangeMap); !strings.EqualFold(returned, route.DstMap) {
-						t.Errorf("%s 返回到 %s，期望 %s", name, returned, route.DstMap)
-					}
-					break
-				}
-			}
+	for _, region := range teleportMapRegions {
+		if region.minPower == 0 {
+			continue
 		}
-		previous, page = page, next
+		root := "teleport-dangerous-maps-" + region.key
+		for page, previous := root, ""; page != ""; {
+			section := script.Labels[page][0]
+			next := ""
+			for _, tag := range extractDialogLabels(strings.Join(section.SayText, "\\")) {
+				if !strings.HasPrefix(tag, root+"-dest-") {
+					if strings.HasPrefix(tag, root+"-page-") && tag != previous {
+						next = tag
+					}
+					continue
+				}
+				if player.envir != nil {
+					player.envir.RemoveObject(player.CurrX, player.CurrY, OS_MOVINGOBJECT, player)
+				}
+				player.envir, player.MapName, player.CurrX, player.CurrY = source, source.Name, 330, 270
+				source.AddObject(player.CurrX, player.CurrY, OS_MOVINGOBJECT, player)
+				player.ProcessMessage(SendMessage{Ident: protocol.CMClickNPC, Param1: int(npc.ID)}, srv)
+				read(protocol.SMMerchantSay)
+				for link := root; ; {
+					click(link)
+					menu := read(protocol.SMMerchantSay)
+					if link == page {
+						break
+					}
+					_, after, _ := strings.Cut(menu, "<下一页/@")
+					link, _, _ = strings.Cut(after, ">")
+					if link == "" {
+						t.Fatalf("无法翻到 %s", page)
+					}
+				}
+				click(tag)
+				name := read(protocol.SMChangeMap)
+				point, ok := maps.expansionEntries[player.envir]
+				if !ok || visited[name] || player.MapName != name || point != [2]int{player.CurrX, player.CurrY} || player.Gold != 0 {
+					t.Fatalf("传送目的地异常 %s (%d,%d)", name, player.CurrX, player.CurrY)
+				}
+				visited[name] = true
+				for _, route := range config.Routes {
+					if route.SrcMap == name && abs(route.SrcX-point[0])+abs(route.SrcY-point[1]) == 1 {
+						player.CheckMapRoute(srv, [2]int{route.SrcX, route.SrcY})
+						if returned := read(protocol.SMChangeMap); !strings.EqualFold(returned, route.DstMap) {
+							t.Errorf("%s 返回到 %s，期望 %s", name, returned, route.DstMap)
+						}
+						break
+					}
+				}
+			}
+			previous, page = page, next
+		}
 	}
 	if len(visited) != 26 {
 		t.Errorf("通过 NPC 实际直达 %d 张地图，期望 26", len(visited))

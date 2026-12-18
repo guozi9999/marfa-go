@@ -91,20 +91,19 @@ type teleportDestination struct {
 	fee          int
 }
 
-// teleportMapRegions 按原版地图编号归并同一区域的洞穴、楼层和房间。
+// teleportMapRegions 按最强单怪的生命值与攻击力乘积分档，零分留给无怪场景。
 var teleportMapRegions = []struct {
 	key, title string
-	prefixes   []string
+	minPower   int
 }{
-	{"bichon", "比奇与沃玛", []string{"0", "d00", "d01", "d02", "d03", "d04", "d05", "dm0", "d40", "d41", "e00"}},
-	{"snake", "毒蛇山谷", []string{"d42", "e40"}},
-	{"mongchon", "盟重与沙巴克", []string{"3", "d5", "d6", "d7", "e60", "e70", "m001", "s001", "h20"}},
-	{"redmoon", "白日门与赤月", []string{"11", "d100", "d12"}},
-	{"fengmo", "封魔谷", []string{"4", "d200", "d201", "b34", "l00", "m100"}},
-	{"cangyue", "苍月与雷炎", []string{"5", "d205", "d206", "d207", "d208", "h301", "hl", "ev00"}},
-	{"dragon", "魔龙、狐月与南蛮", []string{"6", "ga1", "b357", "fox", "hsdk", "dygw", "ygfx", "nanm", "hero1"}},
-	{"illusion", "幻境与圣域", []string{"h0", "h10", "b0", "b1", "b2", "b30", "b31", "b32"}},
-	{"other", "其他场景", []string{""}},
+	{"basic", "初级区域", 1},
+	{"middle", "中级区域", 5000},
+	{"high", "高级区域", 15000},
+	{"danger", "险恶区域", 40000},
+	{"nightmare", "噩梦区域", 100000},
+	{"legend", "传说区域", 300000},
+	{"holy", "圣战区域", 2000000},
+	{"other", "其他场景", 0},
 }
 
 // buildTeleportCatalog 为整个世界生成一份脚本。城镇以实际 NPC 站位为中心，
@@ -114,16 +113,14 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		"main": {{Conditions: []string{"CHECKPKPOINT 2"}, SayText: []string{
 			"你的 PK 值达到 2，传送员暂不提供服务。", "<离开/@exit>",
 		}, ElseAct: []string{"GOTO @main-1"}}},
-		"main-1": {{SayText: []string{
-			"<险恶地图/@teleport-dangerous-maps>", "<洞穴最高层直达/@teleport-deep-dungeons>",
-			"<城镇传送/@teleport-towns>", "<离开/@exit>",
-		}}},
 	}}
 
 	m.teleportLandings = make(map[*Environment][2]int)
-	var towns, otherMaps, dangerous, deepDungeons []teleportDestination
-	var expansionMaps []teleportDestination
+	var towns, deepDungeons []teleportDestination
+	regions := make([][]teleportDestination, len(teleportMapRegions))
 	monsterLevels := make(map[*Environment]int)
+	power := make(map[*Environment]int)
+	// 传送费仍按等级计算，分组单独排除守卫和练功师。
 	for _, spawn := range spawns {
 		if spawn.Count <= 0 || spawn.MonName == "弓箭守卫" {
 			continue
@@ -133,6 +130,9 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		if monsters != nil {
 			if def := monsters.GetByName(spawn.MonName); def != nil {
 				level = max(level, def.Lvl)
+				if def.Race != 11 && def.Race != 55 && spawn.MonName != "带刀护卫1" {
+					power[env] = max(power[env], def.HP*max(def.DCMax, def.MC, 1))
+				}
 			}
 		}
 		monsterLevels[env] = level
@@ -162,6 +162,17 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		}
 	}
 
+	// 取满足门槛的最高档，无战斗怪物的地图单独收纳。
+	addMap := func(env *Environment, dest teleportDestination) {
+		i := len(teleportMapRegions) - 1
+		for j, region := range teleportMapRegions[:i] {
+			if power[env] < region.minPower {
+				break
+			}
+			i = j
+		}
+		regions[i] = append(regions[i], dest)
+	}
 	names := m.GetMapList()
 	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
 	for _, name := range names {
@@ -169,14 +180,14 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		title := teleportMapTitle(env)
 		if point, ok := m.expansionEntries[env]; ok {
 			m.teleportLandings[env] = point
-			expansionMaps = append(expansionMaps, teleportDestination{title, env.Name, point, true, 0})
+			addMap(env, teleportDestination{title, env.Name, point, true, 0})
 			continue
 		}
 		level, hasMonsters := monsterLevels[env]
 		fee := mapTeleportFee(level)
 		if point, city := m.teleportLandings[env]; city {
 			if hasMonsters {
-				dangerous = append(dangerous, teleportDestination{title, env.Name, point, true, fee})
+				addMap(env, teleportDestination{title, env.Name, point, true, fee})
 			}
 			continue
 		}
@@ -194,30 +205,15 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 			}
 			deepDungeons = append(deepDungeons, dest)
 		}
-		if hasMonsters {
-			dangerous = append(dangerous, dest)
+		if !hasMonsters && (strings.ContainsAny(title, "店铺") || strings.Contains(title, "仓库") ||
+			strings.Contains(title, "客栈") || strings.Contains(title, "旅馆") || strings.Contains(title, "钱庄") || strings.Contains(title, "药品屋")) {
 			continue
 		}
-		if strings.ContainsAny(title, "店铺") || strings.Contains(title, "仓库") ||
-			strings.Contains(title, "客栈") || strings.Contains(title, "旅馆") || strings.Contains(title, "钱庄") || strings.Contains(title, "药品屋") {
-			continue
-		}
-		otherMaps = append(otherMaps, dest)
+		addMap(env, dest)
 	}
 
-	const regionMenu = "teleport-dangerous-maps"
-	regions := make([][]teleportDestination, len(teleportMapRegions))
-	for _, dest := range append(dangerous, otherMaps...) {
-		id := strings.ToLower(dest.mapID)
-		for i, region := range teleportMapRegions {
-			if slices.ContainsFunc(region.prefixes, func(prefix string) bool { return strings.HasPrefix(id, prefix) }) {
-				regions[i] = append(regions[i], dest)
-				break
-			}
-		}
-	}
-	menu := &ScriptSection{SayText: []string{"险恶地图 · 请选择区域"}}
-	script.Labels[regionMenu] = []*ScriptSection{menu}
+	menu := &ScriptSection{}
+	script.Labels["main-1"] = []*ScriptSection{menu}
 	var regionLinks []string
 	for i, region := range teleportMapRegions {
 		destinations := regions[i]
@@ -236,21 +232,16 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 				destinations[j].title = fmt.Sprintf("%s·第 %d 区", dest.title, positions[dest.title])
 			}
 		}
-		key := regionMenu + "-" + region.key
+		key := "teleport-dangerous-maps-" + region.key
 		regionLinks = append(regionLinks, fmt.Sprintf("<%s/@%s>", region.title, key))
-		script.addTeleportPages(key, region.title, regionMenu, destinations)
+		script.addTeleportPages(key, region.title, "main", destinations)
 	}
 	for i := 0; i < len(regionLinks); i += 2 {
 		menu.SayText = append(menu.SayText, strings.Join(regionLinks[i:min(i+2, len(regionLinks))], "    "))
 	}
-	menu.SayText = append(menu.SayText, "<返回/@main>")
+	menu.SayText = append(menu.SayText, "<洞穴最高层直达/@teleport-deep-dungeons>", "<城镇传送/@teleport-towns>", "<离开/@exit>")
 	script.addTeleportPages("teleport-towns", "城镇", "main", towns)
 	script.addTeleportPages("teleport-deep-dungeons", "洞穴最高层", "main", deepDungeons)
-	if len(expansionMaps) > 0 {
-		main := script.Labels["main-1"][0]
-		main.SayText = append([]string{"<新增地图直达/@teleport-expansion>"}, main.SayText...)
-		script.addTeleportPages("teleport-expansion", "新增地图", "main", expansionMaps)
-	}
 	return script
 }
 

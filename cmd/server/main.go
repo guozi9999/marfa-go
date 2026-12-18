@@ -632,6 +632,10 @@ func main() {
 		case <-meleeTicker.C:
 			now := time.Now().UnixMilli()
 			for _, player := range userEngine.allPlayers() {
+				if len(player.combatActions) > 0 {
+					player.processCombatActions(now)
+				}
+				player.processPendingMagics(server, now)
 				if player.lockedMeleeUntil > now {
 					player.processMessages(server)
 					player.processLockedMelee(server, now)

@@ -61,6 +61,7 @@ func TestFakePlayerProgression(t *testing.T) {
 	tick := func() {
 		bot.nextThink, p.MoveTick, p.HitTick, p.LastActionTick = 0, 0, 0, 0
 		engine.processFakePlayers(server, time.Now().UnixMilli())
+		p.processCombatActions(p.HitTick + 200)
 	}
 	for i := 0; i < 20 && !mon.Death; i++ {
 		tick()

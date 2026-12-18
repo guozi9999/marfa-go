@@ -20,6 +20,9 @@ type PlayerMagic struct {
 	TrainPoint int  `json:"trainPoint"`
 }
 
+// spellLockFlag 在 CMSpell.Param 中标记手动施法的魔法锁定。
+const spellLockFlag = 0x4000
+
 // amuletSkills 记录道术每次施法消耗的护身符数量。
 var amuletSkills = map[int]int{
 	13: 1, 14: 1, 15: 1, 16: 1, 17: 1, 18: 1, 19: 1, 30: 5, 50: 1,
@@ -42,10 +45,10 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 	magID := msg.Param1
 	// CMSpell.Param 的高位标记内挂施法，技能沿用正常消耗和伤害结算。
 	auto := magID&0x8000 != 0
+	lock := magID&spellLockFlag != 0
+	magID &^= 0x8000 | spellLockFlag
 	huntAttack := false
 	if auto {
-		magID &= 0x7fff
-		msg.Param1 = magID
 		if p.Death || p.Ghost || p.OnHorse || p.envir == nil {
 			return
 		}
@@ -167,9 +170,15 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 	targetX, targetY := msg.Param2, msg.Param3
 	var healingTarget *PlayObject
 	switch magID {
-	case 8, 17, 18, 21, 24, 27, 30, 31, 35, 41, 46, 48, 50, 55, 74:
-		// 自身和当前朝向技能无需鼠标位置。
+	case 8, 17, 18, 21, 24, 30, 31, 41, 46, 48, 50, 55, 74:
+		// 自身技能以施法者为中心。
 		targetX, targetY = p.CurrX, p.CurrY
+	case 27, 35:
+		// 冲撞和推击可朝锁定目标出手。
+		targetX, targetY = p.CurrX, p.CurrY
+		if lock {
+			targetX, targetY = p.autoLockMagicTarget(magID, targetX, targetY, msg.TargetID)
+		}
 	case 2:
 		healingTarget, _ = p.envir.getObjectByID(msg.TargetID).(*PlayObject)
 		if healingTarget == nil || healingTarget.Death || healingTarget.Ghost {
@@ -180,7 +189,14 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		}
 		targetX, targetY = healingTarget.CurrX, healingTarget.CurrY
 	default:
-		targetX, targetY = p.autoLockMagicTarget(magID, targetX, targetY, msg.TargetID)
+		if lock {
+			targetX, targetY = p.autoLockMagicTarget(magID, targetX, targetY, msg.TargetID)
+		} else if autoTargetMagic(magID) {
+			// 直接指向对象和挂机选择的对象仍按其当前坐标施法。
+			if target := p.liveSpellTarget(msg.TargetID); target != nil {
+				targetX, targetY = target.CurrX, target.CurrY
+			}
+		}
 	}
 	dir := p.Dir
 	if targetX != p.CurrX || targetY != p.CurrY {
@@ -325,16 +341,22 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		power = p.rollAttackPower(power, ability)
 	}
 
+	var selectedID int32
+	if lock || magID == 11 {
+		selectedID = msg.TargetID
+	}
+	// 攻击法术在施法动作第 4 帧释放，弹道和落地时间从释放时起算。
+	const releaseDelay = 4 * 60
 	switch def.Job {
 	case 0:
 		p.castWarriorSpell(server, magID, power, targetX, targetY)
 	case 1:
 		if mirror {
 			p.summonPet(magID, petX, p.CurrY)
-			p.sendMagicFire(server, magID, petX, p.CurrY, 0)
+			p.sendMagicFire(server, magID, petX, p.CurrY, 0, 0)
 		} else if magID == 21 {
 			// 瞬息移动按熟练度判定，成功时随机传送到出生省。
-			p.sendMagicFire(server, magID, targetX, targetY, 0)
+			p.sendMagicFire(server, magID, targetX, targetY, 0, 0)
 			if rand.Intn(11) < pm.Level*2+4 {
 				p.teleportRandomTo(server, blinkMap)
 			} else {
@@ -344,17 +366,29 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 			if magID == 31 {
 				p.bubbleLevel = pm.Level
 			}
-			p.castMageSpell(server, magID, power, targetX, targetY, msg.TargetID)
+			cast := func() { p.castMageSpell(server, magID, power, targetX, targetY, selectedID, dir) }
+			switch magID {
+			case 31, 20:
+				cast()
+			default:
+				p.combatActions = append(p.combatActions, combatAction{now + releaseDelay, p.envir, cast})
+			}
 		}
 	case 2:
 		if healingTarget != nil {
 			p.healTarget(server, healingTarget, power)
-			p.sendMagicFire(server, magID, targetX, targetY, 0)
+			p.sendMagicFire(server, magID, targetX, targetY, 0, 0)
 		} else if summon {
 			p.summonPet(magID, petX, p.CurrY)
-			p.sendMagicFire(server, magID, targetX, targetY, 0)
+			p.sendMagicFire(server, magID, targetX, targetY, 0, 0)
 		} else {
-			p.castTaoistSpell(server, magID, power, targetX, targetY, poisonKind)
+			cast := func() { p.castTaoistSpell(server, magID, power, targetX, targetY, poisonKind, selectedID) }
+			switch magID {
+			case 6, 13, 48:
+				p.combatActions = append(p.combatActions, combatAction{now + releaseDelay, p.envir, cast})
+			default:
+				cast()
+			}
 		}
 		if reagentSlot >= 0 {
 			p.consumeSpellReagent(server, reagentSlot, reagentCost)
@@ -368,20 +402,40 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 	log.Logf(log.LevelInfo, "Magic", "%s cast %s (id=%d, power=%d)", p.Name, def.MagName, magID, power)
 }
 
-// autoLockMagicTarget 优先使用明确选中的怪物，否则寻找技能能命中的最近怪物。
+// liveSpellTarget 在当前地图中查找存活且可见的角色或怪物。
+func (p *PlayObject) liveSpellTarget(id int32) *BaseObject {
+	switch obj := p.envir.getObjectByID(id).(type) {
+	case *MonsterObject:
+		if !obj.Death && !obj.Ghost && !obj.Hidden {
+			return obj.BaseObject
+		}
+	case *PlayObject:
+		if obj.ID != p.ID && !obj.Death && !obj.Ghost && !obj.Hidden {
+			return obj.BaseObject
+		}
+	}
+	return nil
+}
+
+// autoLockMagicTarget 用目标实时位置瞄准，没有选中对象时为攻击技能寻找附近怪物。
 func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int, int) {
-	if !autoTargetMagic(magID) || p.envir == nil {
-		return tx, ty
-	}
-	// 优先使用指向的存活怪物实时位置，之后仍按实际位置校验射程。
-	if mon, ok := p.envir.getObjectByID(targetID).(*MonsterObject); ok && !mon.Death && !mon.Ghost && !mon.Hidden {
-		return mon.CurrX, mon.CurrY
-	}
-	if magID == 11 && targetID != 0 {
-		if player, ok := p.envir.getObjectByID(targetID).(*PlayObject); ok && !player.Death && !player.Ghost && !player.Hidden {
-			return player.CurrX, player.CurrY
+	target := p.liveSpellTarget(targetID)
+	switch magID {
+	case 14, 15, 19, 29:
+		// 范围增益和治疗可跟随玩家，也可按光标位置施放。
+		if p.envir.getPlayerByBase(target) != nil {
+			return target.CurrX, target.CurrY
 		}
 		return tx, ty
+	case 20, 32:
+		// 诱惑之光和圣言术只有怪物目标。
+		if p.envir.getMonsterByBase(target) != nil {
+			return target.CurrX, target.CurrY
+		}
+	default:
+		if target != nil {
+			return target.CurrX, target.CurrY
+		}
 	}
 	if target := p.findAttackTarget(tx, ty); target != nil && !target.Hidden && p.envir.getMonsterByBase(target) != nil {
 		return tx, ty
@@ -389,6 +443,10 @@ func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int
 	attackRange := p.Engine.Config.GetMagicAttackRange()
 	lineSpell := magID == 9 || magID == 10
 	switch magID {
+	case 27:
+		attackRange = min(attackRange, 3)
+	case 35:
+		attackRange = min(attackRange, 1)
 	case 9:
 		attackRange = min(attackRange, 4)
 	case 10:
@@ -399,7 +457,8 @@ func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int
 	bestDist := attackRange + 1
 	for _, obj := range p.envir.GetRangeObjects(p.CurrX, p.CurrY, attackRange) {
 		mon, ok := obj.(*MonsterObject)
-		if !ok || mon.Death || mon.Ghost || mon.Hidden || mon.PlayerMasterID != 0 || mon.IsSafeZoneGuard {
+		if !ok || mon.Death || mon.Ghost || mon.Hidden || mon.PlayerMasterID != 0 || mon.IsSafeZoneGuard ||
+			(magID == 32 && mon.LifeAttrib != LA_UNDEAD) {
 			continue
 		}
 		dx, dy := absInt(mon.CurrX-p.CurrX), absInt(mon.CurrY-p.CurrY)
@@ -415,7 +474,7 @@ func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int
 	return bestX, bestY
 }
 
-// autoTargetMagic 判断技能是否可在未选中目标时自动瞄准怪物。
+// autoTargetMagic 判断关闭魔法锁定时仍按对象直接瞄准的技能。
 func autoTargetMagic(magID int) bool {
 	switch magID {
 	case 1, 5, 6, 9, 10, 11, 13, 20, 32, 44, 45:
@@ -423,6 +482,24 @@ func autoTargetMagic(magID int) bool {
 	default:
 		return false
 	}
+}
+
+// spellVictim 优先取落点上锁定的对象，避免命中同格的其他对象。
+func (p *PlayObject) spellVictim(tx, ty int, selectedID int32) *BaseObject {
+	var target *BaseObject
+	if selectedID == 0 {
+		target = p.findAttackTarget(tx, ty)
+	} else {
+		target = p.liveSpellTarget(selectedID)
+	}
+	if target == nil || target.CurrX != tx || target.CurrY != ty {
+		return nil
+	}
+	if player := p.envir.getPlayerByBase(target); player != nil &&
+		(!p.canMeleeAttackTarget(target) || p.IsProtectTarget(player)) {
+		return nil
+	}
+	return target
 }
 
 // castWarriorSpell 结算战士的主动技能。
@@ -543,7 +620,7 @@ func (p *PlayObject) castWarriorSpell(server *netserver.TCPServer, magID, power,
 			mon.lionRoarUntil = max(mon.lionRoarUntil, until)
 			stunned = true
 		}
-		p.sendMagicFire(server, magID, p.CurrX, p.CurrY, 0)
+		p.sendMagicFire(server, magID, p.CurrX, p.CurrY, 0, 0)
 		if !stunned {
 			p.sysMsg(server, "附近没有可被狮子吼震慑的怪物。")
 		}
@@ -588,86 +665,54 @@ func (p *PlayObject) sendRushMovement(server *netserver.TCPServer, msg SendMessa
 	p.sendMovementToClient(server, protocol.SMRushKung, msg)
 }
 
-// castMageSpell 处理法师技能的伤害和特效。
-func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx, ty int, selectedID int32) {
-	// Delphi: 弹道魔法遮挡检测 (ObjBase.pas:24055-24089)
-	switch magID {
-	case 1, 5, 44, 45:
-		if !p.magCanHitTarget(tx, ty) {
-			p.sendMagicFire(server, magID, tx, ty, 0)
-			return
+// launchProjectile 按发射距离计算飞行时间。配置值对应水平八格，火符速度为火球的一半。
+func (p *PlayObject) launchProjectile(server *netserver.TCPServer, magID, power, tx, ty int, selectedID int32) {
+	if selectedID != 0 {
+		if target := p.liveSpellTarget(selectedID); target != nil {
+			tx, ty = target.CurrX, target.CurrY
 		}
 	}
+	dx, dy := tx-p.CurrX, ty-p.CurrY
+	distance := math.Hypot(float64(dx), float64(dy)*32/48)
+	delay := p.Engine.Config.GetProjectileDelay()
+	if magID == 13 {
+		delay *= 2
+	}
+	flight := max(int64(50), int64(math.Round(distance*float64(delay)/8)))
+	var id int32
+	target := p.spellVictim(tx, ty, selectedID)
+	if target != nil {
+		id = target.ID
+	}
+	if (id != 0 || (selectedID == 0 && magID != 13)) && max(absInt(dx), absInt(dy)) <= p.Engine.Config.GetMagicAttackRange() && p.magCanHitTarget(tx, ty) {
+		p.PendingMagics = append(p.PendingMagics, PendingMagic{MagID: magID, Power: power, TargetX: tx, TargetY: ty, TargetID: id, OriginX: p.CurrX, OriginY: p.CurrY, Envir: p.envir, FireTick: time.Now().UnixMilli() + flight})
+	}
+	p.sendMagicFire(server, magID, tx, ty, id, flight)
+}
 
+// castMageSpell 处理法师技能的伤害和特效。
+func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx, ty int, selectedID int32, dir int) {
 	switch magID {
 	case 1, 5, 44:
-		// Delphi: 弹道魔法飞行延迟 (Magic.pas:285-292, ObjBase.pas:4565-4582)
-		var targetID int32
-		if target := p.findAttackTarget(tx, ty); target != nil {
-			targetID = target.ID
-		}
-		p.PendingMagics = append(p.PendingMagics, PendingMagic{
-			MagID:    magID,
-			Power:    power,
-			TargetX:  tx,
-			TargetY:  ty,
-			TargetID: targetID,
-			Envir:    p.envir,
-			FireTick: time.Now().UnixMilli() + p.Engine.Config.GetProjectileDelay(),
-		})
-		p.sendMagicFire(server, magID, tx, ty, targetID)
+		p.launchProjectile(server, magID, power, tx, ty, selectedID)
 		return
 	case 9, 10:
-		// 直线技能在出手时确定被击对象，整条射线同时命中。
-		dx, dy := dirToOffset(p.Dir)
-		distance := 4
-		if magID == 10 {
-			distance = 8
-		}
-		fireTick := time.Now().UnixMilli() + 600
-		for step := 1; step <= distance; step++ {
-			x, y := p.CurrX+dx*step, p.CurrY+dy*step
-			if !p.envir.CanWalkEx(x, y, true) {
-				break
-			}
-			target := p.findAttackTarget(x, y)
-			if target == nil || rand.Intn(10) < target.AntiMagic {
-				continue
-			}
-			if magID == 10 {
-				power = int(math.RoundToEven(float64(power) * 1.5))
-			}
-			p.PendingMagics = append(p.PendingMagics, PendingMagic{MagID: magID, Power: power, TargetID: target.ID, Envir: p.envir, FireTick: fireTick})
-		}
+		// 保存射线的起点和方向，生效时再逐格判断命中。
+		dx, dy := dirToOffset(dir)
+		delay := int64(6 * 50)
 		if magID == 10 {
 			tx, ty = p.CurrX+dx, p.CurrY+dy
+			delay = 3 * 80
 		}
+		p.PendingMagics = append(p.PendingMagics, PendingMagic{MagID: magID, Power: power, OriginX: p.CurrX, OriginY: p.CurrY, Dir: dir, Envir: p.envir, FireTick: time.Now().UnixMilli() + delay})
 	case 11, 45:
-		// 雷电术和灭天火在落点播放特效，延迟结算原目标。
-		var target *BaseObject
-		if magID == 11 && selectedID != 0 {
-			switch obj := p.envir.getObjectByID(selectedID).(type) {
-			case *MonsterObject:
-				target = obj.BaseObject
-			case *PlayObject:
-				target = obj.BaseObject
-			}
-		} else {
-			target = p.findAttackTarget(tx, ty)
+		// 雷电和灭天火在第 4 帧落下，躲避和伤害在落点判定。
+		delay := int64(4 * 50)
+		if magID == 45 {
+			delay = 4 * 80
 		}
-		if player := p.envir.getPlayerByBase(target); player != nil &&
-			(!p.canMeleeAttackTarget(target) || p.IsProtectTarget(player)) {
-			target = nil
-		}
-		if target != nil && target.ID != p.ID && !target.Death && !target.Ghost && !target.Hidden &&
-			rand.Intn(10) >= target.AntiMagic {
-			if mon := p.envir.getMonsterByBase(target); mon != nil && mon.LifeAttrib == LA_UNDEAD {
-				power = int(math.RoundToEven(float64(power) * 1.5))
-			}
-			p.PendingMagics = append(p.PendingMagics, PendingMagic{
-				MagID: magID, Power: power, TargetX: tx, TargetY: ty,
-				TargetID: target.ID, Envir: p.envir, FireTick: time.Now().UnixMilli() + 600,
-			})
+		if target := p.spellVictim(tx, ty, selectedID); target != nil && (magID == 11 || p.magCanHitTarget(tx, ty)) {
+			p.PendingMagics = append(p.PendingMagics, PendingMagic{MagID: magID, Power: power, TargetX: tx, TargetY: ty, TargetID: target.ID, Envir: p.envir, FireTick: time.Now().UnixMilli() + delay})
 		}
 	case 23, 24, 33, 47, 1012, 58:
 		// 范围法术先显示特效，落地时再查找覆盖范围内的目标。
@@ -739,12 +784,12 @@ func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx
 			}
 		}
 	}
-	p.sendMagicFire(server, magID, tx, ty, 0)
+	p.sendMagicFire(server, magID, tx, ty, 0, 0)
 }
 
 // castTaoistSpell 结算道术并发送对应的技能特效。
-func (p *PlayObject) castTaoistSpell(server *netserver.TCPServer, magID, power, tx, ty, poisonKind int) {
-	var projectileTarget int32
+func (p *PlayObject) castTaoistSpell(server *netserver.TCPServer, magID, power, tx, ty, poisonKind int, selectedID int32) {
+
 	switch magID {
 	case 29: // Delphi Magic.pas:172-193，治疗指向格及其周围一格。
 		for _, obj := range p.envir.GetRangeObjects(tx, ty, 1) {
@@ -755,7 +800,7 @@ func (p *PlayObject) castTaoistSpell(server *netserver.TCPServer, magID, power, 
 			}
 		}
 	case 6:
-		target := p.findAttackTarget(tx, ty)
+		target := p.spellVictim(tx, ty, selectedID)
 		if target != nil {
 			switch victim := p.envir.getObjectByID(target.ID).(type) {
 			case *PlayObject:
@@ -771,14 +816,8 @@ func (p *PlayObject) castTaoistSpell(server *netserver.TCPServer, magID, power, 
 			target.broadcastCharacterStatus()
 		}
 	case 13:
-		target := p.findAttackTarget(tx, ty)
-		if target != nil && p.magCanHitTarget(tx, ty) {
-			projectileTarget = target.ID
-			p.PendingMagics = append(p.PendingMagics, PendingMagic{
-				MagID: magID, Power: power, TargetX: tx, TargetY: ty,
-				TargetID: target.ID, Envir: p.envir, FireTick: time.Now().UnixMilli() + 1200,
-			})
-		}
+		p.launchProjectile(server, magID, power, tx, ty, selectedID)
+		return
 	case 16: // 困魔咒定住目标区域内符合等级条件的野怪，并在周围显示圣幕。
 		duration := int64(40+int(p.WAbil.SC&0xFFFF)*3) * 1000
 		until := time.Now().UnixMilli() + duration
@@ -847,7 +886,7 @@ func (p *PlayObject) castTaoistSpell(server *netserver.TCPServer, magID, power, 
 			}
 		}
 	case 28: // 心灵启示：延迟 1.5s 开启目标头顶血条（Delphi Magic.pas:522-531）
-		target := p.findAttackTarget(tx, ty)
+		target := p.spellVictim(tx, ty, selectedID)
 		if target != nil && !target.ShowHP {
 			lv := 0
 			if m := p.findMagic(28); m != nil {
@@ -879,7 +918,7 @@ func (p *PlayObject) castTaoistSpell(server *netserver.TCPServer, magID, power, 
 		p.RecalcAbilitys()
 		p.SendAbility(server)
 	}
-	p.sendMagicFire(server, magID, tx, ty, projectileTarget)
+	p.sendMagicFire(server, magID, tx, ty, 0, 0)
 }
 
 // summonPet 创建已通过数量和落点校验的宠物，并登记到主人名下。
@@ -946,7 +985,7 @@ func (p *PlayObject) summonPet(magID, x, y int) {
 
 // doSpellDamageAt 查找格内目标，并为直线或弹道法术判定魔法躲避。
 func (p *PlayObject) doSpellDamageAt(server *netserver.TCPServer, damage, tx, ty int) {
-	if target := p.findAttackTarget(tx, ty); target != nil && rand.Intn(10) >= target.AntiMagic {
+	if target := p.spellVictim(tx, ty, 0); target != nil && rand.Intn(10) >= target.AntiMagic {
 		p.doSpellDamage(server, damage, target)
 	}
 }
@@ -1242,14 +1281,16 @@ func (p *PlayObject) magicEffectParams(magID int) (effType, effNum int) {
 }
 
 // sendMagicFire 将同一份技能特效发送给施法者，并排在旁观者的施法动作之后。
-func (p *PlayObject) sendMagicFire(server *netserver.TCPServer, magID, tx, ty int, targetID int32) {
+func (p *PlayObject) sendMagicFire(server *netserver.TCPServer, magID, tx, ty int, targetID int32, flight int64) {
 	effType, effNum := p.magicEffectParams(magID)
 	origin := make([]byte, 6)
 	binary.LittleEndian.PutUint16(origin[0:2], uint16(p.CurrX))
 	binary.LittleEndian.PutUint16(origin[2:4], uint16(p.CurrY))
 	binary.LittleEndian.PutUint16(origin[4:6], uint16(effType&0xFF)|uint16(effNum&0xFF)<<8)
-	if targetID != 0 {
+	if flight > 0 {
+		// 弹道消息在起点后依次携带目标编号和飞行毫秒数。
 		origin = binary.LittleEndian.AppendUint32(origin, uint32(targetID))
+		origin = binary.LittleEndian.AppendUint32(origin, uint32(flight))
 	}
 	body := string(origin)
 	p.sendMagicFireToClient(server, SendMessage{Param1: magID, Param2: tx, Param3: ty, Msg: body})
@@ -1393,6 +1434,10 @@ func (p *PlayObject) trainSkill(pm *PlayerMagic, server *netserver.TCPServer) {
 	if pm.TrainPoint >= p.magicTrainThreshold(pm.Level) {
 		pm.TrainPoint = 0
 		pm.Level++
+		if pm.MagID == 3 || pm.MagID == 7 {
+			p.RecalcAbilitys()
+			p.SendAbility(server)
+		}
 		p.SendMyMagicFull(server)
 		log.Logf(log.LevelInfo, "Magic", "%s skill %d leveled up to %d", p.Name, pm.MagID, pm.Level)
 		return
@@ -1491,46 +1536,21 @@ func (p *PlayObject) SendSpecialAttackFlags(server *netserver.TCPServer) {
 // magCanHitTarget 弹道遮挡检测（Delphi MagCanHitTarget, ObjBase.pas:24055-24089）。
 // 沿施法者到目标的方向逐格检查，最多 13 格，有墙则不可命中。
 func (p *PlayObject) magCanHitTarget(tx, ty int) bool {
+	return p.magicPathClear(p.CurrX, p.CurrY, tx, ty)
+}
+
+// magicPathClear 从实际发射点检查遮挡，施法者之后的移动不改变弹道。
+func (p *PlayObject) magicPathClear(x, y, tx, ty int) bool {
 	if p.envir == nil {
 		return true
 	}
-	dx := tx - p.CurrX
-	dy := ty - p.CurrY
-	steps := dx
-	if dy < 0 {
-		steps = -dy
-	}
-	if dx < 0 {
-		steps = -dx
-	}
-	if dy > steps {
-		steps = dy
-	}
-	if steps > p.Engine.Config.GetMaxLOSCheck() {
-		steps = p.Engine.Config.GetMaxLOSCheck()
-	}
-	if steps <= 1 {
-		return true
-	}
-	sx := 0
-	if dx > 0 {
-		sx = 1
-	} else if dx < 0 {
-		sx = -1
-	}
-	sy := 0
-	if dy > 0 {
-		sy = 1
-	} else if dy < 0 {
-		sy = -1
-	}
-	cx, cy := p.CurrX, p.CurrY
-	for i := 1; i < steps; i++ {
-		cx += sx
-		cy += sy
-		if cx == tx && cy == ty {
-			break
-		}
+	dx := tx - x
+	dy := ty - y
+	// 沿起点到终点的连线取格，斜向弹道按长边等分。
+	steps := max(absInt(dx), absInt(dy))
+	for i := 1; i < min(steps, p.Engine.Config.GetMaxLOSCheck()); i++ {
+		cx := x + int(math.Round(float64(dx*i)/float64(steps)))
+		cy := y + int(math.Round(float64(dy*i)/float64(steps)))
 		if !p.envir.CanWalkEx(cx, cy, true) {
 			return false
 		}
@@ -1554,6 +1574,36 @@ func (p *PlayObject) processPendingMagics(server *netserver.TCPServer, now int64
 			continue
 		}
 		switch pm.MagID {
+		case 9, 10:
+			dx, dy := dirToOffset(pm.Dir)
+			distance := 4
+			if pm.MagID == 10 {
+				distance = 8
+			}
+			for step := 1; step <= distance; step++ {
+				x, y := pm.OriginX+dx*step, pm.OriginY+dy*step
+				if !p.envir.CanWalkEx(x, y, true) {
+					break
+				}
+				target := p.findAttackTarget(x, y)
+				if target == nil || rand.Intn(10) < target.AntiMagic {
+					continue
+				}
+				if pm.MagID == 10 {
+					pm.Power = int(math.RoundToEven(float64(pm.Power) * 1.5))
+				}
+				p.doSpellDamage(server, pm.Power, target)
+			}
+			continue
+		case 11, 45:
+			target := p.spellVictim(pm.TargetX, pm.TargetY, pm.TargetID)
+			if target != nil && rand.Intn(10) >= target.AntiMagic {
+				if mon := p.envir.getMonsterByBase(target); mon != nil && mon.LifeAttrib == LA_UNDEAD {
+					pm.Power = int(math.RoundToEven(float64(pm.Power) * 1.5))
+				}
+				p.doSpellDamage(server, pm.Power, target)
+			}
+			continue
 		case 23, 24, 33:
 			p.doSpellDamageAreaAt(server, pm, 2)
 			continue
@@ -1570,19 +1620,8 @@ func (p *PlayObject) processPendingMagics(server *netserver.TCPServer, now int64
 		if target == nil || target.Death || target.Ghost || target.Hidden {
 			continue
 		}
-		if pm.MagID == 9 || pm.MagID == 10 {
-			p.doSpellDamage(server, pm.Power, target)
-			continue
-		}
-		if pm.MagID == 11 || pm.MagID == 45 {
-			// 目标仍在落雷点两格内时命中，期间施法者的移动不改变落点。
-			if absInt(target.CurrX-pm.TargetX) <= 2 && absInt(target.CurrY-pm.TargetY) <= 2 {
-				p.doSpellDamage(server, pm.Power, target)
-			}
-			continue
-		}
-		dist := max(absInt(target.CurrX-p.CurrX), absInt(target.CurrY-p.CurrY))
-		if dist <= p.Engine.Config.GetMagicAttackRange() && p.magCanHitTarget(target.CurrX, target.CurrY) &&
+		dist := max(absInt(target.CurrX-pm.OriginX), absInt(target.CurrY-pm.OriginY))
+		if dist <= p.Engine.Config.GetMagicAttackRange() && p.magicPathClear(pm.OriginX, pm.OriginY, target.CurrX, target.CurrY) &&
 			rand.Intn(10) >= target.AntiMagic {
 			p.doSpellDamage(server, pm.Power, target)
 		}

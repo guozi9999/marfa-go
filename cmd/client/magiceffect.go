@@ -112,6 +112,8 @@ type LightSource struct {
 }
 
 type MagicEffect struct {
+	FlightStart, FlightMillis int64 // 服务端指定的弹道时长与本地起飞时间。
+
 	Type             MagicEffectType
 	X, Y             float64
 	StartX, StartY   float64
@@ -356,18 +358,20 @@ func (em *EffectManager) AddReady(x, y float64, effNum, maxFrame int, frameTime 
 }
 
 // AddBujaukExplo 绘制符咒弹道，抵达目标后按法术切换爆炸帧。
-func (em *EffectManager) AddBujaukExplo(sx, sy, tx, ty float64, effNum int, target *Actor) {
+func (em *EffectManager) AddBujaukExplo(sx, sy, tx, ty float64, effNum int, target *Actor) *MagicEffect {
 	params := magicEffectParams[EffBujaukExplo]
 	explosionBase := 1360
 	if effNum == 17 {
 		explosionBase = 1540
 	}
-	em.effects = append(em.effects, &MagicEffect{
+	eff := &MagicEffect{
 		Type: EffBujaukExplo, X: sx, Y: sy, StartX: sx, StartY: sy, TargetX: tx, TargetY: ty,
 		Target: target, BaseIdx: params.BaseIdx, Dir16: flyDir16(sx, sy, tx, ty),
 		MaxFrame: params.MaxFrame, CycleFrames: 3, FrameTime: params.FrameTime, ExplosionBase: explosionBase,
 		LastTick: time.Now().UnixMilli(), Light: params.Light,
-	})
+	}
+	em.effects = append(em.effects, eff)
+	return eff
 }
 
 func (em *EffectManager) AddBujaukGround(x, y float64, maxFrame int, frameTime int64) {
@@ -416,7 +420,8 @@ func (em *EffectManager) AddMonsterFly(file *wil.File, sx, sy, tx, ty float64, b
 func (em *EffectManager) Update(now int64) {
 	alive := em.effects[:0]
 	for _, eff := range em.effects {
-		if now-eff.LastTick >= eff.FrameTime {
+		timed := eff.FlightMillis > 0 && !eff.Exploding
+		if timed || now-eff.LastTick >= eff.FrameTime {
 			eff.LastTick = now
 			eff.Frame++
 			switch eff.Type {
@@ -428,10 +433,16 @@ func (em *EffectManager) Update(now int64) {
 						eff.Dir16 = flyDir16(eff.X, eff.Y, eff.TargetX, eff.TargetY)
 					}
 					t := float64(eff.Frame) / float64(eff.MaxFrame)
+					if timed {
+						// 飞行动画循环播放，位置直接按经过的时间插值，掉帧也不会延后爆炸。
+						elapsed := max(int64(0), now-eff.FlightStart)
+						t = float64(elapsed) / float64(eff.FlightMillis)
+						eff.Frame = int(elapsed/eff.FrameTime) % eff.MaxFrame
+					}
 					if t >= 1.0 {
 						t = 1.0
 						if eff.ExplosionBase > 0 {
-							if eff.Target != nil || eff.Type == EffBujaukExplo {
+							if timed || eff.Target != nil || eff.Type == EffBujaukExplo {
 								eff.X, eff.Y = eff.TargetX, eff.TargetY
 							}
 							eff.Exploding = true

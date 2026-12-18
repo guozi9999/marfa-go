@@ -113,6 +113,7 @@ func TestLootBonusEquipmentSkillLifecycle(t *testing.T) {
 		t.Fatalf("客户端技能列表、技能等级或快捷键错误：%v", raw)
 	}
 	p.ProcessMessage(cast, server)
+	p.processCombatActions(p.SpellTick + 240)
 	if p.WAbil.MP != 7 || len(p.PendingMagics) != 1 || p.findEquipmentMagic(5).TrainPoint != 0 {
 		t.Fatal("跨职业施放未正常扣蓝，或临时技能积攒了熟练度")
 	}

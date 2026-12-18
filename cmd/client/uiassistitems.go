@@ -1,19 +1,50 @@
-// 本文件提供 F12 地面物品显示设置和按名称过滤的列表。
+// 本文件提供 F12 地面物品分级、搜索和显示拾取设置。
 package main
 
 import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/pyq0109/mirgo/internal/protocol"
 )
 
-const assistItemRows = 6
+const assistItemRows = 5
+
+// 物品按使用等级分组，属性需求数值不能当作等级。
+type assistItemTier int
+
+const (
+	itemAll assistItemTier = iota
+	itemOther
+	itemAttribute
+	itemBasic
+	itemMiddle
+	itemHigh
+)
+
+// assistTier 按服务端下发的需求类型和数值分类。
+func (def *ClientItemDef) assistTier() assistItemTier {
+	switch {
+	case def.Need >= 1 && def.Need <= 3:
+		return itemAttribute
+	case def.Need != 0 || def.NeedLevel == 0:
+		return itemOther
+	case def.NeedLevel <= 20:
+		return itemBasic
+	case def.NeedLevel <= 35:
+		return itemMiddle
+	default:
+		return itemHigh
+	}
+}
 
 // assistItemSettings 保存当前角色会话中的地面物品显示设置。
 type assistItemSettings struct {
 	hideAll bool
 	rules   map[string]assistItemRule
 	query   string
+	tier    assistItemTier
 	names   []string
 	page    int
 }
@@ -30,21 +61,47 @@ func (s *PlayScene) assistButton(parent *UIControl, name string, x, y, w, h int,
 	btn.Left, btn.Top, btn.Width, btn.Height = x, y, w, h
 	btn.OnDirectPaint = func(c *UIControl, proj [16]float32) {
 		x, y := float32(c.AbsX()), float32(c.AbsY())
-		shade := float32(0.22)
-		if c.Downed {
-			shade = 0.15
+		if s.text == nil {
+			return
 		}
-		s.gl.DrawQuadColor(x, y, float32(c.Width), float32(c.Height), shade, shade*0.84, shade*0.68, 1, proj)
-		if s.text != nil {
-			s.text.DrawText(label(), x+7, y+4, 0.94, 0.85, 0.68, 1, proj)
+		caption := label()
+		if caption == "" {
+			return
+		}
+		w, h := float32(c.Width), float32(c.Height)
+		// 名称列只展示文字，左对齐并与可点击的规则列区分。
+		if click == nil {
+			s.gl.DrawQuadColor(x, y, w, h, 0.17, 0.165, 0.15, 1, proj)
+			s.text.DrawText(caption, x+9, y+6, 0.82, 0.79, 0.70, 1, proj)
+			return
+		}
+		s.gl.DrawQuadColor(x, y, w, h, 0.32, 0.28, 0.22, 1, proj)
+		shade := float32(0.20)
+		if c.Downed {
+			shade = 0.14
+		}
+		s.gl.DrawQuadColor(x+1, y+1, w-2, h-2, shade, shade*0.93, shade*0.82, 1, proj)
+		x += float32((c.Width - s.text.MeasureText(caption)) / 2)
+		y += float32((c.Height - 12) / 2)
+		switch {
+		case strings.HasSuffix(caption, " · 开启"), caption == "挂捡√":
+			s.text.DrawText(caption, x, y, 0.62, 0.78, 0.61, 1, proj)
+		case strings.HasSuffix(caption, " · 不可用"), caption == "隐藏", caption == "禁捡":
+			s.text.DrawText(caption, x, y, 0.65, 0.62, 0.56, 1, proj)
+		case caption == "优先":
+			s.text.DrawText(caption, x, y, 0.89, 0.73, 0.47, 1, proj)
+		default:
+			s.text.DrawText(caption, x, y, 0.82, 0.79, 0.70, 1, proj)
 		}
 	}
-	btn.OnClick = func(*UIControl, int, int) { click() }
+	if click != nil {
+		btn.OnClick = func(*UIControl, int, int) { click() }
+	}
 	parent.AddChild(btn)
 	return btn
 }
 
-// buildAssistItems 创建名称总开关、地面物品总开关和逐项显示设置。
+// buildAssistItems 创建显示总开关、分级筛选和批量及逐项设置。
 func (s *PlayScene) buildAssistItems(page *UIControl) {
 	items := &s.assistItems
 	stateText := func(label string, visible bool) string {
@@ -88,7 +145,7 @@ func (s *PlayScene) buildAssistItems(page *UIControl) {
 				return "没有匹配的物品"
 			}
 			return ""
-		}, func() {})
+		}, nil)
 		for column, labels := range [][2]string{{"显示", "隐藏"}, {"普捡", "禁捡"}, {"挂捡×", "挂捡√"}, {"普通", "优先"}} {
 			s.assistButton(page, fmt.Sprintf("物品%d列%d", row, column), 204+column*54, y, 52, 25, func() string {
 				index := items.page*assistItemRows + row
@@ -117,10 +174,58 @@ func (s *PlayScene) buildAssistItems(page *UIControl) {
 			})
 		}
 	}
-	s.assistButton(page, "物品上页", 12, 214, 70, 26, func() string { return "上一页" }, func() {
+	for _, tab := range []struct {
+		tier     assistItemTier
+		label    string
+		x, width int
+	}{
+		{itemAll, "全部", 12, 48},
+		{itemBasic, "初级1-20", 63, 76},
+		{itemMiddle, "中级21-35", 142, 82},
+		{itemHigh, "高级36+", 227, 70},
+		{itemAttribute, "属性", 300, 58},
+		{itemOther, "其他", 361, 59},
+	} {
+		s.assistButton(page, tab.label, tab.x, 182, tab.width, 26, func() string {
+			if items.tier == tab.tier {
+				return "[" + tab.label + "]"
+			}
+			return tab.label
+		}, func() {
+			items.tier, items.page = tab.tier, 0
+			s.refreshAssistItems()
+		})
+	}
+	for i, action := range []string{"显示", "隐藏"} {
+		s.assistButton(page, action+"本组", 284+i*70, 214, 66, 26, func() string {
+			if items.query != "" {
+				return action + "结果"
+			}
+			return action + "本组"
+		}, func() {
+			if len(items.names) == 0 {
+				return
+			}
+			if items.rules == nil {
+				items.rules = make(map[string]assistItemRule)
+			}
+			// 跨页应用当前筛选结果，保留每件物品的拾取规则。
+			for _, name := range items.names {
+				rule := items.rules[name]
+				rule.Hidden = i == 1
+				if rule == (assistItemRule{}) {
+					delete(items.rules, name)
+				} else {
+					items.rules[name] = rule
+				}
+			}
+			s.saveAssistSettings()
+		})
+	}
+	s.assistButton(page, "物品上页", 12, 214, 58, 26, func() string { return "上一页" }, func() {
 		items.page = max(0, items.page-1)
 	})
-	s.assistButton(page, "物品下页", 88, 214, 70, 26, func() string { return "下一页" }, func() {
+	s.assistButton(page, "物品下页", 74, 214, 58, 26, func() string { return "下一页" }, func() {
 		if (items.page+1)*assistItemRows < len(items.names) {
 			items.page++
 		}
@@ -128,8 +233,8 @@ func (s *PlayScene) buildAssistItems(page *UIControl) {
 	page.OnDirectPaint = func(c *UIControl, proj [16]float32) {
 		if s.text != nil {
 			pages := max(1, (len(items.names)+assistItemRows-1)/assistItemRows)
-			s.text.DrawText(fmt.Sprintf("%d / %d 页 · %d 项", items.page+1, pages, len(items.names)),
-				float32(c.AbsX()+174), float32(c.AbsY()+218), 0.88, 0.79, 0.64, 1, proj)
+			s.text.DrawText(fmt.Sprintf("%d/%d 页 · %d 项", items.page+1, pages, len(items.names)),
+				float32(c.AbsX()+143), float32(c.AbsY()+221), 0.72, 0.68, 0.60, 1, proj)
 		}
 	}
 }
@@ -137,26 +242,23 @@ func (s *PlayScene) buildAssistItems(page *UIControl) {
 // refreshAssistItems 从物品数据库、当前掉落和已有隐藏设置构建搜索结果。
 func (s *PlayScene) refreshAssistItems() {
 	items := &s.assistItems
-	names := make(map[string]bool)
+	tiers := make(map[string]assistItemTier)
 	query := strings.ToLower(items.query)
-	for _, def := range s.State.ItemDefs {
-		if def.Name != "" && strings.Contains(strings.ToLower(def.Name), query) {
-			names[def.Name] = true
-		}
-	}
 	for _, item := range s.groundItems {
-		if item.Name != "" && strings.Contains(strings.ToLower(item.Name), query) {
-			names[item.Name] = true
-		}
+		tiers[item.Name] = itemOther
 	}
 	for name := range items.rules {
-		if strings.Contains(strings.ToLower(name), query) {
-			names[name] = true
-		}
+		tiers[name] = itemOther
+	}
+	// 同名物品共用显示规则，按最高等级归组。
+	for _, def := range s.State.ItemDefs {
+		tiers[def.Name] = max(tiers[def.Name], def.assistTier())
 	}
 	items.names = items.names[:0]
-	for name := range names {
-		items.names = append(items.names, name)
+	for name, tier := range tiers {
+		if name != "" && (items.tier == itemAll || items.tier == tier) && strings.Contains(strings.ToLower(name), query) {
+			items.names = append(items.names, name)
+		}
 	}
 	sort.Strings(items.names)
 	items.page = min(items.page, max(0, (len(items.names)-1)/assistItemRows))
@@ -170,7 +272,23 @@ func (s *PlayScene) groundItemVisible(item *GroundItemInfo) bool {
 // updateAssistPickup 只请求当前格上符合拾取规则的指定物品。
 func (s *PlayScene) updateAssistPickup(now int64) {
 	my := s.State.MySelf
-	if my == nil || my.Death || s.sendPickupItem == nil || s.State.InDeal ||
+	if my == nil || my.Death {
+		s.pickupRequested = false
+		return
+	}
+	// 预测位置在起步时就指向终点，等移动插值结束后再拾取。
+	switch my.CurrentAction {
+	case protocol.SMWalk, protocol.SMRun, protocol.SMHorseRun, protocol.SMRush, protocol.SMRushKung, protocol.SMBackStep:
+		return
+	}
+	if s.pickupRequested {
+		s.pickupRequested = false
+		if s.sendPickup != nil {
+			s.sendPickup()
+		}
+		return
+	}
+	if s.sendPickupItem == nil || s.State.InDeal ||
 		s.ui.Modal != nil ||
 		(!s.autoPickup && !s.assistHunt.active) || now-s.lastAutoPickupTick < 300 {
 		return

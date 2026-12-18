@@ -2031,11 +2031,12 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 			targetID := int32(binary.LittleEndian.Uint32([]byte(body)[4:8]))
 			target = h.playScene.State.Actors.Get(targetID)
 		}
+		var fly *MagicEffect
 		switch effT {
 		case EffNone:
 			// Delphi mtFireWind/mtKyulKai：无客户端特效（PlayScn.pas:1573-1574, 1607-1609）
 		case EffFly:
-			fly := h.playScene.effects.AddFly(sx, sy, fx, fy, effNum, pr.MaxFrame, pr.FrameTime)
+			fly = h.playScene.effects.AddFly(sx, sy, fx, fy, effNum, pr.MaxFrame, pr.FrameTime)
 			fly.Target = target
 		case EffGround:
 			h.playScene.effects.AddGround(fx, fy, effNum, pr.MaxFrame, pr.FrameTime)
@@ -2048,7 +2049,7 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		case EffIce:
 			h.playScene.effects.AddIce(fx, fy, pr.BaseIdx, pr.MaxFrame, pr.FrameTime)
 		case EffBujaukExplo:
-			h.playScene.effects.AddBujaukExplo(sx, sy, fx, fy, effNum, target)
+			fly = h.playScene.effects.AddBujaukExplo(sx, sy, fx, fy, effNum, target)
 		case EffBujaukGround:
 			h.playScene.effects.AddBujaukGround(fx, fy, pr.MaxFrame, pr.FrameTime)
 		case EffFlyArrow:
@@ -2061,6 +2062,11 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 			h.playScene.effects.AddFlyBug(sx, sy, fx, fy, pr.MaxFrame, pr.FrameTime)
 		default:
 			h.playScene.effects.AddExplosion(h.playScene.resources, fx, fy, effNum, pr.MaxFrame, pr.FrameTime)
+		}
+
+		if fly != nil && len(body) >= 12 {
+			fly.FlightStart = fly.LastTick
+			fly.FlightMillis = int64(binary.LittleEndian.Uint32([]byte(body)[8:12]))
 		}
 
 	case protocol.SMMagicFireFail:

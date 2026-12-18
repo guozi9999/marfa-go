@@ -97,6 +97,7 @@ func TestFireballBroadcast(t *testing.T) {
 			caster.MagicDB = &MagicDB{byID: map[int]*MagicDef{1: {MagID: 1, MagName: "火球术", Job: 1, Spell: 50, Power: 5}}}
 			caster.LearnedMagics = []*PlayerMagic{{MagID: 1}}
 			caster.ProcessMessage(SendMessage{Ident: protocol.CMSpell, Param1: 1, Param2: 10, Param3: 9}, server)
+			caster.processCombatActions(caster.SpellTick + 240)
 
 			conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 			reader := bufio.NewReader(conn)
@@ -132,7 +133,7 @@ func TestFireballBroadcast(t *testing.T) {
 						t.Fatalf("旁观者消息顺序错误 %v", queued)
 					}
 					raw := []byte(queued[1].Msg)
-					if len(raw) != 6 || binary.LittleEndian.Uint16(raw[:2]) != 8 || binary.LittleEndian.Uint16(raw[2:4]) != 9 || binary.LittleEndian.Uint16(raw[4:]) != msg.Series {
+					if len(raw) != 14 || binary.LittleEndian.Uint32(raw[10:]) != 150 || binary.LittleEndian.Uint16(raw[:2]) != 8 || binary.LittleEndian.Uint16(raw[2:4]) != 9 || binary.LittleEndian.Uint16(raw[4:]) != msg.Series {
 						t.Fatalf("旁观者弹道起点或特效错误 %x", raw)
 					}
 					return

@@ -62,6 +62,7 @@ func (s *PlayScene) buildAssistBasics(basic, view, help *UIControl) {
 			"Ctrl+P　切换普通自动拾取",
 			"Ctrl+Z　切换地面物品名称",
 			"Esc / 点击地图　停止挂机",
+			"魔法锁定　指向目标施法后可继续锁定，Esc 解除。",
 			"物品页可分别设置显示、普通拾取和挂机拾取。",
 			"设置按角色保存，挂机每次上线需手动开始。",
 		} {

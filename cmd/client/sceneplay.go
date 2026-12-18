@@ -294,6 +294,7 @@ type PlayScene struct {
 
 	// Delphi 输入还原（ClMain.pas / MShare.pas）
 	targetCret       *Actor // 锁定攻击目标（g_TargetCret）
+	spellTarget      *Actor // 魔法锁定记住的上一次手动施法目标。
 	mouseDownTick    int64  // 鼠标按下时间（拖拽检测）
 	leftHeld         bool
 	rightHeld        bool
@@ -314,6 +315,7 @@ type PlayScene struct {
 	focusItemID      int32 // 悬停命中的地面物品（不画其名字）
 	// 自动捡物（Delphi g_boAutoPuckUpItem，ClMain.pas:2443-2466）。
 	// Delphi 由 ShowItem 配置对话框控制，Go 闭环以 Ctrl+P 切换。
+	pickupRequested    bool // 手动拾取等待本次移动结束。
 	autoPickup         bool
 	lastAutoPickupTick int64
 
@@ -758,6 +760,7 @@ func (s *PlayScene) clearMapObjects() {
 	s.meleeImpacts = nil
 	s.pendingFaces = nil
 	s.focusActor = nil
+	s.spellTarget = nil
 }
 
 func (s *PlayScene) Update(dt float64) {
@@ -1283,9 +1286,7 @@ func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, vi
 
 		for actorIdx < len(actors) && actors[actorIdx].Ry <= y {
 			a := actors[actorIdx]
-			worldX := float32(float64(a.Rx*engine.TileWidth) + a.ShiftX)
-			worldY := float32(float64(a.Ry*engine.TileHeight) + a.ShiftY)
-			a.Draw(s.gl, s.resources, worldX, worldY, proj)
+			s.drawWorldActor(a, proj)
 			actorIdx++
 		}
 
@@ -1295,10 +1296,7 @@ func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, vi
 	}
 
 	for ; actorIdx < len(actors); actorIdx++ {
-		a := actors[actorIdx]
-		worldX := float32(float64(a.Rx*engine.TileWidth) + a.ShiftX)
-		worldY := float32(float64(a.Ry*engine.TileHeight) + a.ShiftY)
-		a.Draw(s.gl, s.resources, worldX, worldY, proj)
+		s.drawWorldActor(actors[actorIdx], proj)
 	}
 
 	// NPC 特效覆盖层（Delphi PlayScn.pas:1321-1326 DrawEff pass）
@@ -1328,6 +1326,22 @@ func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, vi
 		fy := float32(float64(fa.Ry*engine.TileHeight) + fa.ShiftY)
 		fa.Draw(s.gl, s.resources, fx, fy, proj)
 	}
+}
+
+// hideMonsterCorpse 保留倒地动画，只隐藏静止尸体和骨架。
+func (s *PlayScene) hideMonsterCorpse(a *Actor) bool {
+	return s.assistOptions.HideCorpses && a.Type == ActorMonster && a.Death &&
+		(a.CurrentAction == 0 || a.CurrentAction == protocol.SMDeath || a.Skeleton)
+}
+
+// drawWorldActor 在地图逐行绘制和末行补绘时应用相同的尸体设置。
+func (s *PlayScene) drawWorldActor(a *Actor, proj [16]float32) {
+	if s.hideMonsterCorpse(a) {
+		return
+	}
+	worldX := float32(float64(a.Rx*engine.TileWidth) + a.ShiftX)
+	worldY := float32(float64(a.Ry*engine.TileHeight) + a.ShiftY)
+	a.Draw(s.gl, s.resources, worldX, worldY, proj)
 }
 
 // renderGroundItemFlash 绘制可视范围内地面物品的闪光圈与名称。
@@ -1365,6 +1379,16 @@ func (s *PlayScene) drawGroundItemIcon(gi *GroundItemInfo, proj [16]float32) {
 	s.gl.DrawQuadColor(cx-8, cy-8, 16, 16, 0.9, 0.8, 0.2, 0.8, proj)
 }
 
+// groundItemNameColor 用柔和白字显示普通掉落，标绿 GeeM2 特殊物品和角色标记的优先拾取物品。
+func (s *PlayScene) groundItemNameColor(name string) [4]float32 {
+	if s.assistItems.rules[name].Priority || name == "装备重生石" ||
+		strings.HasPrefix(name, "金刚石") || strings.HasSuffix(name, "点荣誉值") {
+		return [4]float32{0.55, 0.83, 0.58, 1}
+	}
+	return [4]float32{0.84, 0.83, 0.80, 1}
+}
+
+// drawGroundItemFlashName 绘制地面掉落物的闪光和名称。
 func (s *PlayScene) drawGroundItemFlashName(gi *GroundItemInfo, proj [16]float32) {
 	// 格子左上角与中心。
 	tileX := float32(gi.X * engine.TileWidth)
@@ -1405,10 +1429,11 @@ func (s *PlayScene) drawGroundItemFlashName(gi *GroundItemInfo, proj [16]float32
 		nameW := float32(s.text.MeasureText(gi.Name))
 		nameX := tileX + engine.TileWidth/2 - nameW/2
 		// Delphi: iy + HALFY - TextHeight*2（PlayScn.pas:1383-1388），
-		// 行高取 12 → tileY + 16 - 24 = tileY - 8；默认白字。
+		// 保留 12 像素宋体和暗色细边。
 		nameY := tileY + engine.TileHeight/2 - 2*12
 		log.Logf(log.LevelTrace, "Render", "play item name '%s' pos=(%.0f,%.0f)", gi.Name, nameX, nameY)
-		s.text.DrawText(gi.Name, nameX, nameY, 1.0, 1.0, 1.0, 1.0, proj)
+		color := s.groundItemNameColor(gi.Name)
+		s.text.DrawTextOutline(gi.Name, nameX, nameY, color[0], color[1], color[2], color[3], 0.04, 0.03, 0.02, 0.92, proj)
 	}
 }
 
@@ -1451,6 +1476,9 @@ func (s *PlayScene) drawActorLabels(proj [16]float32) {
 		lineHeight = float32(max(14, s.text.LineHeight()))
 	}
 	for _, a := range s.State.Actors.SortedByY() {
+		if s.hideMonsterCorpse(a) {
+			continue
+		}
 		scale := a.ScrollHideScale()
 		if scale <= 0 {
 			continue
@@ -1463,42 +1491,68 @@ func (s *PlayScene) drawActorLabels(proj [16]float32) {
 		}
 
 		centerX := worldX + engine.TileWidth/2
-		// 名字和血条共用固定朝向的站姿精灵，避免高度随动作帧变化。
-		standFrame := HA.ActStand.Start
-		if a.MonAction != nil {
-			standFrame = a.MonAction.ActStand.Start
-		}
-		standImage := a.bodyImageAtFrame(s.resources, standFrame)
+		// Delphi PlayScn 的 SayY 为格子原点加 32+16-95，随移动偏移。
 		y := worldY - 47
-		nameY := worldY - 24
-		if standImage != nil && standImage.Height > 0 {
-			_, top, _, height := a.spriteBounds(float64(standImage.HotX), float64(standImage.HotY), float64(standImage.Width), float64(standImage.Height), 1)
-			y = min(y, worldY+float32(top)-4)
-			nameY = worldY + float32(top+height/2)
+		// 怪物按 DrawScrn 固定名字上沿，避免大型 Boss 的图片留白影响定位。
+		nameY := y + 30
+		if a.Type != ActorMonster {
+			nameY = worldY - 24
+			standFrame := HA.ActStand.Start
+			if a.MonAction != nil {
+				standFrame = a.MonAction.ActStand.Start
+			}
+			standImage := a.bodyImageAtFrame(s.resources, standFrame)
+			if standImage != nil && standImage.Height > 0 {
+				_, top, _, height := a.spriteBounds(float64(standImage.HotX), float64(standImage.HotY), float64(standImage.Width), float64(standImage.Height), 1)
+				y = min(y, worldY+float32(top)-4)
+				nameY = worldY + float32(top+height/2)
+			}
+			if s.text != nil {
+				nameY -= float32(s.text.LineHeight()) / 2
+			}
 		}
 		hp, maxHP := a.HP, a.MaxHP
 		if a == s.State.MySelf {
 			hp, maxHP = s.State.HP, s.State.MaxHP
 		}
 		if maxHP > 0 {
-			y -= 4
-			s.gl.DrawQuadColor(centerX-20, y, 40, 4, 0.1, 0, 0, 0.8, proj)
 			ratio := float32(clamp(hp, 0, maxHP)) / float32(maxHP)
-			if ratio > 0 {
-				s.gl.DrawQuadColor(centerX-20, y, 40*ratio, 4, 0.8, 0, 0, 0.8, proj)
+			if a.Type == ActorMonster {
+				// 黑框上沿在 SayY 上方 10 像素，红条向内缩 1 像素。
+				y -= 9
+				// 沿用旧版黑底红条，内侧上沿提亮，保留一像素暗边。
+				s.gl.DrawQuadColor(centerX-21, y-1, 42, 6, 0.05, 0.035, 0.03, 0.95, proj)
+				if ratio > 0 {
+					width := max(float32(1), 40*ratio)
+					s.gl.DrawQuadColor(centerX-20, y, width, 4, 0.63, 0.14, 0.11, 1, proj)
+					s.gl.DrawQuadColor(centerX-20, y, width, 1, 0.82, 0.32, 0.23, 1, proj)
+				}
+			} else {
+				y -= 4
+				s.gl.DrawQuadColor(centerX-20, y, 40, 4, 0.1, 0, 0, 0.8, proj)
+				if ratio > 0 {
+					s.gl.DrawQuadColor(centerX-20, y, 40*ratio, 4, 0.8, 0, 0, 0.8, proj)
+				}
 			}
 			if s.text != nil {
 				y -= lineHeight
 				label := fmt.Sprintf("%d/%d", hp, maxHP)
 				x := centerX - float32(s.text.MeasureText(label))/2
-				s.text.DrawTextOutline(label, x, y, 1, 1, 1, 1, 0, 0, 0, 1, proj)
+				if a.Type == ActorMonster {
+					s.text.DrawTextOutline(label, x, y-1, 0.78, 0.76, 0.71, 1, 0, 0, 0, 0.9, proj)
+				} else {
+					s.text.DrawTextOutline(label, x, y, 1, 1, 1, 1, 0, 0, 0, 1, proj)
+				}
 			}
 		}
 		if s.text != nil && a.UserName != "" && !s.assistOptions.HideNames {
 			x := centerX - float32(s.text.MeasureText(a.UserName))/2
-			textY := nameY - float32(s.text.LineHeight())/2
 			r, g, b := nameColorRGB(a.NameColor)
-			s.text.DrawTextOutline(a.UserName, x, textY, r, g, b, 1, 0, 0, 0, 1, proj)
+			// 普通怪物用灰白字，保留服务端指定的红名和黄名。
+			if a.Type == ActorMonster && (a.NameColor == 0 || a.NameColor == 255) {
+				r, g, b = 0.78, 0.81, 0.78
+			}
+			s.text.DrawTextOutline(a.UserName, x, nameY, r, g, b, 1, 0, 0, 0, 1, proj)
 		}
 		s.drawChatBubble(a, worldX, y, proj)
 	}
@@ -1813,7 +1867,9 @@ func (s *PlayScene) OnKey(key int, action int) {
 	if action == 0 || (key == combatAssistKey && action != 1) {
 		return
 	}
-	if s.showWorldMap {
+	// 大地图放行腰带快捷键，沿用普通场景的按键和物品使用规则。
+	beltKey := key >= '1' && key <= '6'
+	if s.showWorldMap && !beltKey {
 		if action == 1 && (key == keyEscape || key == keyTab) {
 			s.showWorldMap = false
 		}
@@ -1836,6 +1892,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 			s.itemMove.Cancel(s.State)
 			return
 		}
+		s.spellTarget = nil
 		if s.assistHunt.active {
 			s.stopAssistHunt()
 			return
@@ -1960,9 +2017,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 				s.saveAssistSettings()
 			} else if !s.chatMode {
 				// Z — 拾取物品（裸 Z 聊天时不响应，ClMain:1568）
-				if s.sendPickup != nil {
-					s.sendPickup()
-				}
+				s.pickupRequested = true
 			}
 			return
 		case 65: // Ctrl+A — 休息（ClMain:1522-1526）
@@ -2050,23 +2105,44 @@ func (s *PlayScene) OnKey(key int, action int) {
 					if s.sendSpell != nil && s.cam != nil {
 						wx, wy := s.cam.ScreenToWorld(s.mouseX, s.mouseY)
 						tx, ty := s.cam.WorldToTile(wx, wy)
-						var targetID int32
-						// 鼠标指向身体时，精灵像素可能落在怪物脚下格子的上方。
+						var target *Actor
 						if s.mouseY < MapSurfaceH && !s.ui.blocksWorldClick(int(s.mouseX), int(s.mouseY)) {
-							if target := s.findTargetActor(wx, wy, true); target != nil {
-								if target.Type == ActorHuman && (magID == 2 || magID == 29) {
-									// 治疗落在玩家脚下格，点击身体不会把治疗落到身后。
-									tx, ty = target.CurrX, target.CurrY
-									targetID = target.RecogID
-								} else if target.Type == ActorMonster {
-									targetID = target.RecogID
+							if a := s.findTargetActor(wx, wy, true); a != nil && !a.Burrowed {
+								if a.Type == ActorMonster || a.Type == ActorHuman {
+									target = a
 								}
 							}
 						}
-						// 鼠标未指向目标时，优先使用仍在视野内的已锁定怪物。
-						if target := s.targetCret; targetID == 0 && target != nil && target.Type == ActorMonster &&
-							!target.Death && !target.Burrowed && s.State.Actors.Get(target.RecogID) == target {
-							targetID = target.RecogID
+						var targetID int32
+						if s.assistOptions.MagicLock {
+							if target == nil {
+								for _, a := range []*Actor{s.spellTarget, s.targetCret} {
+									if a != nil && !a.Death && !a.Burrowed && a.ScrollHideScale() > 0 &&
+										s.State.Actors.Get(a.RecogID) == a {
+										target = a
+										break
+									}
+								}
+							}
+							s.spellTarget = target
+							magID |= spellLockFlag
+							if target != nil {
+								targetID = target.RecogID
+							}
+						} else if target != nil {
+							switch {
+							case target.Type == ActorMonster:
+								targetID = target.RecogID
+							case magID == 2 || magID == 29:
+								// 治疗以玩家脚下为落点，避免鼠标指向身体时偏到相邻格。
+								tx, ty, targetID = target.CurrX, target.CurrY, target.RecogID
+							}
+						}
+						if !s.assistOptions.MagicLock && targetID == 0 {
+							if a := s.targetCret; a != nil && a.Type == ActorMonster && !a.Death &&
+								!a.Burrowed && s.State.Actors.Get(a.RecogID) == a {
+								targetID = a.RecogID
+							}
 						}
 						s.sendSpell(magID, tx, ty, targetID)
 						s.lastSpellTick = now
@@ -2079,8 +2155,8 @@ func (s *PlayScene) OnKey(key int, action int) {
 
 		// 数字 1-6 使用腰带物品。Delphi EatItem 仅接受 StdMode<=3
 		//（药品类，ClMain.pas:1950）。
-		if !s.chatMode && key >= 49 && key <= 54 {
-			s.useBeltSlot(key - 49)
+		if !s.chatMode && beltKey {
+			s.useBeltSlot(key - '1')
 			return
 		}
 	}
@@ -2221,7 +2297,12 @@ func (s *PlayScene) OnMouseMove(x, y float64) {
 	}
 	if len(hoverNames) > 0 {
 		hoverItem = strings.Join(hoverNames, "\\")
-		s.tooltip.Show(int(x), int(y), hoverItem, [4]float32{1, 1, 0.8, 1}, true)
+		// 多件叠放时提示框共用一种颜色，统一使用普通字色。
+		color := [4]float32{0.84, 0.83, 0.80, 1}
+		if len(hoverNames) == 1 {
+			color = s.groundItemNameColor(hoverItem)
+		}
+		s.tooltip.Show(int(x), int(y), hoverItem, color, true)
 	} else {
 		// 空白区移动清除残留提示（含之前由 UI 按钮显示的提示，
 		// Delphi ClMain.pas:2107）。
@@ -2446,9 +2527,7 @@ func (s *PlayScene) OnMouse(x, y float64, button int, action int, mods int) {
 		// 4. 无目标无 Shift：拾取或移动（ClMain:2336-2353）
 		if tx == my.CurrX && ty == my.CurrY {
 			// 点击自己格子 → 停止移动并拾取。
-			if s.sendPickup != nil {
-				s.sendPickup()
-			}
+			s.pickupRequested = true
 			return
 		}
 

@@ -79,6 +79,11 @@ func TestSpellConsumesScaledMP(t *testing.T) {
 	}
 	p.WAbil.MP = 4
 	p.ProcessMessage(cast, server)
+	p.processCombatActions(p.SpellTick + 239)
+	if len(p.PendingMagics) != 0 {
+		t.Fatal("火球在施法出手前发射")
+	}
+	p.processCombatActions(p.SpellTick + 240)
 	if len(p.PendingMagics) != 1 || p.PendingMagics[0].Power != 14 || p.WAbil.MP != 0 {
 		t.Fatalf("火球威力或消耗错误，弹道=%+v，剩余 MP=%d", p.PendingMagics, p.WAbil.MP)
 	}

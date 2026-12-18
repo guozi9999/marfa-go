@@ -1085,16 +1085,17 @@ func (p *PlayObject) RecalcAbilitys() {
 	p.calcSkillCombatStats()
 }
 
-// calcSkillCombatStats — 根据已学技能等级计算 HitPlus/HitDouble。
-// Delphi: m_nHitPlus 来自攻杀剑术 Power; m_nHitDouble 来自烈火/狂风 Power。
+// calcSkillCombatStats 在装备属性上叠加剑术准确和攻击加成（ObjBase.pas:18588-18605）。
 func (p *PlayObject) calcSkillCombatStats() {
 	p.HitPlus = 0
 	p.HitDouble = 0
 
-	if pm := p.findMagic(7); pm != nil && p.MagicDB != nil {
-		if def := p.MagicDB.GetByID(7); def != nil {
-			p.HitPlus = def.Power + pm.Level*(def.MaxPower-def.Power)/3
-		}
+	if pm := p.findMagic(3); pm != nil {
+		p.HitPoint += 3 * pm.Level
+	}
+	if pm := p.findMagic(7); pm != nil {
+		p.HitPoint += pm.Level
+		p.HitPlus = 5 + pm.Level
 	}
 	if pm := p.findMagic(26); pm != nil && p.MagicDB != nil {
 		if def := p.MagicDB.GetByID(26); def != nil {

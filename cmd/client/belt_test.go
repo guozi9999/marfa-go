@@ -1,10 +1,39 @@
-// 验证腰带绑定、增量补位和重登恢复。
+// 验证腰带快捷键、绑定、增量补位和重登恢复。
 package main
 
 import (
-	"github.com/pyq0109/mirgo/internal/protocol"
 	"testing"
+
+	"github.com/pyq0109/mirgo/internal/engine"
+	"github.com/pyq0109/mirgo/internal/protocol"
 )
+
+// TestWorldMapBeltKeys 验证查看大地图时每次按下数字键只使用一次对应物品。
+func TestWorldMapBeltKeys(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.OnKey(keyTab, 1)
+	var used []int32
+	s.sendUseItem = func(id int32) { used = append(used, id) }
+	for slot := range s.State.BeltItems {
+		id := int32(100 + slot)
+		s.State.BeltItems[slot] = &BagItem{MakeIndex: id, Def: &ClientItemDef{}}
+		key := '1' + slot
+		s.OnKey(key, 1)
+		s.OnKey(key, 2)
+		s.OnKey(key, 0)
+		if !s.showWorldMap || len(used) != slot+1 || used[slot] != id {
+			t.Fatalf("腰带第%d格，大地图显示=%v，使用记录=%v", slot+1, s.showWorldMap, used)
+		}
+	}
+	s.OnKey('B', 1)
+	if s.State.ShowBag {
+		t.Fatal("大地图应拦截背包快捷键")
+	}
+	s.OnKey(keyTab, 1)
+	if s.showWorldMap {
+		t.Fatal("再次按 Tab 应关闭大地图")
+	}
+}
 
 // TestBeltRefill 验证同种物品不会重复占格，耗尽后保留绑定。
 func TestBeltRefill(t *testing.T) {
