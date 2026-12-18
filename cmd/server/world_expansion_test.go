@@ -43,6 +43,26 @@ func TestWorldExpansion(t *testing.T) {
 	if len(maps.expansionEntries) != 26 {
 		t.Fatalf("实际加载 %d 张新增地图，期望 26 张", len(maps.expansionEntries))
 	}
+	trialScarecrowCounts := make(map[string]int)
+	for _, entry := range engine.MonGenList {
+		if !strings.HasPrefix(strings.ToLower(entry.MapName), "d5x_trial") {
+			continue
+		}
+		if entry.ZenTime != trialScarecrowZenTime {
+			t.Errorf("试炼地图 %s 刷新间隔为 %d ms，期望 %d", entry.MapName, entry.ZenTime, trialScarecrowZenTime)
+		}
+		if entry.MonName == trialScarecrowMonster {
+			trialScarecrowCounts[entry.MapName] = entry.Count
+		}
+	}
+	if len(trialScarecrowCounts) != 6 {
+		t.Fatalf("试炼地图稻草人刷新点 %d 个，期望 6 个", len(trialScarecrowCounts))
+	}
+	for mapName, count := range trialScarecrowCounts {
+		if count < 100 {
+			t.Errorf("试炼地图 %s 稻草人数量 %d，未按地图大小铺满", mapName, count)
+		}
+	}
 
 	// 排除旧地图的刷新点，逐条验证新增地图能通过正常调度生成怪物。
 	original := make(map[string]bool)

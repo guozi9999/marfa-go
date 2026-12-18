@@ -8,6 +8,8 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/pyq0109/mirgo/internal/log"
@@ -41,7 +43,12 @@ type spawnTable struct {
 	Spawns []monGenSpawn `json:"spawns"`
 }
 
-const defaultSpawnMinutes = 10
+const (
+	defaultSpawnMinutes    = 10
+	trialScarecrowMonster  = "稻草人"
+	trialScarecrowCellsPer = 36        // 每 36 个可行走格刷 1 只稻草人
+	trialScarecrowZenTime  = 60 * 1000 // 试炼地图刷新间隔 1 分钟
+)
 
 func (e *UserEngine) InitWorld(mapMgr *MapManager) {
 	e.mapMgr = mapMgr
@@ -71,6 +78,42 @@ func (e *UserEngine) LoadMonGen() {
 			Range:   10,
 			Count:   5,
 			ZenTime: 30000,
+		})
+	}
+	e.addTrialScarecrowSpawns()
+}
+
+// addTrialScarecrowSpawns 按试炼地图的可行走面积铺满稻草人，重生间隔 1 分钟。
+func (e *UserEngine) addTrialScarecrowSpawns() {
+	if e.mapMgr == nil || (e.MonsterDB != nil && e.MonsterDB.GetByName(trialScarecrowMonster) == nil) {
+		return
+	}
+	var names []string
+	for name := range e.mapMgr.maps {
+		if strings.HasPrefix(strings.ToLower(name), "d5x_trial") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		env := e.mapMgr.maps[name]
+		walkable := 0
+		for y := 0; y < env.Height; y++ {
+			for x := 0; x < env.Width; x++ {
+				if env.CanWalkEx(x, y, true) {
+					walkable++
+				}
+			}
+		}
+		count := max(1, walkable/trialScarecrowCellsPer)
+		e.MonGenList = append(e.MonGenList, MonGenEntry{
+			MapName: env.Name,
+			X:       env.Width / 2,
+			Y:       env.Height / 2,
+			MonName: trialScarecrowMonster,
+			Range:   max(env.Width, env.Height)/2 + 1,
+			Count:   count,
+			ZenTime: trialScarecrowZenTime,
 		})
 	}
 }
