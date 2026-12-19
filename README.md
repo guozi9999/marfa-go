@@ -33,6 +33,8 @@ asset/
 - 将原始服务端配置放入 `asset/server/`。[Mir2-GeeM2 配置来源](https://github.com/cjlaaa/Mir2-GeeM2/tree/26b2881ae2e8aca0aac0ab58acbfca9c39dbfc9c)
 - 项目实现参考原版 Delphi 源码。[MIR2 参考源码](https://github.com/lzxsz/MIR2/tree/98711dad31567d9a7e272956f6c5a2487000848b)
 
+> **安全提醒**：上述第三方资源（客户端硬盘版、服务端配置、参考源码）可能存在病毒或恶意程序，请自行甄别来源并做好安全防护，由此产生的风险由使用者自行承担。
+
 ## 本地运行
 
 以下命令均在仓库根目录执行。
