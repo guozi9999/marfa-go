@@ -4,8 +4,8 @@ package main
 import (
 	"math/rand/v2"
 
-	"github.com/pyq0109/mirgo/internal/mapformat"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // meleeImpactFrame 是人物挥击音效与近战命中反馈共用的动画帧。

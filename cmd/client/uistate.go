@@ -4,8 +4,8 @@ package main
 import (
 	"fmt"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/protocol"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // 装备窗使用 MirClient/FState.pas 的左侧按钮、内框和槽位布局。

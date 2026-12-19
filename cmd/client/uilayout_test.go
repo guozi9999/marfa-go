@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 var updateSnaps = flag.Bool("update", false, "重新生成 UI 布局快照 (go test ./cmd/client/ -update)")

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/mapformat"
 )
 
 // MapRoute 表示地图之间的传送路线。

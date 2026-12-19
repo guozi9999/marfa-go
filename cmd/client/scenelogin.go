@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // GLFW 键码 (与 go-gl/glfw 常量一致)。

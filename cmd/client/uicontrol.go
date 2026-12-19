@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // UI 控件框架 — Delphi DWinCtl.pas 语义的 Go 移植

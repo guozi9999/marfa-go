@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 // GM 命令——封禁/发言过滤族移植。

@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // GM 命令——传送与人员管理族。

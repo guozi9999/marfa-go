@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestMakeDrugCatalogMatchesCheckout 验证两种目录使用标价成交，并拒绝目录外商品。

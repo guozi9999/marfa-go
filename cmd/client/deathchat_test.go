@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // Go 专属扩展回归：玩家自己死亡（SM_NOWDEATH）时聊天框出红字提示；

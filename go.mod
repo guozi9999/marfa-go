@@ -1,4 +1,4 @@
-module github.com/pyq0109/mirgo
+module github.com/guozi9999/marfago
 
 go 1.26
 

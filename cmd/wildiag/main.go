@@ -6,7 +6,7 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 func main() {

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // GM 命令注册表：Delphi ProcessUserLineMsg 顺序 if 链

@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/pyq0109/mirgo/internal/worldexpansion"
+	"github.com/guozi9999/marfago/internal/worldexpansion"
 )
 
 var expansionConfig = func() (config struct {

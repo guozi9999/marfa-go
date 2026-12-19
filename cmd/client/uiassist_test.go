@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/mapformat"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestHideMonsterCorpses 验证战斗页开关、死亡动画和角色配置恢复。

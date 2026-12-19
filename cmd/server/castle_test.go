@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 // 批6回归：城门/城墙可视化（Delphi TCastleDoor/TWallStructure，

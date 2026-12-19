@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/pyq0109/mirgo/internal/log"
+	"github.com/guozi9999/marfago/internal/log"
 )
 
 var blockList struct {

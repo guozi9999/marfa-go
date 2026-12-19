@@ -6,8 +6,8 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/log"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/log"
 )
 
 const (

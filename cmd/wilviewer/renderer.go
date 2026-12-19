@@ -9,8 +9,8 @@ import (
 
 	"github.com/go-gl/gl/v3.3-core/gl"
 
-	mlog "github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/wil"
+	mlog "github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // WILRenderer 管理 WIL 图像的 GL 纹理缓存与导出。

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/pyq0109/mirgo/internal/gmconfig"
-	"github.com/pyq0109/mirgo/internal/log"
+	"github.com/guozi9999/marfago/internal/gmconfig"
+	"github.com/guozi9999/marfago/internal/log"
 )
 
 var spawnSaveMu sync.Mutex

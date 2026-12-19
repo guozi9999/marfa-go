@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/pyq0109/mirgo/internal/engine"
+	"github.com/guozi9999/marfago/internal/engine"
 )
 
 // MemoBox — 多行文本编辑器, 移植自行会公告/职位编辑器所用的 VCL TMemo

@@ -6,7 +6,7 @@ import (
 	"image"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // assistHunt 记录一次挂机的起点、地图和巡逻进度。

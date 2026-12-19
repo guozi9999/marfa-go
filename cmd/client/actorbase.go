@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/go-gl/gl/v3.3-core/gl"
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/mapformat"
-	"github.com/pyq0109/mirgo/internal/protocol"
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/protocol"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 type ActorType int

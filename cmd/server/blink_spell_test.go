@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestBlinkMissingDestination 检查缺图时的原位、魔法、熟练度及失败回包。

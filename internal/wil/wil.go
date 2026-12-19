@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/pyq0109/mirgo/internal/log"
+	"github.com/guozi9999/marfago/internal/log"
 )
 
 // DefaultCacheLimit 是全局解码缓存的默认像素字节预算（所有 *File 共享）。

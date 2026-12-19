@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/gmconfig"
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/gmconfig"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 const testAdminToken = "test-control-token"

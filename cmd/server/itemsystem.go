@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // GiveItem 向背包添加一件新物品。成功时返回创建的 UserItem

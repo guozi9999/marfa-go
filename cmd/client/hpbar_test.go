@@ -5,8 +5,8 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestQueuedMovePreservesEquipmentAppearance 验证先收到的移动消息不会覆盖较新的装备外观。

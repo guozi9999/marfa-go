@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // 城堡 NPC 权限检查：仅城主行会掌门人或 GM（权限≥3）可访问

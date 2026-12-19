@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // 批1回归测试：尸体可见性（Bug 2）与杀鸡挖肉机制（Bug 3）。

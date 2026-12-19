@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestMirrorSpellUsesConfiguredID 验证实际技能定义能创建分身，失败时保留魔法值。

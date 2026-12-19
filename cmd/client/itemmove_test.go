@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 func TestTakeOnSlotMatches(t *testing.T) {

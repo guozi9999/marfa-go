@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // Tooltip — 移植自 DScreen.ShowHint/ClearHint/DrawHint (DrawScrn.pas:195-223,

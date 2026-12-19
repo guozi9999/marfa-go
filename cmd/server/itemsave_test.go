@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
-	"github.com/pyq0109/mirgo/internal/storage"
+	"github.com/guozi9999/marfago/internal/protocol"
+	"github.com/guozi9999/marfago/internal/storage"
 )
 
 // 仓库物品必须完整保存 BtValue（升级/幸运/诅咒等附加属性），

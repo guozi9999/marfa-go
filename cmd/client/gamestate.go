@@ -4,7 +4,7 @@ package main
 import (
 	"encoding/binary"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // ClientItemDef 是服务端 ItemDef 的客户端副本，登录时通过 SMStdItems

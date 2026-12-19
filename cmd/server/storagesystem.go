@@ -4,8 +4,8 @@ package main
 import (
 	"encoding/binary"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // sendStorageMenu 打开仓库界面（Delphi BoStorageMenu）：先发送模式消息，

@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // 用户命令族移植（Delphi ProcessUserLineMsg 用户段，ObjBase.pas:7362-7780）。

@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/go-gl/gl/v3.3-core/gl"
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // fireBurnBase 对应 Delphi clEvent.pas 的 ET_FIRE（非 CUSTOMLIB）：火焰动画

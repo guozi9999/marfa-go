@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // raceTrainer Delphi TRAINER = 55（M2Share.pas:152）。TTrainer 虽是

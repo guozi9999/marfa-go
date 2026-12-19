@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // 背包面板 — 移植自 DItemBag/DItemGrid (FState.pas:1167-1174 窗口+网格,

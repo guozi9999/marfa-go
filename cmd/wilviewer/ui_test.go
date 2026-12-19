@@ -6,7 +6,7 @@ import (
 
 	ig "github.com/AllenDang/cimgui-go/imgui"
 
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // TestCrossPanelWheelRouting 验证直接跨入网格的首个滚轮事件与预览事件分别排队。

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestObjectCharStatusShowHPBit 验证 ShowHP 时 charStatus 并入

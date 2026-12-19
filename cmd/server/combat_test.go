@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestMonsterAggroOutsideSafeZone 验证怪物跳过安全区内的近处玩家，主动追击并攻击区外玩家。

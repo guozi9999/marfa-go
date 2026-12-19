@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 // AdminList：Delphi Envir/AdminList.txt 的移植。

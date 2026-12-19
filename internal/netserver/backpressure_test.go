@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // bufConn 非阻塞内存连接：Write 永不阻塞，供 writeLoop 背压测试使用。

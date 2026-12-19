@@ -4,7 +4,7 @@ package main
 import (
 	"math/rand"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 const (

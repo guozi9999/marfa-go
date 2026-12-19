@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/mapformat"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // 测试先收到的切图后外观消息和等待期间收到的新消息依序应用。

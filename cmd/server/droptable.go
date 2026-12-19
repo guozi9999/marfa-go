@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/log"
+	"github.com/guozi9999/marfago/internal/log"
 )
 
 type DropEntry struct {

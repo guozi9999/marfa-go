@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/pyq0109/mirgo/internal/log"
+	"github.com/guozi9999/marfago/internal/log"
 )
 
 // denyChrNameList 是创建角色时的禁止字黑名单，对应 Delphi DBServer 启动时

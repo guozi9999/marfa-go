@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestDropItemConsecutive 回归："站在同一个位置只能丢一次物品"。

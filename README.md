@@ -1,6 +1,6 @@
-# mirgo
+# MarfaGo（玛法重铸）
 
-mirgo 使用 Go 重新实现《热血传奇》（MIR2）的客户端和服务端，并提供地图查看器、WIL 图像资源查看器和服务端配置转换工具。项目仍处于开发阶段，部分游戏功能尚未完善。
+MarfaGo 使用 Go 重新实现《热血传奇》（MIR2）的客户端和服务端，并提供地图查看器、WIL 图像资源查看器和服务端配置转换工具。项目仍处于开发阶段，部分游戏功能尚未完善。
 
 更多调试说明和技术参考见[项目文档索引](doc/README.md)。
 
@@ -103,4 +103,4 @@ go run -tags x11 ./cmd/wilviewer ./asset/client/Data
 
 ## 开源协议
 
-本项目继承原项目 [pyq0109/mirgo](https://github.com/pyq0109/mirgo) 的 MIT 开源协议。
+MarfaGo 继承原项目 [pyq0109/mirgo](https://github.com/pyq0109/mirgo) 的 MIT 开源协议。

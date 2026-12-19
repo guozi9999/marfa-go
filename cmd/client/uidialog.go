@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pyq0109/mirgo/internal/engine"
+	"github.com/guozi9999/marfago/internal/engine"
 )
 
 // DialogBox — 移植自 DMsgDlg (FState.pas:1938-2158)。非阻塞: 结果

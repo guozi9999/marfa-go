@@ -4,7 +4,7 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestPetScrolls 验证虎卫落点、强化范围和失败时保留卷轴。

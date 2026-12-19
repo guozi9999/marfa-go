@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestMonsterVisibleName 验证协议展示名去掉数字，同时保留配置名和玩家名。

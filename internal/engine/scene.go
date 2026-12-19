@@ -1,6 +1,6 @@
 package engine
 
-import "github.com/pyq0109/mirgo/internal/log"
+import "github.com/guozi9999/marfago/internal/log"
 
 // SceneType 表示游戏场景的类型。
 // 对应 Delphi IntroScn.pas 中的 TSceneType 枚举

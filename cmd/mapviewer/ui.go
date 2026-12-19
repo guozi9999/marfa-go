@@ -11,8 +11,8 @@ import (
 	igglfw "github.com/AllenDang/cimgui-go/impl/glfw"
 	igopengl3 "github.com/AllenDang/cimgui-go/impl/opengl3"
 
-	mlog "github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/mapformat"
+	mlog "github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/mapformat"
 )
 
 const rightPanelWidth = 380

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
+	"github.com/guozi9999/marfago/internal/engine"
 )
 
 // TestFriendPanelClicks 验证打开、翻页、选中、发送删除和刷新后回到有效页。

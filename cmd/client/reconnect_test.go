@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // 测试选角服务器拒绝连接时，帧循环能收到失败结果并展示提示。

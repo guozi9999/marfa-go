@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/log"
+	"github.com/guozi9999/marfago/internal/log"
 )
 
 // assistOptions 保存基础、视距、自动技能和挂机选项。

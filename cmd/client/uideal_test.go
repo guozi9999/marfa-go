@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
+	"github.com/guozi9999/marfago/internal/engine"
 )
 
 // TestDealPanelClicks 验证金币输入、交易确认和红叉取消走各自的路由。

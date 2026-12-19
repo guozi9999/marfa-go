@@ -4,7 +4,7 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
+	"github.com/guozi9999/marfago/internal/engine"
 )
 
 // TestBagLastSlotHits 验证通过末行图标中心可以操作第 46 槽。

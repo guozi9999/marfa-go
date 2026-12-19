@@ -4,7 +4,7 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/mapformat"
 )
 
 // TestWorldTerrainImage 检查地图不转置，且缩放后仍区分通行和阻挡。

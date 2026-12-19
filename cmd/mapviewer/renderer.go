@@ -7,8 +7,8 @@ import (
 
 	"github.com/go-gl/gl/v3.3-core/gl"
 
-	"github.com/pyq0109/mirgo/internal/mapformat"
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 const (

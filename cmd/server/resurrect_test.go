@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestAutoResurrectChangesMap 验证客户端先切到安全区地图，再接收复活和血量。

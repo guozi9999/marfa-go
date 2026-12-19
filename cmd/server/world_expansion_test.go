@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
-	"github.com/pyq0109/mirgo/internal/worldexpansion"
+	"github.com/guozi9999/marfago/internal/protocol"
+	"github.com/guozi9999/marfago/internal/worldexpansion"
 )
 
 // TestWorldExpansion 验证公开地图和原先缺少常规刷新点的怪物。

@@ -4,7 +4,7 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // 移动/占格回归测试：修复前 WalkTo 以裸 *BaseObject 写入网格，

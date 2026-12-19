@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestSwordSkillToggle 验证剑法快捷键只回送系统提示和开关标记。

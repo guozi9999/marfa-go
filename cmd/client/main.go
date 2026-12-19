@@ -17,11 +17,11 @@ import (
 
 	"github.com/go-gl/gl/v3.3-core/gl"
 	"github.com/go-gl/glfw/v3.4/glfw"
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/mapformat"
-	"github.com/pyq0109/mirgo/internal/protocol"
-	"github.com/pyq0109/mirgo/internal/worldexpansion"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/protocol"
+	"github.com/guozi9999/marfago/internal/worldexpansion"
 )
 
 // fade 实现 Delphi MakeDark 渐变过渡（ClMain.pas:1114-1130）。

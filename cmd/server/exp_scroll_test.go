@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestExpScrolls 覆盖全部脚本规格，并检查重复使用与过期的结算。

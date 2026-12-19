@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // raiseSlaveRank 按现有逐级成长公式一次结算至目标等级。

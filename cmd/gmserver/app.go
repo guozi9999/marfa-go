@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/gmconfig"
-	"github.com/pyq0109/mirgo/internal/storage"
+	"github.com/guozi9999/marfago/internal/gmconfig"
+	"github.com/guozi9999/marfago/internal/storage"
 )
 
 //go:embed login.html

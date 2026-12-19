@@ -2,9 +2,9 @@
 package main
 
 import (
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/mapformat"
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // positionMapCamera 将角色所在的格子中心对齐到逻辑视口的 (390,208)。

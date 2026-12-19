@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestUserCommandRegistration 用户命令族注册校验

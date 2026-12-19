@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 // 传送与人员管理族测试（gmcmd_move.go）。

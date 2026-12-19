@@ -4,7 +4,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // assistToggleLabel 返回带当前开关状态的按钮文字。

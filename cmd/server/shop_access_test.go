@@ -4,8 +4,8 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/mapformat"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestBookstoreStocksImplementedSkillBooks 验证书店补齐已实现的技能书并过滤旧库存。

@@ -5,8 +5,8 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // getDropPosition 从 (cx,cy) 逐圈向外扫描，返回最近的可用落点。

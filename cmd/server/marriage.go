@@ -3,7 +3,7 @@ package main
 import (
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 func (p *PlayObject) IsMarried() bool {

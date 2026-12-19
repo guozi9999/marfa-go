@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/mapformat"
-	"github.com/pyq0109/mirgo/internal/netserver"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/netserver"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestFindRouteUsesLastEntry 验证同一格的最后一条路线覆盖前面的路线。

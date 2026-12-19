@@ -4,7 +4,7 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // 补发初始技能时已有快捷键优先，已经学过的技能保留绑定。

@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/storage"
+	"github.com/guozi9999/marfago/internal/storage"
 )
 
 // openTestGuildDB 行会持久化测试库（@AddGuild/@DelGuild 走 SaveGuilds/

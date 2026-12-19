@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // effectBase 魔法身特效基址表（对应 Delphi magiceff.pas:65-115 EffectBase[0..48]）。

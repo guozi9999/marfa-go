@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 // GM 命令——任务标志族移植。

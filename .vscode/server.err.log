@@ -344,3 +344,4 @@
 2026/12/19 20:53:15.403 [INFO] [UserEngine] server/main.go:212 player 3 removed (total: 0)
 2026/12/19 20:53:15.403 [INFO] [Server] netserver/server.go:421 player 复活 saved and removed from world
 2026/12/19 20:53:15.403 [INFO] [Server] netserver/server.go:421 session 2 disconnected (total: 0)
+2026/12/19 20:56:06.781 [INFO] [MonGen] server/mongen.go:511 corpse ghosted: 羊 (id=169620)

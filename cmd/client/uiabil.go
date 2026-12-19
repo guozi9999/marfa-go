@@ -4,7 +4,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // 属性调整面板 — 移植自 DAdjustAbility (FState.pas:1557-1619 布局,

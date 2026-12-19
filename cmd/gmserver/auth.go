@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/password"
+	"github.com/guozi9999/marfago/internal/password"
 )
 
 const (

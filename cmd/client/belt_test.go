@@ -4,8 +4,8 @@ package main
 import (
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestWorldMapBeltKeys 验证查看大地图时每次按下数字键只使用一次对应物品。

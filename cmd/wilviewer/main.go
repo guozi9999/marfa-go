@@ -11,8 +11,8 @@ import (
 	"github.com/go-gl/gl/v3.3-core/gl"
 	"github.com/go-gl/glfw/v3.4/glfw"
 
-	mlog "github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/wil"
+	mlog "github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 const (

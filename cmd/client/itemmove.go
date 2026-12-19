@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // atoiClamped 解析金币数量输入（对应 Delphi GetValidStrVal+Str_ToInt,

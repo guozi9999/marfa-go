@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/log"
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // UIManager 在控件树之间路由输入和绘制. 移植自 TDWinManager

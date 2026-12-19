@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // TestLocalRunMotion 验证连续跑步不会在两次动画更新之间停住或跳格。

@@ -2,8 +2,8 @@
 package main
 
 import (
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/log"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/log"
 )
 
 // NoticeScene 是 stLoginNotice 公告场景。Delphi 的 TLoginNotice 场景本体

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 // GM 命令——NPC/怪物/地图模式族。

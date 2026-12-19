@@ -6,8 +6,8 @@ import (
 	"image/color"
 
 	"github.com/go-gl/gl/v3.3-core/gl"
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/mapformat"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/mapformat"
 )
 
 // openWorldMap 展开当前地图，并停止地图面板背后的本地移动。

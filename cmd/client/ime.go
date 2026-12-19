@@ -1,7 +1,7 @@
 // 本文件把客户端输入区域和预编辑文本连接到平台输入法。
 package main
 
-import "github.com/pyq0109/mirgo/internal/engine"
+import "github.com/guozi9999/marfago/internal/engine"
 
 // IME 桥接。GLFW 无原生 IME API, 文本输入分两层:
 //   - 已提交字符: 所有平台经 char 回调送达 (X11 走 XIM, Wayland 走

@@ -6,7 +6,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/pyq0109/mirgo/internal/log"
+	"github.com/guozi9999/marfago/internal/log"
 )
 
 // 底部 HUD — 移植自 DBottom + DBottomDirectPaint (FState.pas:1179-1189,

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pyq0109/mirgo/internal/engine"
-	"github.com/pyq0109/mirgo/internal/protocol"
-	"github.com/pyq0109/mirgo/internal/wil"
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/protocol"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // TestStateMagicPageHits 验证装备槽和魔法行切换，以及绑定对话框的按钮边界。

@@ -3,7 +3,7 @@ package main
 import (
 	"sync"
 
-	"github.com/pyq0109/mirgo/internal/netserver"
+	"github.com/guozi9999/marfago/internal/netserver"
 )
 
 // SessionManager 管理客户端会话。

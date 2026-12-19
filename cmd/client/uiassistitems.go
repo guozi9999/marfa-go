@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pyq0109/mirgo/internal/protocol"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 const assistItemRows = 5
