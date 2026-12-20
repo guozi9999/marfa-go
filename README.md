@@ -29,9 +29,8 @@ asset/
 └── server/     # 原始服务端配置
 ```
 
-- 客户端仅需从十周年硬盘版中提取 `Data/` 和 `Map/`，无需运行压缩包内的程序。[热血传奇十周年硬盘版（提取码 ussz）](https://pan.baidu.com/s/1Fo4rnHku8EFRXDUcE-incw?pwd=ussz)
-- 将原始服务端配置放入 `asset/server/`。[Mir2-GeeM2 配置来源](https://github.com/cjlaaa/Mir2-GeeM2/tree/26b2881ae2e8aca0aac0ab58acbfca9c39dbfc9c)
-- 项目实现参考原版 Delphi 源码。[MIR2 参考源码](https://github.com/lzxsz/MIR2/tree/98711dad31567d9a7e272956f6c5a2487000848b)
+- 可以直接下载打包好的 `asset/` 和 `serverconfig/`，解压到仓库根目录即可使用，无需再提取资源或转换配置。[资源和配置文件.zip（提取码 hfv5）](https://pan.baidu.com/s/1sDubmMP3mGAr4t5hsZOhOQ?pwd=hfv5)
+- 将原始服务端配置放入 `asset/server/`。
 
 > **安全提醒**：上述第三方资源（客户端硬盘版、服务端配置、参考源码）可能存在病毒或恶意程序，请自行甄别来源并做好安全防护，由此产生的风险由使用者自行承担。
 
