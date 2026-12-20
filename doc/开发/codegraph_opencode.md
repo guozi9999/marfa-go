@@ -109,7 +109,7 @@ MCP 的使用指引随 `initialize` 下发，只到达**主代理**；opencode �
 - **build/plan 主代理**与 **general 子代理**（全工具权限）继承 MCP 工具 → 直接用 `codegraph_explore`
 - **explore/scout 子代理**是只读白名单、没有 MCP 工具，但 bash 可用 → 走 `codegraph explore "..."` CLI
 
-本项目的工作规范见 [AGENTS.md](../AGENTS.md)。派发涉及代码的任务时，把适用的查询方式一并交给子代理。Go 代码在当前项目索引中，Delphi 参考属于独立索引。MCP 传 `projectPath`，CLI 可用以下写法。
+本项目的工作规范见 [AGENTS.md](../../AGENTS.md)。派发涉及代码的任务时，把适用的查询方式一并交给子代理。Go 代码在当前项目索引中，Delphi 参考属于独立索引。MCP 传 `projectPath`，CLI 可用以下写法。
 
 ```powershell
 codegraph query ShowShopSellDlg -p 'D:\cq\mir2-code\Delphi原版源码'

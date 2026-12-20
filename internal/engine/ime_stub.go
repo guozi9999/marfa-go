@@ -7,7 +7,7 @@ package engine
 //     候选窗是输入法自带浮动窗, 位置不受游戏控制);
 //   - Wayland: GLFW 经 text-input-v3 交付提交字符。
 //
-// 能力边界与后续方向见 doc/go版完善路线图.md。
+// 能力边界与后续方向见 doc/规划/go版完善路线图.md。
 func platformIMEInit(w *Window) {}
 
 func platformIMESetRect(x, y, width, height int) {}

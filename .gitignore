@@ -8,7 +8,7 @@ asset
 temp.md
 serverconfig/
 serverdata/
-!cmd/serverconfig/
+!dev-tool/serverconfig/
 server
 !cmd/server/
 !internal/server/

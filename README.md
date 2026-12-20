@@ -43,7 +43,7 @@ asset/
 首次运行或更新原始配置后，将 `asset/server/` 转换为服务端读取的 JSONC 文件。已有可用的 `serverconfig/` 时可跳过此步。
 
 ```bash
-go run ./cmd/serverconfig -input asset/server -output serverconfig -v
+go run ./dev-tool/serverconfig -input asset/server -output serverconfig -v
 ```
 
 ### 2. 启动服务端
@@ -78,17 +78,19 @@ go run -tags x11 ./cmd/client -data asset/client/Data -maps asset/client/Map -se
 go build -o server.exe ./cmd/server
 go build -o gmserver.exe ./cmd/gmserver
 go build -tags x11 -o client.exe ./cmd/client
-go build -tags x11 -o mapviewer.exe ./cmd/mapviewer
-go build -tags x11 -o wilviewer.exe ./cmd/wilviewer
+go build -tags x11 -o mapviewer.exe ./dev-tool/mapviewer
+go build -tags x11 -o wilviewer.exe ./dev-tool/wilviewer
 ```
 
 在 VS Code 中，按 **F5** 可选择「启动游戏（服务端 + 客户端）」或单独调试客户端、服务端。按 **Ctrl+Shift+B** 可运行「启动游戏（不调试）」任务。
 
 ## 资源查看器
 
+开发工具位于 `dev-tool/`，各工具的说明见其目录下的 `README.md`。
+
 ```bash
-go run -tags x11 ./cmd/mapviewer ./asset/client/Map/0.map
-go run -tags x11 ./cmd/wilviewer ./asset/client/Data
+go run -tags x11 ./dev-tool/mapviewer ./asset/client/Map/0.map
+go run -tags x11 ./dev-tool/wilviewer ./asset/client/Data
 ```
 
 ## 免责声明

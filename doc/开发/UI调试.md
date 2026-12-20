@@ -44,4 +44,4 @@ ui bounds         # 对照命中矩形与图素范围
 | 叠加层统一渲染入口 `RenderDebug` | `cmd/client/uimanager.go` |
 | 控制台与命令注册 | `cmd/client/debugconsole.go` |
 
-现存布局问题、实机回归场景和验收标准见 [客户端界面检查](客户端界面检查.md)。
+现存布局问题、实机回归场景和验收标准见 [客户端界面检查](../缺陷.md#客户端界面检查)。

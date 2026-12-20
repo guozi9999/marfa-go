@@ -2,7 +2,7 @@
 //
 // 用法:
 //
-//	go run ./cmd/serverconfig [flags]
+//	go run ./dev-tool/serverconfig [flags]
 //
 // 参数:
 //

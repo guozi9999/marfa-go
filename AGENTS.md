@@ -10,10 +10,12 @@ Module: `github.com/guozi9999/marfago`
 ```
 cmd/
 ├── client/          # 游戏客户端（OpenGL 3.3 + GLFW）
-├── server/          # 游戏服务端（TCP，单端口统一监听）
+└── server/          # 游戏服务端（TCP，单端口统一监听）
+dev-tool/
 ├── serverconfig/    # 配置转换工具（Delphi → JSONC）
 ├── mapviewer/       # 地图查看器（OpenGL + ImGui）
-└── wilviewer/       # WIL资源查看器（OpenGL + ImGui）
+├── wilviewer/       # WIL资源查看器（OpenGL + ImGui）
+└── wildiag/         # WIL 单图诊断导出工具（命令行）
 internal/
 ├── protocol/        # 共享协议层（6Bit编解码、消息常量、数据结构）
 ├── engine/          # 共享渲染引擎（窗口、GL状态、相机、文字、场景、资源管理）
@@ -30,7 +32,7 @@ serverconfig/        # 已 gitignore — 转换后的配置文件
 
 ## CodeGraph 代码索引
 
-本项目已建 CodeGraph 知识图谱索引（`.codegraph/`）：覆盖 cmd/、internal/ 的 Go 源码。Delphi 参考源码是**独立索引**（`D:\cq\mir2-code\Delphi原版源码\.codegraph`），查询时需传项目路径（MCP 用 `projectPath`，CLI 用 `-p D:\cq\mir2-code\Delphi原版源码`）。vendor/、serverconfig/、文档不在索引内。文件监视器自动同步，写入后约 1s 延迟。详细用法与工具速查见 `doc/codegraph_opencode.md`。
+本项目已建 CodeGraph 知识图谱索引（`.codegraph/`）：覆盖 cmd/、dev-tool/、internal/ 的 Go 源码。Delphi 参考源码是**独立索引**（`D:\cq\mir2-code\Delphi原版源码\.codegraph`），查询时需传项目路径（MCP 用 `projectPath`，CLI 用 `-p D:\cq\mir2-code\Delphi原版源码`）。vendor/、serverconfig/、文档不在索引内。文件监视器自动同步，写入后约 1s 延迟。详细用法与工具速查见 `doc/开发/codegraph_opencode.md`。
 
 **任何代理查找代码、理解结构、评估改动影响、获取编辑前上下文时，优先用 CodeGraph，替代 grep + 逐文件读取。**
 
@@ -186,11 +188,11 @@ go build -o server.exe ./cmd/server
 ./server.exe -config serverconfig -maps "D:\cq\mir2-code\GEE引擎服务端配置\Map"
 
 # 查看器工具（同客户端，Linux 需 -tags x11）
-go build -tags x11 -o mapviewer.exe ./cmd/mapviewer
-go build -tags x11 -o wilviewer.exe ./cmd/wilviewer
+go build -tags x11 -o mapviewer.exe ./dev-tool/mapviewer
+go build -tags x11 -o wilviewer.exe ./dev-tool/wilviewer
 
 # 配置转换
-go run ./cmd/serverconfig -v
+go run ./dev-tool/serverconfig -v
 
 # 测试
 go test ./... -count=1

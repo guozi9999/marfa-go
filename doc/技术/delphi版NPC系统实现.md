@@ -1284,4 +1284,4 @@ Go 版 NPC 系统（npcobject.go/npcscript.go/merchantsystem.go/storagesystem.go
 makedrug.go/castlenpc.go/trainernpc.go + 客户端 uinpc.go）已实现脚本对话、商店买卖/修理、
 仓库（50 格）、武器升级、制药、城堡 NPC、训练师（Race 55）等主干功能。
 
-NPC 相关的剩余工作见 [当前待办](当前待办.md)。历史脚本对照与配置审计见 [Go 版完善路线图](go版完善路线图.md)，商店界面及交互验收见 [客户端界面检查](客户端界面检查.md)。
+NPC 相关的剩余工作见 [当前待办](../规划/当前待办.md)。历史脚本对照与配置审计见 [Go 版完善路线图](../规划/go版完善路线图.md)，商店界面及交互验收见 [客户端界面检查](../缺陷.md#客户端界面检查)。

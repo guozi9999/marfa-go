@@ -9,7 +9,7 @@
 ## 修复进度（2026-08-21，批次 1-9 全部完成，含 GM 命令全量对齐）
 
 > 批次 1–9 记录历史实施情况。第一至第七节保留当时的调查、差异和设计依据，表内统计和旧结论需按当前源码复核。
-> 本轮状态见 [当前待办](当前待办.md) 和 [客户端界面检查](客户端界面检查.md)。仍待处理的功能差异集中在第八节。
+> 本轮状态见 [当前待办](当前待办.md) 和 [缺陷](../缺陷.md)。仍待处理的功能差异集中在第八节。
 
 **已完成 ✅**
 
@@ -64,7 +64,7 @@
 | 客户端主干（渲染/动画/UI/输入/声音） | ~85% | 三层地图+Y-sort、HA 14 动作/MA 38 模板逐值一致、UI 框架忠实移植、声音门面层完整；缺长尾（特化怪物特效、UI 邮件/设置类、反作弊） |
 | 服务端核心玩法 | ~80% | 36 个系统中 27 个完整、4 个部分、3 个不可达（P0）、2 个缺失 |
 | 网关层能力（原 RunGate/LoginGate） | ~20% | 序号校验/敏感词过滤/IP 黑名单/发送背压基本未移植，ratelimit.go 只覆盖登录期 |
-| 配置转换（cmd/serverconfig） | 结构 100% / 语义大部分对齐 | server.jsonc 已补齐与 config.go 对齐的全部 15 节（Go 专属参数按默认值写入），全部输出带字段级中文注释（jsonc_writer.go 反射写出器）；剩余未消费清单见 3.1「配置文件消费缺口」 |
+| 配置转换（dev-tool/serverconfig） | 结构 100% / 语义大部分对齐 | server.jsonc 已补齐与 config.go 对齐的全部 15 节（Go 专属参数按默认值写入），全部输出带字段级中文注释（jsonc_writer.go 反射写出器）；剩余未消费清单见 3.1「配置文件消费缺口」 |
 | 消息常量覆盖 | SM 205/216、CM 81/85、RM 25/126 | 已覆盖常量无数值冲突；RM 缺口属架构差异（Go 状态同步直发 SM，不走 RM 中继） |
 
 **最危险的三类缺口**：
@@ -81,7 +81,7 @@
 | P0-1 | **7 个 CM 消息未在 main.go 转发**：屠宰/私聊/好友(3)/行会宣战/挖矿全部失效。处理器存在但消息到不了 | 转发 switch `cmd/server/main.go:890-1007` 无 CMButch(1007)/CMGuildWar(1047)/CMMineDig(1048)/CMWhisper(1049)/CMAddFriend(1052)/CMDelFriend(1053)/CMQueryFriends(1054)，落入 default 仅打 debug 日志；处理器在 `playobject.go:346-407`（HandleButch→butchsystem.go:22、HandleWhisper→chatsystem.go:80、Handle*Friend→friendsystem.go:13/35/55、HandleGuildWar→guildsystem.go:451、HandleMineDig→mining.go:83） | main.go handleGameMessage 补 7 个 case 转发（注意 CMButch 需带 Recog=目标ID） |
 | P0-2 | **Race 134/214 AI 映射遗漏**：骷髅王召唤、火焰光环 AI 已实现却退化为普通近战 | `monsterobject.go:128-218` getAIBehavior 无 case 134/214；实现存在于 `monsterai.go:80`（AIFireAura 分发）、`monsterai.go:86`（AIBoneKing 分发），常量 monsterai.go:36,39 | getAIBehavior 补 `case 134: return AIBoneKing`、`case 214: return AIFireAura` |
 | P0-3 | **挖矿链路断裂**：客户端发 CMHit+1（重击），服务端 HandleHit 无鹤嘴锄分支；CMMineDig 客户端从不发 | 客户端 `cmd/client/sceneplay.go:1868-1888`（Shape==19 鹤嘴锄 → sendAttack(CMHit+1)，与 Delphi ClMain.pas:2252-2267 一致）；Delphi 服务端路径 CM_BIGHIT+shape=19→MakeMine（ObjBase.pas:21895-21910）；Go HandleHit 无此分支，=DIG 服务端也从不发（Delphi ObjBase.pas:8834） | HandleHit 按 Delphi 加"鹤嘴锄+重击→挖矿"分支；或客户端改发 CMMineDig 并补 main.go 路由 |
-| P0-4 | **地图属性空壳**：map_info.jsonc 已含 props（SAFE/DARK/DAYLIGHT/FIGHT/MUSIC/EXPRATE/NORECONNECT/DECHP…）但无人消费，地图级安全区、黑暗、经验倍率、禁回城等全部失效 | `cmd/server/envir.go:31-37` MapFlag 仅 5 字段且**全仓库无赋值点**（grep 验证）；`mapmanager.go` 不读 props；转换工具 `cmd/serverconfig/convert_maps.go:17,119-121` 已把 props 存好；Delphi 消费点 LocalDB.pas:530-600 解析、ObjBase.pas:4473,21533 安全区判定 | mapmanager 加载时解析 props→MapFlag；扩充 MapFlag 字段对齐 Delphi TMapFlag（Grobal2.pas:1369-1400） |
+| P0-4 | **地图属性空壳**：map_info.jsonc 已含 props（SAFE/DARK/DAYLIGHT/FIGHT/MUSIC/EXPRATE/NORECONNECT/DECHP…）但无人消费，地图级安全区、黑暗、经验倍率、禁回城等全部失效 | `cmd/server/envir.go:31-37` MapFlag 仅 5 字段且**全仓库无赋值点**（grep 验证）；`mapmanager.go` 不读 props；转换工具 `dev-tool/serverconfig/convert_maps.go:17,119-121` 已把 props 存好；Delphi 消费点 LocalDB.pas:530-600 解析、ObjBase.pas:4473,21533 安全区判定 | mapmanager 加载时解析 props→MapFlag；扩充 MapFlag 字段对齐 Delphi TMapFlag（Grobal2.pas:1369-1400） |
 | P0-5 | **登录公告硬编码**，serverconfig/notice/ 已转换但未加载 | `cmd/server/main.go:358` 硬编码 "Welcome to MIR2 Go Server!"；Delphi NoticeM.pas:13-72 支持文件+跑马灯+周期重载 | 启动加载 notice.jsonc，替换硬编码 |
 | P0-6 | **昼夜硬编码**：登录固定发 SMDayChanging(3)，未读地图 DARK/DAYLIGHT 标志（依赖 P0-4） | `playobject.go:2178-2179`；Delphi 按地图标志 DayBright（ObjBase.pas:4283-4296,5726）；客户端消费侧 playobject.go:2054,2232 已有 Flag.Dark 判断（等待服务端赋值） | P0-4 落地后，SendDayChanging 改读 envir.Flag |
 
@@ -207,7 +207,7 @@ commands.names/permissions）按 Delphi 字段名消费、GetValidStr3 四分隔
 | 项 | 内容 | 落点 |
 |----|------|------|
 | mon_gen interval 单位 | mongen.txt 第 7 列原义为**分钟**（Delphi LocalDB.pas:1237 `dwZenTime := Str_ToInt(sData,-1)*60*1000`），Go 曾按秒解释导致刷怪间隔快 60 倍；已改为分钟换算 + 空值回退 10 分钟 + 回归测试 | mongen.go loadMonGenFromFile / mongen_test.go |
-| server.jsonc 补全 | 转换器输出与 config.go 对齐的全部 15 节 + 全字段中文注释（本表审计依据） | cmd/serverconfig/convert_server.go / jsonc_writer.go |
+| server.jsonc 补全 | 转换器输出与 config.go 对齐的全部 15 节 + 全字段中文注释（本表审计依据） | dev-tool/serverconfig/convert_server.go / jsonc_writer.go |
 
 ### 3.2 客户端
 
@@ -319,7 +319,7 @@ Delphi 客户端三定时器 CheckHackTimer/SpeedHackTimer/SendTimeTimer（ClMai
 P0-1/P0-2/P0-3 全是同一类 bug：**处理器写了，路由没接上**。靠 code review 防不住，要靠机制：
 - 建立单一事实源：把 CM/SM 常量、方向、body 格式、处理器函数集中登记（Go 可用 map 注册表或 init 注册，替代 main.go 与 playobject.go 两处手写 switch）。
 - 增加"协议覆盖测试"：反射/扫描 `internal/protocol` 中所有 CM_/SM_ 常量，断言每个常量要么出现在路由测试的已登记集合中，要么显式标记 `unimplemented`。本次发现的 7 个死代码 + 2 个 AI 映射遗漏，一个测试就能全部捕获。
-- 顺手收益：注册表可自动生成协议文档，避免 doc/技术参考.md 与代码漂移（本次已发现 3 处文档错误：sceneserverselect.go 不存在、MA 模板 39→38 种、TMsgHeader 16→20 字节）。
+- 顺手收益：注册表可自动生成协议文档，避免 doc/技术/技术参考.md 与代码漂移（本次已发现 3 处文档错误：sceneserverselect.go 不存在、MA 模板 39→38 种、TMsgHeader 16→20 字节）。
 
 ### 6.2 数据驱动管线
 - 配置 → 启动校验 → 热重载三级管线：P0-4/P0-5 暴露的是"转换了但没人消费"，根因是加载链路没有闭环校验。建议启动时校验每个 jsonc 的必填字段与消费方存在性；~~把 Delphi 的 19 个 Reload* 命令收敛为统一 `/reload <模块>`~~（批次9 已按 Delphi 逐条忠实移植 Reload* GM 命令族，命令名/权限表可经 Command.ini 转译覆盖，不再收敛）。
@@ -358,7 +358,7 @@ Delphi 用 5 个监控 GUI（ViewKernelInfo/ViewLevel/ViewList/ViewOnlineHuman/V
 
 ### 6.8 工程化基线
 - ~~补最小 CI~~ 用户决策：不加 CI，保持本地验证（`go build ./... && go vet ./... && go test ./... -count=1`）。Go 侧已有 70+ 测试（协议 KAT/帧/类型/移动/战斗/物品/UI/地图/协议覆盖）是很好的基线，Delphi 原版零测试。
-- 文档入口见 [项目文档](README.md)。
+- 文档入口见 [项目文档](../README.md)。
 
 ---
 
@@ -377,7 +377,7 @@ Delphi 用 5 个监控 GUI（ViewKernelInfo/ViewLevel/ViewList/ViewOnlineHuman/V
 
 ## 八、仍待处理的功能差异
 
-以下条目沿用此前对照范围，仍需按实际场景复核。项目状态和界面验收入口分别见 [当前待办](当前待办.md) 和 [客户端界面检查](客户端界面检查.md)。
+以下条目沿用此前对照范围，仍需按实际场景复核。项目状态和界面验收入口分别见 [当前待办](当前待办.md) 和 [缺陷](../缺陷.md#客户端界面检查)。
 
 | 范围 | 已接入 | 剩余事项 |
 | --- | --- | --- |
@@ -395,4 +395,4 @@ Delphi 用 5 个监控 GUI（ViewKernelInfo/ViewLevel/ViewList/ViewOnlineHuman/V
 - 服务端对比：对象模型映射（12 类）、玩法系统 36 项、怪物 AI 逐 Race 表（35 Race）、NPC 脚本规模（100+230 vs 60+90）、引擎 tick 12 环节、持久化字段组、CM 覆盖 66/85。
 - 协议/架构对比：常量族 9 组统计、结构布局 8 个逐字节核对、三份 EDcode.pas diff 一致、帧/流控 7 机制、8 进程职责表、地图/WIL 格式逐项、配置转换抽查（StdItems 686/Monster 378/Magic 104/mapinfo 357/routes 2460/mongen 3402/merchant 168 全对齐，2 行源脏数据合理跳过）、登录时序三段式对照。
 - 主要 Delphi 参考：ObjBase.pas(26821行)/ObjNpc.pas(11556)/M2Share.pas(11087)/UsrEngn.pas(3176)/ClMain.pas(6500)/FState.pas(6831)/Actor.pas(3944)/PlayScn.pas(2366)/Grobal2.pas(2739)。
-- 已知文档勘误（本次发现，均已修正）：AGENTS.md 的 sceneserverselect.go 不存在；doc/技术参考.md "MA 39 种"实为 38 种（无 MA18）、TMsgHeader 实为 20 字节（非 packed）；AGENTS.md "怪物 AI 12 种"实为 34 种行为。
+- 已知文档勘误（本次发现，均已修正）：AGENTS.md 的 sceneserverselect.go 不存在；doc/技术/技术参考.md "MA 39 种"实为 38 种（无 MA18）、TMsgHeader 实为 20 字节（非 packed）；AGENTS.md "怪物 AI 12 种"实为 34 种行为。
