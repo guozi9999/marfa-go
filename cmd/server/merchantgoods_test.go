@@ -3,6 +3,8 @@ package main
 
 import (
 	"bufio"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +12,41 @@ import (
 
 	"github.com/guozi9999/marfago/internal/protocol"
 )
+
+// TestBuildShopBuyableCatalog 验证商店可购买集合只统计具备购买能力的商人，
+// 无购买能力的合成/制造 NPC 的 [goods] 不计入。
+func TestBuildShopBuyableCatalog(t *testing.T) {
+	dir := t.TempDir()
+	shopPath := filepath.Join(dir, "shop-0.txt")
+	makerPath := filepath.Join(dir, "maker-0.txt")
+	script := "武器店\n(@buy @sell)\n\n[@main]\n#say\n欢迎\n\n[goods]\n木剑 10 1\n圣战戒指 10 1\n"
+	if err := os.WriteFile(shopPath, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	maker := "合成师\n(@makedrug)\n\n[@main]\n#say\n欢迎\n\n[goods]\n凤天魔甲(男) 1 1\n"
+	if err := os.WriteFile(makerPath, []byte(maker), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	itemDB := newTestItemDB(
+		ItemDef{Idx: 1, Name: "木剑", StdMode: 5, Price: 50},
+		ItemDef{Idx: 2, Name: "圣战戒指", StdMode: 22, Price: 35000},
+		ItemDef{Idx: 3, Name: "凤天魔甲(男)", StdMode: 10, Price: 40000},
+	)
+	shop := NewNpcObject("武器店", 1, 0)
+	shop.IsMerchant = true
+	shop.Script = shopPath
+	makerNPC := NewNpcObject("合成师", 2, 0)
+	makerNPC.IsMerchant = true
+	makerNPC.Script = makerPath
+	e := &UserEngine{ItemDB: itemDB, Npcs: []*NpcObject{shop, makerNPC}}
+	e.buildShopBuyableCatalog()
+	if !e.shopBuyable[1] || !e.shopBuyable[2] {
+		t.Fatalf("商店商品未收录：%v", e.shopBuyable)
+	}
+	if e.shopBuyable[3] {
+		t.Fatal("无购买能力的制造 NPC 商品不应视为商店可购买")
+	}
+}
 
 // TestMakeDrugCatalogMatchesCheckout 验证两种目录使用标价成交，并拒绝目录外商品。
 func TestMakeDrugCatalogMatchesCheckout(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"github.com/guozi9999/marfago/internal/engine"
 )
 
-// TestBagLastSlotHits 验证通过末行图标中心可以操作第 46 槽。
+// TestBagLastSlotHits 验证通过末行图标中心可以操作背包最后一格。
 func TestBagLastSlotHits(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
 	s.State.ShowBag = true
@@ -19,19 +19,42 @@ func TestBagLastSlotHits(t *testing.T) {
 	if s.bagHoverItem != item || !s.tooltip.visible {
 		t.Fatal("悬停末格图标未显示对应物品提示")
 	}
-	s.OnMouseMove(float64(x+36), float64(y)) // 第 47 格超出背包容量
-	if s.bagHoverItem != nil || s.tooltip.visible {
-		t.Fatal("移到末行无效格后仍显示上一件背包物品的提示")
-	}
 	s.ui.RouteMouseDown(x, y, 0)
 	s.ui.RouteMouseUp(x, y, 0)
 	if !s.itemMove.Moving || s.itemMove.Index != 45 || s.State.BagItems[45] != nil {
 		t.Fatal("点击末格图标未拿起第 46 槽物品")
 	}
+	s.ui.RouteMouseDown(x+36, y, 0)
+	s.ui.RouteMouseUp(x+36, y, 0)
+	if s.itemMove.Moving || s.State.BagItems[46] == nil || s.State.BagItems[46].MakeIndex != item.MakeIndex {
+		t.Fatal("未将手持物品放入第 47 槽")
+	}
+	s.ui.RouteMouseDown(x+36, y, 0)
+	s.ui.RouteMouseUp(x+36, y, 0)
+	s.ui.RouteMouseDown(x+72, y, 0)
+	s.ui.RouteMouseUp(x+72, y, 0)
+	if s.itemMove.Moving || s.State.BagItems[47] == nil || s.State.BagItems[47].MakeIndex != item.MakeIndex {
+		t.Fatal("未将手持物品放入第 48 槽")
+	}
+}
+
+// 验证腰带引用的物品仍显示在背包中，且可正常悬停查看。
+func TestBeltItemVisibleInBag(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.State.ShowBag = true
+	s.syncBagWindow()
+	item := &BagItem{MakeIndex: 50}
+	s.State.BagItems[0] = item
+	s.State.BeltItems[0] = item
+	x, y := s.hudBag.AbsX()+25, s.hudBag.AbsY()+20
+	s.OnMouseMove(float64(x), float64(y))
+	if s.bagHoverItem != item || !s.tooltip.visible {
+		t.Fatal("腰带中的物品在背包格内应可悬停")
+	}
 	s.ui.RouteMouseDown(x, y, 0)
 	s.ui.RouteMouseUp(x, y, 0)
-	if s.itemMove.Moving || s.State.BagItems[45] == nil || s.State.BagItems[45].MakeIndex != item.MakeIndex {
-		t.Fatal("再次点击未将手持物品放回第 46 槽")
+	if !s.itemMove.Moving || s.State.BagItems[0] != nil {
+		t.Fatal("腰带中的物品应可从背包格拿起")
 	}
 }
 

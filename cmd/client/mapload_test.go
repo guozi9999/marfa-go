@@ -67,6 +67,31 @@ func TestPumpKeepsOpenDoorOnSameMap(t *testing.T) {
 	}
 }
 
+// 自身传送先播放收缩动画，延迟切图后在落点播放展开动画。
+func TestPumpPlaysTeleportHideBeforeMapChange(t *testing.T) {
+	state := NewGameState()
+	state.MapName = "same"
+	oldActor := NewActor(7, 1, 1, 0)
+	state.MySelf = oldActor
+	state.Actors.Add(oldActor)
+	m := &mapformat.MapData{Width: 2, Height: 1, CellInfos: make([]mapformat.CellInfo, 2)}
+	h := &NetHandler{playScene: &PlayScene{State: state, mapData: m}}
+	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMSpaceMoveHide2, 7, 0, 0, 0)})
+	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMClearObjects, 0, 0, 0, 0)})
+	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMChangeMap, 7, 1, 0, 0), body: "same"})
+	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMSpaceMoveShow2, 7, 0, 0, 0)})
+	h.Pump()
+	if oldActor.ScrollHideState != 1 || state.MySelf != oldActor || state.MySelf.CurrX != 1 {
+		t.Fatal("收缩动画期间不应提前应用切图")
+	}
+	h.teleportHoldUntil = time.Now().UnixMilli() - 1
+	h.Pump()
+	actor := state.MySelf
+	if actor == oldActor || actor == nil || actor.CurrX != 1 || actor.CurrY != 0 || actor.ScrollHideState != 3 {
+		t.Fatalf("收缩结束后未切图或未播放展开动画：%+v", actor)
+	}
+}
+
 // 缺图时走真实文件读取路径，并回到可重试的登录界面。
 func TestPumpReturnsToLoginOnMissingMap(t *testing.T) {
 	oldUI, oldFade := gActiveUI, globalFade

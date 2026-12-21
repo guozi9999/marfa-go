@@ -28,8 +28,10 @@ type UserEngine struct {
 	monGenPath   string
 	npcConfigDir string
 
-	Monsters      []*MonsterObject
-	Npcs          []*NpcObject
+	Monsters []*MonsterObject
+	Npcs     []*NpcObject
+	// shopBuyable 记录所有可购买商店目录中的商品索引（内挂物品分级用）。
+	shopBuyable   map[int]bool
 	MonGenList    []MonGenEntry
 	nextMonsterID int32
 	nextItemID    int32

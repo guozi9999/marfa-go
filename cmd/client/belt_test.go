@@ -57,6 +57,9 @@ func TestBeltRefill(t *testing.T) {
 	if gs.BeltItems[2] != gs.BagItems[2] || gs.BeltItems[3] != gs.BagItems[1] {
 		t.Fatal("错误占用其他腰带格")
 	}
+	if gs.BagItems[2] == nil || gs.BagItems[1] == nil {
+		t.Fatal("腰带物品应仍显示在背包中")
+	}
 	for _, id := range []int32{2, 3} {
 		h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMDelItem, id, 0, 0, 0), "", "")
 	}

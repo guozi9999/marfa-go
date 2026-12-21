@@ -231,7 +231,7 @@ func (s *PlayScene) dealCellHover(item *BagItem, x, y int) {
 	if !useable {
 		color = [4]float32{1, 0.3, 0.3, 1}
 	}
-	s.tooltip.Show(x, y, text, color, false)
+	s.showItemTooltip(x, y, item, text, color, false)
 }
 
 // dealGoldClick: 拿起交易金币或弹出输入框输入金额

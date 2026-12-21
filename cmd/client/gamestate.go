@@ -23,10 +23,11 @@ type ClientItemDef struct {
 	SC, SCMax   uint16
 	Price       uint32
 	// tooltip 显示用扩展字段（SMStdItems v2 追加段）。
-	Source   int16 // 强度/神圣/幸运诅咒显示
-	Reserved byte  // &1 → 名称 (*) 前缀
-	Need     byte  // 需求类型（0 等级/1 DC/2 MC/3 SC/6 行会…）
-	AniCount byte
+	Source      int16 // 强度/神圣/幸运诅咒显示
+	Reserved    byte  // &1 → 名称 (*) 前缀
+	Need        byte  // 需求类型（0 等级/1 DC/2 MC/3 SC/6 行会…）
+	AniCount    byte
+	ShopBuyable bool // NPC 商店可购买（SMStdItems Series=2）
 }
 
 // BagItem 是客户端物品栏中的一个物品实例。
@@ -101,7 +102,7 @@ type GameState struct {
 	ItemDefs  map[int]*ClientItemDef
 	packDrugs map[uint16]uint16 // 药包索引到散药索引。
 
-	// Bag 是固定 46 格数组（对应 Delphi g_ItemArr 模型）：布局由客户端管理，
+	// BagItems 与 8×6 背包网格一致，共 48 格：布局由客户端管理，
 	// 登录时接收完整背包，使用物品时按实例更新。
 	// nil 格 = 空。
 	BagItems     [protocol.MaxBagItem]*BagItem
@@ -313,6 +314,17 @@ func (gs *GameState) ParseItemDefs(body string) {
 	gs.linkBagDefs()
 }
 
+// ParseShopBuyable 解析 SMStdItems Series=2 的商店可购买物品索引列表。
+func (gs *GameState) ParseShopBuyable(body string) {
+	raw := []byte(body)
+	for off := 0; off+2 <= len(raw); off += 2 {
+		idx := int(binary.LittleEndian.Uint16(raw[off : off+2]))
+		if def := gs.ItemDefs[idx]; def != nil {
+			def.ShopBuyable = true
+		}
+	}
+}
+
 func (gs *GameState) ParseBagItems(body string) {
 	// 腰带布局由客户端管理；通过实例 ID 在重同步时保留。
 	var beltIDs [6]int32
@@ -370,14 +382,29 @@ func (gs *GameState) refillBelt() {
 	}
 }
 
-// BeltHolds 判断物品是否被腰带格引用（背包格子会隐藏已被腰带引用的物品）。
+// BeltHolds 判断物品是否被腰带格引用（同一物品不会重复占用多个腰带格）。
 func (gs *GameState) BeltHolds(b *BagItem) bool {
+	if b == nil {
+		return false
+	}
 	for _, x := range gs.BeltItems {
-		if x == b {
+		if x != nil && x.MakeIndex == b.MakeIndex {
 			return true
 		}
 	}
 	return false
+}
+
+// bindBeltRefs 将腰带引用重新指向背包中同为该实例的物体。
+func (gs *GameState) bindBeltRefs() {
+	for i, b := range gs.BeltItems {
+		if b == nil {
+			continue
+		}
+		if idx := gs.FindBagItemByMakeIndex(b.MakeIndex); idx >= 0 {
+			gs.BeltItems[i] = gs.BagItems[idx]
+		}
+	}
 }
 
 // FindBagItemByMakeIndex 返回物品所在格索引，未找到返回 -1。

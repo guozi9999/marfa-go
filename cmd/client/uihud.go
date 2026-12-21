@@ -537,7 +537,7 @@ func (s *PlayScene) beltHint(slot, ax, ay int) {
 	if !useable {
 		color = [4]float32{1, 0.3, 0.3, 1}
 	}
-	s.tooltip.Show(ax, ay+29, text, color, false)
+	s.showItemTooltip(ax, ay+29, item, text, color, false)
 }
 
 // bottomMouseDown: 点击聊天行预填私聊 (FState:1896-1927).

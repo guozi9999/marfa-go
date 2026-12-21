@@ -80,6 +80,19 @@ type GroundItem struct {
 	OwnerTick int64 // 拾取保护起始时间
 }
 
+// encodeGroundItemName 编码 SMItemShow 名称；带小极品的物品在 NUL 后
+// 附加 LootBonus，供客户端区分名称颜色。
+func encodeGroundItemName(item *GroundItem) string {
+	if item == nil {
+		return ""
+	}
+	name := item.Name
+	if item.UserItem != nil && item.UserItem.LootBonus != 0 {
+		name += "\x00" + string([]byte{item.UserItem.LootBonus})
+	}
+	return protocol.EncodeString(name)
+}
+
 // Environment 表示一张地图。
 type Environment struct {
 	Name        string // 地图编号，用于加载 .map 和寻路

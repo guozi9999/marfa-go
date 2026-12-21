@@ -27,6 +27,7 @@ func TestGetEquipSlotMapping(t *testing.T) {
 		{25, protocol.UBujuk}, {51, protocol.UBujuk},
 		{52, protocol.UBoots}, {62, protocol.UBoots},
 		{53, protocol.UCharm}, {63, protocol.UCharm},
+		{55, protocol.UCharm}, {57, protocol.UCharm}, {59, protocol.UCharm},
 		{54, protocol.UBelt}, {64, protocol.UBelt},
 		{0, -1}, {99, -1},
 	}
@@ -277,19 +278,19 @@ func TestUsePackItem(t *testing.T) {
 		}
 	}
 
-	// 背包空位不足（count+6-1 > 46）拒绝且不消耗。
+	// 背包空位不足（count+6-1 > 48）拒绝且不消耗。
 	p2, srv2 := newTestPlayer()
 	p2.ItemDB = p.ItemDB
 	p2.Engine = &UserEngine{nextItemID: 2000, Config: &ServerConfig{}}
-	for i := range 42 {
+	for i := range 43 {
 		p2.ItemList = append(p2.ItemList, &protocol.UserItem{MakeIndex: int32(i + 10), WIndex: 2})
 	}
 	p2.ItemList = append(p2.ItemList, &protocol.UserItem{MakeIndex: 99, WIndex: 1})
-	if p2.usePackItem(p2.ItemDB.GetByIdx(1), 42, srv2) {
+	if p2.usePackItem(p2.ItemDB.GetByIdx(1), 43, srv2) {
 		t.Fatal("unpack should fail with insufficient bag space")
 	}
-	if len(p2.ItemList) != 43 {
-		t.Fatalf("bag unchanged = %d, want 43", len(p2.ItemList))
+	if len(p2.ItemList) != 44 {
+		t.Fatalf("bag unchanged = %d, want 44", len(p2.ItemList))
 	}
 
 	// 无解包表项 → 失败。
@@ -618,7 +619,7 @@ func TestTeleportStones(t *testing.T) {
 			// TCP 可能合包，逐帧核对客户端获得的移动、使用和背包同步消息。
 			conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 			reader := bufio.NewReader(conn)
-			var mapChanged, useOK, useFail, notified bool
+			var mapChanged, useOK, useFail, notified, hideAnimated, showAnimated bool
 			for {
 				frame, err := reader.ReadString('!')
 				if strings.HasPrefix(frame, "*") {
@@ -632,6 +633,10 @@ func TestTeleportStones(t *testing.T) {
 				}
 				msg := protocol.DecodeMessage(frame[1 : 1+protocol.DefBlockSize])
 				switch msg.Ident {
+				case protocol.SMSpaceMoveHide2:
+					hideAnimated = true
+				case protocol.SMSpaceMoveShow2:
+					showAnimated = true
 				case protocol.SMChangeMap:
 					mapChanged = int(msg.Param) == p.CurrX && int(msg.Tag) == p.CurrY
 				case protocol.SMEatOK:
@@ -644,6 +649,9 @@ func TestTeleportStones(t *testing.T) {
 					useFail = msg.Ident == protocol.SMEatFail
 					if mapChanged != tc.changed || useOK != tc.changed || useFail == tc.changed || notified == tc.changed {
 						t.Fatalf("切图 %t，成功 %t，失败 %t，提示 %t", mapChanged, useOK, useFail, notified)
+					}
+					if hideAnimated != tc.changed || showAnimated != tc.changed {
+						t.Fatalf("传送动画 离场 %t，登场 %t，期望 %t", hideAnimated, showAnimated, tc.changed)
 					}
 					if useOK && (msg.Recog != 500 || (msg.Ident == protocol.SMDelItem) != (tc.wantDura == 0) || msg.Param != tc.wantDura) {
 						t.Fatalf("传送石增量错误 %+v", msg)
@@ -834,6 +842,40 @@ func TestReplaceEquipmentNetWeight(t *testing.T) {
 				t.Fatalf("武器替换结果或外形不匹配，当前外形 %d，预期 %d", p.WeaponLook, wantLook)
 			}
 		})
+	}
+}
+
+// TestUpdateAppearanceNormalizesCustomShapes 验证超出客户端资源范围的自定义衣服/武器
+// 会映射到可用外形，避免人物裸体或武器不显示。
+func TestUpdateAppearanceNormalizesCustomShapes(t *testing.T) {
+	p, _ := newTestPlayer()
+	p.ItemDB = newTestItemDB(
+		ItemDef{Idx: 1, Name: "灵晶甲胄(男)", StdMode: 10, Shape: 106},
+		ItemDef{Idx: 2, Name: "赤魔甲(女)", StdMode: 11, Shape: 100},
+		ItemDef{Idx: 3, Name: "魔血剑", StdMode: 5, Shape: 101},
+		ItemDef{Idx: 4, Name: "鹤羽扇", StdMode: 6, Shape: 107},
+		ItemDef{Idx: 5, Name: "未知衣服", StdMode: 10, Shape: 120},
+		ItemDef{Idx: 6, Name: "未知武器", StdMode: 5, Shape: 120},
+	)
+	p.Gender = 0
+	p.UseItems[protocol.UDress] = &protocol.UserItem{WIndex: 1}
+	p.UseItems[protocol.UWeapon] = &protocol.UserItem{WIndex: 3}
+	p.updateAppearance()
+	if p.DressLook != 6*2 || p.WeaponLook != 30*2 {
+		t.Fatalf("男角色外观 dress=%d weapon=%d", p.DressLook, p.WeaponLook)
+	}
+	p.Gender = 1
+	p.UseItems[protocol.UDress] = &protocol.UserItem{WIndex: 2}
+	p.UseItems[protocol.UWeapon] = &protocol.UserItem{WIndex: 4}
+	p.updateAppearance()
+	if p.DressLook != 6*2+1 || p.WeaponLook != 33*2+1 {
+		t.Fatalf("女角色外观 dress=%d weapon=%d", p.DressLook, p.WeaponLook)
+	}
+	p.UseItems[protocol.UDress] = &protocol.UserItem{WIndex: 5}
+	p.UseItems[protocol.UWeapon] = &protocol.UserItem{WIndex: 6}
+	p.updateAppearance()
+	if p.DressLook != 6*2+1 || p.WeaponLook != 2*2+1 {
+		t.Fatalf("未知外形回退 dress=%d weapon=%d", p.DressLook, p.WeaponLook)
 	}
 }
 

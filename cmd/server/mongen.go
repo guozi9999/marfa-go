@@ -37,7 +37,7 @@ type spawnTable = gmconfig.SpawnTable
 const (
 	defaultSpawnMinutes    = gmconfig.DefaultSpawnMinutes
 	trialScarecrowMonster  = "稻草人"
-	trialScarecrowCellsPer = 36        // 每 36 个可行走格刷 1 只稻草人
+	trialScarecrowCellsPer = 9         // 每 9 个可行走格刷 1 只稻草人（原 36 格的 4 倍密度）
 	trialScarecrowZenTime  = 60 * 1000 // 试炼地图刷新间隔 1 分钟
 )
 
@@ -184,7 +184,62 @@ func (e *UserEngine) LoadNpcs() {
 			npc.teleportScript = teleportScript
 		}
 	}
+	e.buildShopBuyableCatalog()
 	log.Logf(log.LevelInfo, "MonGen", "spawned %d NPCs + %d merchants from config", npcCount, merchantCount)
+}
+
+// buildShopBuyableCatalog 汇总所有可购买商店实际出售的商品索引。
+// 商人初始化是惰性的，这里按与 InitGoodsFromScript 相同的规则预扫描脚本，
+// 让客户端内挂能把商店可买装备归入初级，其余装备归入中高级。
+func (e *UserEngine) buildShopBuyableCatalog() {
+	e.shopBuyable = make(map[int]bool)
+	if e.ItemDB == nil {
+		return
+	}
+	addName := func(name string) {
+		if def := e.ItemDB.GetByName(name); def != nil {
+			e.shopBuyable[def.Idx] = true
+		}
+	}
+	for _, npc := range e.Npcs {
+		if !npc.IsMerchant {
+			continue
+		}
+		script := npc.GetScript()
+		if script == nil {
+			continue
+		}
+		if !script.Capabilities["buy"] && !script.Capabilities["trading"] {
+			continue
+		}
+		for _, g := range script.Goods {
+			addName(g.ItemName)
+		}
+		if extra, _ := fixedShopGoods(npc.NpcDataKey()); len(extra) > 0 {
+			for _, name := range extra {
+				addName(name)
+			}
+		}
+		itemTypes := npc.ItemTypes
+		if len(itemTypes) == 0 {
+			itemTypes = script.ItemTypes
+		}
+		bookstore := len(itemTypes) == 2 &&
+			((itemTypes[0] == 3 && itemTypes[1] == 4) || (itemTypes[0] == 4 && itemTypes[1] == 3))
+		if bookstore && e.MagicDB != nil {
+			for i := range e.ItemDB.Items {
+				def := &e.ItemDB.Items[i]
+				if def.StdMode == 4 && e.MagicDB.supportsSkillBook(def.Name) {
+					e.shopBuyable[def.Idx] = true
+				}
+			}
+		}
+		if len(script.Goods) == 0 && !bookstore {
+			for _, def := range e.ItemDB.fallbackGoods() {
+				e.shopBuyable[def.Idx] = true
+			}
+		}
+	}
 }
 
 // loadSafeZoneGuards 在每个安全区生成守卫（Delphi TSuperGuard, ObjGuard.pas）。

@@ -34,6 +34,9 @@ func TestTakeOnSlotMatches(t *testing.T) {
 		{51, protocol.UArmRingL, true},
 		{52, protocol.UBoots, true},
 		{53, protocol.UCharm, true},
+		{55, protocol.UCharm, true},
+		{57, protocol.UCharm, true},
+		{59, protocol.UCharm, true},
 		{54, protocol.UBelt, true},
 	}
 	for _, tt := range cases {

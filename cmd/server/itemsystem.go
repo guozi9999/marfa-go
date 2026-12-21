@@ -578,7 +578,7 @@ func (p *PlayObject) useExpScroll(scriptID byte, server *netserver.TCPServer) bo
 func (p *PlayObject) teleportToMap(server *netserver.TCPServer, mapName string, x, y int) bool {
 	if p.MapMgr != nil {
 		if env := p.MapMgr.FindMap(mapName); env != nil && env.CanWalkEx(x, y, true) {
-			return p.EnterAnotherMap(server, env, x, y)
+			return p.SpaceMove(server, env, x, y)
 		}
 	}
 	p.sysMsg(server, "目的地当前无法传送。")
@@ -606,7 +606,7 @@ func (p *PlayObject) teleportRandomTo(server *netserver.TCPServer, env *Environm
 		for range 50 {
 			x, y := rand.Intn(env.Width), rand.Intn(env.Height)
 			if (env != p.envir || x != p.CurrX || y != p.CurrY) && env.CanWalk(x, y) {
-				return p.EnterAnotherMap(server, env, x, y)
+				return p.SpaceMove(server, env, x, y)
 			}
 		}
 	}
@@ -1116,6 +1116,50 @@ func (p *PlayObject) calcSkillCombatStats() {
 	}
 }
 
+// 十周年客户端 Hum.wil 只有 24 组人物外形（衣服 Shape 0-11），
+// Weapon.wil 只有 76 组武器外形（武器 Shape 0-37）。部分自定义装备
+// 的 Shape 超出范围，会导致人物裸体或武器消失，这里回退到可用外形。
+var customArmorShapeFallback = map[byte]byte{
+	100: 6, // 赤魔甲 → 天魔神甲/圣战宝甲
+	101: 6, // 绿魔甲
+	102: 6, // 青魔甲
+	105: 7, // 鹤羽圣衣 → 法神披风/霓裳羽衣
+	106: 6, // 灵晶甲胄
+	107: 6, // 黑虎甲胄
+	108: 7, // 莲盛魔衣
+	109: 6, // 监视者铠甲
+}
+
+var customWeaponShapeFallback = map[byte]byte{
+	101: 30, // 魔血剑 → 血剑/赤血魔剑
+	102: 25, // 龙血剑 → 龙纹剑
+	103: 32, // 神血枪 → 怒斩
+	105: 7,  // 黑虎斧 → 修罗/罗刹
+	106: 28, // 火莲杖 → 骨玉权杖
+	107: 33, // 鹤羽扇 → 逍遥扇
+	108: 30, // 炎狱血剑 → 血剑/赤血魔剑
+}
+
+func normalizeArmorShape(shape byte) byte {
+	if shape <= 11 {
+		return shape
+	}
+	if mapped, ok := customArmorShapeFallback[shape]; ok {
+		return mapped
+	}
+	return 6
+}
+
+func normalizeWeaponShape(shape byte) byte {
+	if shape <= 37 {
+		return shape
+	}
+	if mapped, ok := customWeaponShapeFallback[shape]; ok {
+		return mapped
+	}
+	return 2
+}
+
 func (p *PlayObject) updateAppearance() {
 	// 性别位无条件折叠进外观字节：裸体女=1（Hum.wil 奇数块为女体）。
 	// Delphi: nDress/nWeapon := 0 后在 if 外执行 Inc(…, m_btGender)（ObjBase.pas:20010,20021）
@@ -1127,13 +1171,13 @@ func (p *PlayObject) updateAppearance() {
 	if p.UseItems[protocol.UDress] != nil {
 		def := p.ItemDB.GetByIdx(int(p.UseItems[protocol.UDress].WIndex))
 		if def != nil {
-			p.DressLook = def.Shape*2 + p.Gender
+			p.DressLook = normalizeArmorShape(def.Shape)*2 + p.Gender
 		}
 	}
 	if p.UseItems[protocol.UWeapon] != nil {
 		def := p.ItemDB.GetByIdx(int(p.UseItems[protocol.UWeapon].WIndex))
 		if def != nil {
-			p.WeaponLook = def.Shape*2 + p.Gender
+			p.WeaponLook = normalizeWeaponShape(def.Shape)*2 + p.Gender
 		}
 	}
 }
@@ -1161,7 +1205,7 @@ func getEquipSlot(stdMode byte) int {
 		return protocol.UBujuk
 	case 52, 62:
 		return protocol.UBoots
-	case 53, 63:
+	case 53, 55, 57, 59, 63: // 53/63 宝石，55/57 宝玉，59 神珠
 		return protocol.UCharm
 	case 54, 64:
 		return protocol.UBelt

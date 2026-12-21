@@ -153,7 +153,7 @@ func (s *PlayScene) buildAbilPanel() {
 			if item.DuraMax > 0 && item.Dura == 0 {
 				color = [4]float32{1, 0, 0, 1}
 			}
-			s.tooltip.Show(c.AbsX()+def.x-30, c.AbsY()+def.y+50, text, color, false)
+			s.showItemTooltip(c.AbsX()+def.x-30, c.AbsY()+def.y+50, &bag, text, color, false)
 			return
 		}
 		s.tooltip.Clear()

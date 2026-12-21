@@ -23,9 +23,27 @@ const (
 	itemHigh
 )
 
-// assistTier 按服务端下发的需求类型和数值分类；
-// 佩戴等级低但价值高的装备（特戒、天龙套等）按价格提升分组。
+// isAssistEquipment 判断是否为可穿戴的基础装备（武器/衣服/头盔/首饰）。
+func (def *ClientItemDef) isAssistEquipment() bool {
+	switch def.StdMode {
+	case 5, 6, 10, 11, 15, 16, 19, 20, 21, 22, 23, 24, 26:
+		return true
+	}
+	return false
+}
+
+// assistTier 对基础装备按商店可购买性分级：商店能买到的统一归初级，
+// 商店买不到的按佩戴等级/价值归中高级；非装备物品保持原分类逻辑。
 func (def *ClientItemDef) assistTier() assistItemTier {
+	if def.isAssistEquipment() {
+		if def.ShopBuyable {
+			return itemBasic
+		}
+		if def.NeedLevel > 35 || def.Price >= 20000 {
+			return itemHigh
+		}
+		return itemMiddle
+	}
 	switch {
 	case def.Need >= 1 && def.Need <= 3:
 		return itemAttribute
@@ -191,9 +209,9 @@ func (s *PlayScene) buildAssistItems(page *UIControl) {
 		x, width int
 	}{
 		{itemAll, "全部", 12, 48},
-		{itemBasic, "初级1-20", 63, 76},
-		{itemMiddle, "中级21-35", 142, 82},
-		{itemHigh, "高级36+", 227, 70},
+		{itemBasic, "初级", 63, 76},
+		{itemMiddle, "中级", 142, 82},
+		{itemHigh, "高级", 227, 70},
 		{itemAttribute, "属性", 300, 58},
 		{itemOther, "其他", 361, 59},
 	} {
@@ -273,6 +291,17 @@ func (s *PlayScene) refreshAssistItems() {
 	}
 	sort.Strings(items.names)
 	items.page = min(items.page, max(0, (len(items.names)-1)/assistItemRows))
+}
+
+// sortedGroundItems 按物品 ID 升序排列地面物品。map 遍历顺序随机，
+// 直接遍历会导致叠放物品的图标、名称层级和悬停焦点每帧变化而互相闪动。
+func (s *PlayScene) sortedGroundItems() []*GroundItemInfo {
+	items := make([]*GroundItemInfo, 0, len(s.groundItems))
+	for _, gi := range s.groundItems {
+		items = append(items, gi)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items
 }
 
 // groundItemVisible 统一决定地面物品图标、闪光、名称和悬停提示是否显示。

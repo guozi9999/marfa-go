@@ -595,6 +595,8 @@ type NetHandler struct {
 	queue         []netEvent
 	pendingEvents []netEvent
 	mapLoad       <-chan mapLoadResult
+	// teleportHoldUntil 在自身传送收缩动画播放期间暂缓后续切图消息。
+	teleportHoldUntil int64
 
 	// ReadLoop 异常退出时向此 channel 发送错误，Pump 检查并触发断线处理。
 	errCh chan error
@@ -629,7 +631,7 @@ func (h *NetHandler) Pump() {
 				return
 			}
 			// 旧读循环已退出，丢弃旧连接残留的消息与错误。
-			h.queue, h.pendingEvents = nil, nil
+			h.queue, h.pendingEvents, h.teleportHoldUntil = nil, nil, 0
 			h.conn = result.conn
 			h.done, h.readDone = make(chan struct{}), make(chan struct{})
 			h.errCh = make(chan error, 1)
@@ -651,6 +653,14 @@ func (h *NetHandler) Pump() {
 		}
 		return
 	default:
+	}
+
+	// 自身传送收缩动画播放期间暂缓后续清场/切图/展开消息，避免动画被瞬间跳掉。
+	if h.teleportHoldUntil > 0 {
+		if time.Now().UnixMilli() < h.teleportHoldUntil {
+			return
+		}
+		h.teleportHoldUntil = 0
 	}
 
 	h.queueMu.Lock()
@@ -714,6 +724,10 @@ func (h *NetHandler) Pump() {
 		} else {
 			h.handleMessage(e.msg, e.body, e.rawBody, loaded)
 			if h.reconnect != nil {
+				return
+			}
+			if h.teleportHoldUntil > 0 && time.Now().UnixMilli() < h.teleportHoldUntil {
+				h.pendingEvents = events[i+1:]
 				return
 			}
 		}
@@ -1379,6 +1393,10 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 			for raw := []byte(body); len(raw) >= 4; raw = raw[4:] {
 				gs.packDrugs[binary.LittleEndian.Uint16(raw)] = binary.LittleEndian.Uint16(raw[2:])
 			}
+			break
+		}
+		if msg.Series == 2 {
+			gs.ParseShopBuyable(body)
 			break
 		}
 		if msg.Param == 0 {
@@ -2615,10 +2633,15 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 
 	case protocol.SMSpaceMoveHide, protocol.SMSpaceMoveHide2:
 		// D4: 传送隐藏动画（垂直收缩）；HIDE2 为变体（ClMain.pas:3959-3985 合并处理）
+		now := time.Now().UnixMilli()
 		if actor := h.playScene.State.Actors.Get(msg.Recog); actor != nil {
 			actor.ScrollHideState = 1
 			actor.ScrollHideFrame = 0
-			actor.ScrollHideTick = time.Now().UnixMilli()
+			actor.ScrollHideTick = now
+			// 自身传送等待收缩动画播完（10 帧 × 30ms）再应用后续切图消息。
+			if actor == h.playScene.State.MySelf {
+				h.teleportHoldUntil = now + 300
+			}
 		}
 		gSound.PlaySound(sSpacemoveOut)
 

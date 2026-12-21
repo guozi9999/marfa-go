@@ -85,6 +85,32 @@ func TestPartyKillExpLevelThreshold(t *testing.T) {
 	}
 }
 
+// TestGemExpBonus 验证宝石槽强化神珠提供 10% 经验加成。
+func TestGemExpBonus(t *testing.T) {
+	p, server := newTestPlayer()
+	p.Engine = &UserEngine{Config: &ServerConfig{}}
+	p.WAbil.Level = 40
+	gem := ItemDef{Idx: 900, Name: "强化神珠", StdMode: 59, Weight: 1, DuraMax: 1000}
+	p.ItemDB = &ItemDB{Items: []ItemDef{gem}}
+	p.ItemDB.byName = map[string]*ItemDef{"强化神珠": &p.ItemDB.Items[0]}
+	p.ItemDB.byIdx = map[int]*ItemDef{900: &p.ItemDB.Items[0]}
+	p.UseItems[protocol.UCharm] = &protocol.UserItem{WIndex: 900, MakeIndex: 777, Dura: 1000}
+
+	p.awardExp(server, &MonsterObject{Exp: 100})
+	// 40 级倍率 30：100×30=3000，神珠 +10% → 3300。
+	if p.WAbil.Exp != 3300 {
+		t.Fatalf("装备强化神珠后经验 = %d，期望 3300", p.WAbil.Exp)
+	}
+
+	// 宝石持久耗尽后不再提供加成。
+	p.WAbil.Exp = 0
+	p.UseItems[protocol.UCharm].Dura = 0
+	p.awardExp(server, &MonsterObject{Exp: 100})
+	if p.WAbil.Exp != 3000 {
+		t.Fatalf("强化神珠持久为 0 时经验 = %d，期望 3000", p.WAbil.Exp)
+	}
+}
+
 // TestKillExpMultiplierTiers 验证按等级分档的杀怪经验倍率。
 func TestKillExpMultiplierTiers(t *testing.T) {
 	rates := defaultGameplayRates()

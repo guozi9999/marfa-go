@@ -595,6 +595,17 @@ func TestOffscreenFrontDefersUpload(t *testing.T) {
 	}
 }
 
+// 验证地面物品按 ID 稳定排序，叠放物品绘制层级不随 map 遍历顺序抖动。
+func TestSortedGroundItemsByID(t *testing.T) {
+	s := &PlayScene{groundItems: map[int32]*GroundItemInfo{
+		9: {ID: 9}, 2: {ID: 2}, 5: {ID: 5},
+	}}
+	got := s.sortedGroundItems()
+	if len(got) != 3 || got[0].ID != 2 || got[1].ID != 5 || got[2].ID != 9 {
+		t.Fatalf("地面物品排序结果=%v", got)
+	}
+}
+
 // TestSameMapTeleportKeepsMapState 验证同图传送复用地图和事件，清掉旧视野物品和特效。
 func TestSameMapTeleportKeepsMapState(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, t.TempDir())

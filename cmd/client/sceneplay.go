@@ -35,6 +35,7 @@ type GroundItemInfo struct {
 	X, Y       int
 	Looks      int
 	Name       string
+	LootBonus  byte // 怪物掉落的小极品属性/技能编码
 	// FlashTime 记录落地时刻，驱动每物品独立的闪光相位
 	// （Delphi DropItem.FlashTime，PlayScn.pas:1352-1357）。
 	FlashTime int64
@@ -621,10 +622,18 @@ func (s *PlayScene) toggleMinimap() {
 }
 
 func (s *PlayScene) AddGroundItem(id int32, x, y, looks int, name string) {
+	// 服务端在名称后以 NUL 分隔附加小极品编码，用于名称着色。
+	var lootBonus byte
+	if i := strings.IndexByte(name, 0); i >= 0 {
+		if i+1 < len(name) {
+			lootBonus = name[i+1]
+		}
+		name = name[:i]
+	}
 	// 闪光随机相位（Delphi ClMain.pas:5413：FlashTime := GetTickCount
 	// + Random(3000)），避免同批落地物品齐闪。
 	s.groundItems[id] = &GroundItemInfo{ID: id, X: x, Y: y, Looks: looks, Name: name,
-		FlashTime: time.Now().UnixMilli() + rand.Int63n(3000)}
+		LootBonus: lootBonus, FlashTime: time.Now().UnixMilli() + rand.Int63n(3000)}
 }
 
 func (s *PlayScene) RemoveGroundItem(id int32) {
@@ -1269,6 +1278,7 @@ func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, vi
 	// 阶段 B：逐行 Y 排序——大型/混合前景物件、地图事件、
 	// 地面物品和角色按行交错绘制（PlayScn.pas:1124-1249）。
 	actors := s.State.Actors.SortedByY()
+	groundItems := s.sortedGroundItems()
 	actorIdx := 0
 
 	for y := fStartY; y <= fEndY; y++ {
@@ -1279,7 +1289,7 @@ func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, vi
 
 		s.events.RenderRow(s.gl, s.resources, proj, y)
 
-		for _, gi := range s.groundItems {
+		for _, gi := range groundItems {
 			if gi.Y == y && gi.X >= fStartX && gi.X <= fEndX && s.groundItemVisible(gi) {
 				s.drawGroundItemIcon(gi, proj)
 			}
@@ -1349,7 +1359,7 @@ func (s *PlayScene) drawWorldActor(a *Actor, proj [16]float32) {
 // Delphi 中物品闪光画在 m_EffectList 之后（PlayScn.pas:1347-1396），
 // 故从 renderFrontWithActors 移出，由 Render 在晚层特效之后调用。
 func (s *PlayScene) renderGroundItemFlash(fStartX, fStartY, fEndX, fEndY int, proj [16]float32) {
-	for _, gi := range s.groundItems {
+	for _, gi := range s.sortedGroundItems() {
 		if gi.X < fStartX || gi.X > fEndX || gi.Y < fStartY || gi.Y > fEndY || !s.groundItemVisible(gi) {
 			continue
 		}
@@ -1380,8 +1390,12 @@ func (s *PlayScene) drawGroundItemIcon(gi *GroundItemInfo, proj [16]float32) {
 	s.gl.DrawQuadColor(cx-8, cy-8, 16, 16, 0.9, 0.8, 0.2, 0.8, proj)
 }
 
-// groundItemNameColor 用柔和白字显示普通掉落，标绿 GeeM2 特殊物品和角色标记的优先拾取物品。
-func (s *PlayScene) groundItemNameColor(name string) [4]float32 {
+// groundItemNameColor 为小极品装备着品质色；普通掉落用柔和白字，
+// 标绿 GeeM2 特殊物品和角色标记的优先拾取物品。
+func (s *PlayScene) groundItemNameColor(name string, lootBonus byte) [4]float32 {
+	if color, ok := lootBonusNameColor(lootBonus); ok {
+		return color
+	}
 	if s.assistItems.rules[name].Priority || name == "装备重生石" ||
 		strings.HasPrefix(name, "金刚石") || strings.HasSuffix(name, "点荣誉值") {
 		return [4]float32{0.55, 0.83, 0.58, 1}
@@ -1433,7 +1447,7 @@ func (s *PlayScene) drawGroundItemFlashName(gi *GroundItemInfo, proj [16]float32
 		// 保留 12 像素宋体和暗色细边。
 		nameY := tileY + engine.TileHeight/2 - 2*12
 		log.Logf(log.LevelTrace, "Render", "play item name '%s' pos=(%.0f,%.0f)", gi.Name, nameX, nameY)
-		color := s.groundItemNameColor(gi.Name)
+		color := s.groundItemNameColor(gi.Name, gi.LootBonus)
 		s.text.DrawTextOutline(gi.Name, nameX, nameY, color[0], color[1], color[2], color[3], 0.04, 0.03, 0.02, 0.92, proj)
 	}
 }
@@ -2284,8 +2298,9 @@ func (s *PlayScene) OnMouseMove(x, y float64) {
 	// s.Pixels[dx,dy]<>0；ClMain.pas:2098-2107），同格多物品名以 '\' 聚合。
 	hoverItem := ""
 	s.focusItemID = 0
+	var hoverLoot byte
 	var hoverNames []string
-	for _, gi := range s.groundItems {
+	for _, gi := range s.sortedGroundItems() {
 		if gi.X != tx || gi.Y != ty || !s.groundItemVisible(gi) {
 			continue
 		}
@@ -2293,6 +2308,7 @@ func (s *PlayScene) OnMouseMove(x, y float64) {
 			hoverNames = append(hoverNames, gi.Name)
 			if s.focusItemID == 0 {
 				s.focusItemID = gi.ID
+				hoverLoot = gi.LootBonus
 			}
 		}
 	}
@@ -2301,7 +2317,7 @@ func (s *PlayScene) OnMouseMove(x, y float64) {
 		// 多件叠放时提示框共用一种颜色，统一使用普通字色。
 		color := [4]float32{0.84, 0.83, 0.80, 1}
 		if len(hoverNames) == 1 {
-			color = s.groundItemNameColor(hoverItem)
+			color = s.groundItemNameColor(hoverItem, hoverLoot)
 		}
 		s.tooltip.Show(int(x), int(y), hoverItem, color, true)
 	} else {

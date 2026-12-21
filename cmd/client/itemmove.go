@@ -120,6 +120,7 @@ func (m *ItemMoveState) Cancel(gs *GameState) {
 		if m.Index < len(gs.BagItems) && gs.BagItems[m.Index] == nil {
 			it := m.Item
 			gs.BagItems[m.Index] = &it
+			gs.bindBeltRefs()
 		}
 	case m.Index >= -13: // 装备格
 		slot := moveEquipSlot(m.Index)
@@ -166,7 +167,7 @@ func getTakeOnPosition(stdMode byte) int {
 		return protocol.UBujuk
 	case 52, 62:
 		return protocol.UBoots
-	case 53, 63:
+	case 53, 55, 57, 59, 63: // 53/63 宝石，55/57 宝玉，59 神珠
 		return protocol.UCharm
 	case 54, 64:
 		return protocol.UBelt

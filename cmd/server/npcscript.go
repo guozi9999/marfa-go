@@ -1145,7 +1145,7 @@ func (s *NpcScript) execOneAction(act string, p *PlayObject, npc *NpcObject, ser
 			}
 			x, y = nearX, nearY
 		}
-		if !p.EnterAnotherMap(server, env, x, y) {
+		if !p.SpaceMove(server, env, x, y) {
 			p.sysMsg(server, fmt.Sprintf("传送失败：落点 (%d, %d) 超出地图 %s 的范围。", x, y, mapName))
 			return false
 		}
@@ -1506,14 +1506,14 @@ func (s *NpcScript) execOneAction(act string, p *PlayObject, npc *NpcObject, ser
 			return true
 		}
 		tx, ty := newEnvir.Width/2, newEnvir.Height/2
-		p.EnterAnotherMap(server, newEnvir, tx, ty)
+		p.SpaceMove(server, newEnvir, tx, ty)
 		if party := p.partyOf(); party != nil && p.Engine != nil {
 			for _, id := range party.Members {
 				if id == p.ID {
 					continue
 				}
 				if pl := p.Engine.GetPlayer(id); pl != nil && !pl.Ghost {
-					pl.EnterAnotherMap(server, newEnvir, tx, ty)
+					pl.SpaceMove(server, newEnvir, tx, ty)
 				}
 			}
 		}
@@ -1541,7 +1541,7 @@ func (s *NpcScript) execOneAction(act string, p *PlayObject, npc *NpcObject, ser
 		y, _ := strconv.Atoi(parts[3])
 		if p.MapMgr != nil {
 			if newEnvir := p.MapMgr.FindMap(mapName); newEnvir != nil {
-				p.EnterAnotherMap(server, newEnvir, x, y)
+				p.SpaceMove(server, newEnvir, x, y)
 			}
 		}
 	case "EXCHGTAKEON":

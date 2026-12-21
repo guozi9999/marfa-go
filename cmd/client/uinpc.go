@@ -304,7 +304,7 @@ func (s *PlayScene) buildNpcPanels() {
 		if !useable {
 			color = [4]float32{1, 0.3, 0.3, 1}
 		}
-		s.tooltip.Show(c.AbsX(), c.AbsY()+c.Height, text, color, false)
+		s.showItemTooltip(c.AbsX(), c.AbsY()+c.Height, s.sellItem, text, color, false)
 	}
 	sell.AddChild(spot)
 
@@ -620,7 +620,24 @@ func (s *PlayScene) paintShopMenu(c *UIControl, proj [16]float32) {
 			nameEnd = submenuColX
 		}
 		name := fitTextWidth(g.Name, ax+nameEnd-itemX-4, s.text.MeasureText)
-		s.text.DrawText(name, float32(itemX), float32(y), r, gc, b, 1, proj)
+		nameR, nameG, nameB := r, gc, b
+		if idx != s.menuIndex {
+			rowItem := g.Item
+			if rowItem == nil && s.State.ShopMode == 3 {
+				for i := range s.State.StorageItems {
+					if s.State.StorageItems[i].MakeIndex == int32(g.Price) {
+						rowItem = &s.State.StorageItems[i]
+						break
+					}
+				}
+			}
+			if rowItem != nil {
+				if c, ok := lootBonusNameColor(rowItem.LootBonus); ok {
+					nameR, nameG, nameB = c[0], c[1], c[2]
+				}
+			}
+		}
+		s.text.DrawText(name, float32(itemX), float32(y), nameR, nameG, nameB, 1, proj)
 		if g.SubMenu >= 1 {
 			// Delphi #31（▼）@(137,y)（:4929-4930）；字体无该字形以 'v' 替代。
 			s.text.DrawText("v", float32(ax+submenuColX), float32(y), r, gc, b, 1, proj)
@@ -720,7 +737,7 @@ func (s *PlayScene) showShopItemHint(idx int) {
 		_, height := s.hudSell.effectiveSize()
 		y = s.hudSell.AbsY() + height + 4
 	}
-	s.tooltip.Show(x, y, text, [4]float32{1, 1, 0, 1}, false)
+	s.showItemTooltip(x, y, item, text, [4]float32{1, 1, 0, 1}, false)
 }
 
 // buySelected 对选中行执行操作 (FState:5028-5052)：

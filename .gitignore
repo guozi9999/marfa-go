@@ -73,3 +73,5 @@ compile_commands.json
 Thumbs.db
 desktop.ini
 .vscode/*.log
+mir2-code/*
+AGENTS.md

@@ -185,15 +185,18 @@ func (s *PlayScene) paintBagWindow(c *UIControl, proj [16]float32) {
 		if i > 2 {
 			break
 		}
-		r, g, b := 1.0, 1.0, 1.0
+		r, g, b := float32(1), float32(1), float32(1)
 		switch {
 		case i == 0:
-			r, g, b = 1.0, 1.0, 0.0
+			r, g, b = 1, 1, 0
+			if c, ok := lootBonusNameColor(it.LootBonus); ok {
+				r, g, b = c[0], c[1], c[2]
+			}
 		case i == 2 && !useable:
-			r, g, b = 1.0, 0.0, 0.0
+			r, g, b = 1, 0, 0
 		}
 		ln = fitTextWidth(ln, infoRight-infoLeft, s.text.MeasureText)
-		s.text.DrawText(ln, float32(ax), float32(ay+i*14), float32(r), float32(g), float32(b), 1, proj)
+		s.text.DrawText(ln, float32(ax), float32(ay+i*14), r, g, b, 1, proj)
 	}
 }
 
@@ -222,7 +225,7 @@ func (s *PlayScene) syncBagWindow() {
 	bag.Visible = s.State.ShowBag
 }
 
-// bagSlotIndex 将网格坐标映射为背包槽位 (超出 46 格容量的格子无效)。
+// bagSlotIndex 将网格坐标映射为背包槽位 (超出背包容量的格子无效)。
 func bagSlotIndex(col, row int) int {
 	idx := col + row*bagGridCols
 	if idx >= protocol.MaxBagItem {
@@ -240,7 +243,7 @@ func (s *PlayScene) paintBagCell(col, row, x, y, w, h int, _ bool, proj [16]floa
 		return
 	}
 	item := s.State.BagItems[idx]
-	if item != nil && !s.State.BeltHolds(item) {
+	if item != nil {
 		s.paintItemGridIcon(item, x, y, w, h, proj)
 	}
 }
@@ -283,7 +286,7 @@ func (s *PlayScene) bagGridSelect(col, row int) {
 
 	if !s.itemMove.Moving {
 		// 拿起此格中的物品。
-		if item := st.BagItems[idx]; item != nil && !st.BeltHolds(item) {
+		if item := st.BagItems[idx]; item != nil {
 			s.playItemClickSound(item)
 			s.itemMove.Begin(idx, item)
 			st.BagItems[idx] = nil
@@ -313,6 +316,7 @@ func (s *PlayScene) bagGridSelect(col, row int) {
 			target := st.BagItems[idx]
 			held := s.itemMove.Item
 			st.BagItems[mi], st.BagItems[idx] = target, &held
+			st.bindBeltRefs()
 			if s.itemMove.FromBelt >= 0 {
 				s.saveAssistSettings()
 			}
@@ -405,7 +409,7 @@ func (s *PlayScene) bagGridHover(col, row int) {
 		return
 	}
 	item := s.State.BagItems[idx]
-	if item == nil || s.State.BeltHolds(item) {
+	if item == nil {
 		s.bagHoverItem = nil
 		s.tooltip.Clear()
 		return
@@ -420,7 +424,7 @@ func (s *PlayScene) bagGridHover(col, row int) {
 	// ShowHint drawUp=FALSE, FState:4548-4550)。
 	ax := s.hudBag.AbsX() + bagGridX + col*bagGridCellW
 	ay := s.hudBag.AbsY() + bagGridY + (row+1)*bagGridCellH
-	s.tooltip.Show(ax, ay, text, color, false)
+	s.showItemTooltip(ax, ay, item, text, color, false)
 }
 
 // playItemClickSound 按物品类型播放点击音效（Delphi SoundUtil:293-310）。

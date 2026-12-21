@@ -1,6 +1,6 @@
 # Go 版完善路线图（以 Delphi 版为权威基线）
 
-> 调查基准：Delphi 原版源码 `D:\cq\mir2-code\Delphi原版源码\GameOfMir\`（lzxsz/MIR2 commit 98711da，客户端以 `Client/` 为权威，与 `MirClient/` 的差异处单独标注）；Go 实现 `cmd/` + `internal/`。
+> 调查基准：Delphi 原版源码 `mir2-code/Delphi原版源码/GameOfMir/`（lzxsz/MIR2 commit 98711da，客户端以 `Client/` 为权威，与 `MirClient/` 的差异处单独标注）；Go 实现 `cmd/` + `internal/`。
 > 调查方式：3 轮全量代码对比（客户端 / 服务端 / 协议与架构），所有结论附 file:line 证据，关键 P0 项经二次人工核验。
 > 约定：物品线格式、角色存档、单进程架构等**刻意不兼容项**按设计决策处理（见第五节），不列入待办。
 
@@ -224,7 +224,7 @@ commands.names/permissions）按 Delphi 字段名消费、GetValidStr3 四分隔
 | 761/764/765 | SM_GUILDRANKUPDATE_FAIL/SM_DONATE_OK/FAIL | 行会职务/捐献反馈（ClMain.pas:4877,4926） |
 | 766 | SM_AREASTATE | ✅ 发送侧已实现（登录+切图）；客户端图标渲染待做（DrawScrn.pas:369-386） |
 | 802 | SM_RECONNECT | 换服重连（ClMain.pas:5161-5213）——P3 决策转服不做 → backlog |
-| 806/807 | SM_SPACEMOVE_HIDE2/SHOW2 | ✅ 客户端已处理（与 800/801 合并，SHOW2 解析 body 换外观）；服务端暂无发送场景 |
+| 806/807 | SM_SPACEMOVE_HIDE2/SHOW2 | ✅ 客户端已处理（与 800/801 合并，SHOW2 解析 body 换外观）；服务端已在随机/回城/传送员等传送时下发 |
 | 810 | SM_TIMECHECK_MSG | 速度作弊检测（ClMain.pas:3563-3600）——随客户端反作弊 backlog |
 | 1103 | SM_INSTANCEHEALGUAGE | ✅ 已修复（常量+治疗系发送侧+客户端 2s 头顶血条） |
 | 1104 | SM_CHANGEFACE | ✅ 客户端已处理（含 WaitForRecogId 等待机制）；服务端变身现走 FEATURECHANGED |

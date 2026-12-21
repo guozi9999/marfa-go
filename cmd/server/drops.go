@@ -202,7 +202,7 @@ func (m *MonsterObject) DropLootWithTable(envir *Environment, nextItemID *int32,
 			if !ok || p.Ghost {
 				continue
 			}
-			server.Send(p.Session.ID, resp, protocol.EncodeString(item.Name))
+			server.Send(p.Session.ID, resp, encodeGroundItemName(item))
 		}
 	}
 }

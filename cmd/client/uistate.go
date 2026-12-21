@@ -238,17 +238,11 @@ func (s *PlayScene) syncStateWindow() {
 	}
 	win.Visible = s.State.ShowEquip
 	page := s.State.StatePage
-	for slot, btn := range s.stateSlotBtns {
+	for _, btn := range s.stateSlotBtns {
 		if btn == nil {
 			continue
 		}
 		btn.Visible = page == 0
-		if btn.Visible && slot >= protocol.UBujuk {
-			// 扩展槽只在已有装备或光标持有可穿戴物品时进入命中树。
-			held := s.itemMove.Item.Def
-			btn.Visible = s.State.UseItems[slot] != nil ||
-				(s.itemMove.Moving && held != nil && takeOnSlotMatches(held.StdMode, slot))
-		}
 	}
 	for _, btn := range s.stateMagBtns {
 		if btn != nil {
@@ -263,12 +257,35 @@ func (s *PlayScene) syncStateWindow() {
 	}
 }
 
+// equipSlotLabel 返回扩展槽的空槽提示文字。
+func equipSlotLabel(slot int) string {
+	switch slot {
+	case protocol.UBujuk:
+		return "护符"
+	case protocol.UBelt:
+		return "腰带"
+	case protocol.UBoots:
+		return "靴子"
+	case protocol.UCharm:
+		return "宝石"
+	}
+	return ""
+}
+
 // paintEquipSlot 在槽位中居中绘制已装备物品图标
 // (FState:3041-3185): 无格子背景 (已烘焙在 [370] 中), 图标按
 // Looks 精灵在两轴上居中。
 func (s *PlayScene) paintEquipSlot(def stateSlotDef, ax, ay int, proj [16]float32) {
 	item := s.State.UseItems[def.slot]
 	if item == nil {
+		// 扩展四格（护符/腰带/靴子/宝石）原版底图没有烘焙格子，空槽时画出占位框和名称。
+		if label := equipSlotLabel(def.slot); label != "" {
+			s.gl.DrawQuadColor(float32(ax), float32(ay), float32(def.w), float32(def.h), 0.10, 0.095, 0.085, 0.85, proj)
+			if s.text != nil {
+				lw := s.text.MeasureText(label)
+				s.text.DrawText(label, float32(ax+(def.w-lw)/2), float32(ay+(def.h-12)/2), 0.55, 0.52, 0.45, 1, proj)
+			}
+		}
 		return
 	}
 	f, idx := s.stateItemFile(s.equippedLooks(item))
@@ -547,7 +564,7 @@ func (s *PlayScene) equipSlotHover(def stateSlotDef, ax, ay int) {
 	if item.DuraMax > 0 && item.Dura == 0 {
 		color = [4]float32{1, 0.3, 0.3, 1}
 	}
-	s.tooltip.Show(ax, ay, text, color, false)
+	s.showItemTooltip(ax, ay, &bag, text, color, false)
 }
 
 // openKeySelDlg 显示魔法快捷键绑定对话框 (DKeySelDlg,

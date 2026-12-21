@@ -159,6 +159,21 @@ func (o *NpcObject) isBookstore() bool {
 		((o.ItemTypes[0] == 3 && o.ItemTypes[1] == 4) || (o.ItemTypes[0] == 4 && o.ItemTypes[1] == 3))
 }
 
+// fixedShopGoods 返回商人脚本之外固定补充的商品及库存上限，供初始化库存和
+// 内挂商品分级（商店可购买判定）共用。
+func fixedShopGoods(npcDataKey string) ([]string, int) {
+	switch npcDataKey {
+	case "4Bdu-0", "4Bdu-0108", "4Gdu-0119", "4Tdu-0", "4Wdu-1", "4Sdu-0117",
+		"4Serpent_valley_reagent_store1-2", "4Mdu-3", "4Mdu-0160", "4Adu-0153",
+		"4ndu-1006", "4Ddu-b343", "4Idu-5", "4Idu-b356", "魔龙城/药店-6", "南蛮药剂师-ygfx1":
+		return []string{"万年雪霜包"}, 50
+	case "7Bst-0", "7Gst-0", "7Sst-2", "7Mst-3", "7Ast-3", "4Edu-D5063",
+		"7nst-1007", "7Dst-4", "7Ist-5", "魔龙城/杂货店-6", "南蛮杂货商-ygfx1":
+		return []string{"比奇传送石", "盟重回城石", "随机传送石"}, 40
+	}
+	return nil, 0
+}
+
 // InitGoodsFromScript 应用商人脚本，并补齐书店、药店和杂货店的库存。
 func (o *NpcObject) InitGoodsFromScript(script *NpcScript, itemDB *ItemDB, engine *UserEngine) {
 	if !o.IsMerchant || script == nil {
@@ -224,19 +239,7 @@ func (o *NpcObject) InitGoodsFromScript(script *NpcScript, itemDB *ItemDB, engin
 
 	if o.CanBuy {
 		// 按商人脚本和地图识别店铺，沿用原脚本商品的库存和补货设置。
-		var extraGoods []string
-		var stockCount int
-		switch o.NpcDataKey() {
-		case "4Bdu-0", "4Bdu-0108", "4Gdu-0119", "4Tdu-0", "4Wdu-1", "4Sdu-0117",
-			"4Serpent_valley_reagent_store1-2", "4Mdu-3", "4Mdu-0160", "4Adu-0153",
-			"4ndu-1006", "4Ddu-b343", "4Idu-5", "4Idu-b356", "魔龙城/药店-6", "南蛮药剂师-ygfx1":
-			extraGoods = []string{"万年雪霜包"}
-			stockCount = 50
-		case "7Bst-0", "7Gst-0", "7Sst-2", "7Mst-3", "7Ast-3", "4Edu-D5063",
-			"7nst-1007", "7Dst-4", "7Ist-5", "魔龙城/杂货店-6", "南蛮杂货商-ygfx1":
-			extraGoods = []string{"比奇传送石", "盟重回城石", "随机传送石"}
-			stockCount = 40
-		}
+		extraGoods, stockCount := fixedShopGoods(o.NpcDataKey())
 		for _, name := range extraGoods {
 			if slices.ContainsFunc(o.RefillConfig, func(cfg *GoodsConfig) bool { return cfg.ItemName == name }) {
 				continue

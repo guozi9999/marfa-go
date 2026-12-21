@@ -116,7 +116,7 @@ const (
 
 // 最大值常量
 const (
-	MaxBagItem         = 46 // 背包最大物品数
+	MaxBagItem         = 48 // 背包格数，与 8×6 背包网格一致
 	HowManyMagics      = 20 // 最大已学魔法数
 	UserItemMax        = 46
 	MaxSkillLevel      = 3

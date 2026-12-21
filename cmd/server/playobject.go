@@ -1999,12 +1999,28 @@ func (p *PlayObject) awardExp(server *netserver.TCPServer, mon *MonsterObject) {
 	}
 	rates := p.Engine.Config.getGameplayRates()
 	for _, recipient := range expRecipients {
-		recipient.addExp(server, exp*rates.KillExpMultiplier(recipient.WAbil.Level))
+		gain := exp * rates.KillExpMultiplier(recipient.WAbil.Level)
+		if bonus := recipient.gemExpBonusPercent(); bonus > 0 {
+			gain = gain * (100 + bonus) / 100
+		}
+		recipient.addExp(server, gain)
 	}
 
 	if len(p.SlaveIDs) > 0 {
 		p.gainSlaveExp()
 	}
+}
+
+// gemExpBonusPercent 返回宝石槽强化神珠（StdMode 59）提供的经验加成百分比。
+func (p *PlayObject) gemExpBonusPercent() int {
+	item := p.UseItems[protocol.UCharm]
+	if item == nil || item.Dura <= 0 || p.ItemDB == nil {
+		return 0
+	}
+	if def := p.ItemDB.GetByIdx(int(item.WIndex)); def != nil && def.StdMode == 59 {
+		return 10
+	}
+	return 0
 }
 
 // addExp 发放经验并一次结算本次经验足以提升的所有等级。
@@ -2397,7 +2413,7 @@ func (p *PlayObject) dropItemToGround(item *protocol.UserItem, server *netserver
 	objs := p.envir.GetRangeObjects(p.CurrX, p.CurrY, p.ViewRange)
 	for _, obj := range objs {
 		if other, ok := obj.(*PlayObject); ok && !other.Ghost {
-			server.Send(other.Session.ID, resp, protocol.EncodeString(gi.Name))
+			server.Send(other.Session.ID, resp, encodeGroundItemName(gi))
 		}
 	}
 }
@@ -2775,7 +2791,7 @@ func (p *PlayObject) SearchViewRange(server *netserver.TCPServer) {
 			if !p.knownItems[item.ID] {
 				p.knownItems[item.ID] = true
 				resp := protocol.MakeDefaultMsg(protocol.SMItemShow, item.ID, uint16(item.X), uint16(item.Y), uint16(item.Looks))
-				server.Send(p.Session.ID, resp, protocol.EncodeString(item.Name))
+				server.Send(p.Session.ID, resp, encodeGroundItemName(item))
 			}
 		} else {
 			if p.knownItems[item.ID] {
@@ -3077,6 +3093,19 @@ func (p *PlayObject) SendStdItems(server *netserver.TCPServer) {
 	if len(packs) > 0 {
 		server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMStdItems, 0, 0, 0, 1), protocol.EncodeBuffer(packs))
 	}
+	// 追加上架商品索引集合（Series=2），内挂据此把商店可买装备归到初级。
+	if p.Engine != nil && len(p.Engine.shopBuyable) > 0 {
+		idxs := make([]int, 0, len(p.Engine.shopBuyable))
+		for idx := range p.Engine.shopBuyable {
+			idxs = append(idxs, idx)
+		}
+		slices.Sort(idxs)
+		shopRaw := make([]byte, 0, len(idxs)*2)
+		for _, idx := range idxs {
+			shopRaw = binary.LittleEndian.AppendUint16(shopRaw, uint16(idx))
+		}
+		server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMStdItems, 0, 0, 0, 2), protocol.EncodeBuffer(shopRaw))
+	}
 }
 
 func (p *PlayObject) SendUseItems(server *netserver.TCPServer) {
@@ -3152,6 +3181,21 @@ func (p *PlayObject) CheckMapRoute(server *netserver.TCPServer, passed ...[2]int
 			}
 		}
 	}
+}
+
+// SpaceMove 执行带收缩/展开动画的传送，供卷轴、随机传送和传送员复用。
+func (p *PlayObject) SpaceMove(server *netserver.TCPServer, newEnvir *Environment, newX, newY int) bool {
+	if newEnvir == nil || newX < 0 || newX >= newEnvir.Width || newY < 0 || newY >= newEnvir.Height {
+		return false
+	}
+	// 先让客户端播放离场收缩动画，再切图并播放登场展开动画。
+	server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMSpaceMoveHide2, p.ID, 0, 0, 0), "")
+	if !p.EnterAnotherMap(server, newEnvir, newX, newY) {
+		return false
+	}
+	show := protocol.MakeDefaultMsg(protocol.SMSpaceMoveShow2, p.ID, 0, 0, 0)
+	server.Send(p.Session.ID, show, protocol.EncodeBuffer(p.encodeCharDesc(p.Feature(), p.FeatureEx())))
+	return true
 }
 
 // EnterAnotherMap 放置玩家并下发地图切换。坐标无效时保留当前地图和位置。

@@ -17,6 +17,9 @@ type Tooltip struct {
 	drawUp  bool
 	lines   []string
 	color   [4]float32
+	// nameColor 仅用于物品提示首行名称，区分小极品属性与附带技能。
+	nameColor    [4]float32
+	hasNameColor bool
 }
 
 const (
@@ -24,14 +27,50 @@ const (
 	hintPadY = 3
 )
 
+// 小极品装备名称颜色：属性加成用橙色，附带技能用紫色。
+var (
+	lootBonusStatColor  = [4]float32{1.0, 0.72, 0.20, 1}
+	lootBonusSkillColor = [4]float32{0.80, 0.55, 1.0, 1}
+)
+
+// lootBonusNameColor 返回小极品装备的名称颜色；0 点属性不视为小极品。
+func lootBonusNameColor(bonus byte) ([4]float32, bool) {
+	if _, _, skill := protocol.LootBonusSkill(bonus); skill != "" {
+		return lootBonusSkillColor, true
+	}
+	if dc, mc, sc := protocol.LootBonusStats(bonus); dc+mc+sc > 0 {
+		return lootBonusStatColor, true
+	}
+	return [4]float32{}, false
+}
+
 // Show 设置提示框。text 可含 '\' 分隔多行。
 // drawUp 将提示框放在锚点上方 (Delphi 背包格提示)。
 func (t *Tooltip) Show(x, y int, text string, color [4]float32, drawUp bool) {
 	t.lines = strings.Split(text, "\\")
 	t.color = color
+	t.hasNameColor = false
 	t.x, t.y = x, y
 	t.drawUp = drawUp
 	t.visible = true
+}
+
+// ShowItem 显示物品提示，首行名称使用独立颜色。
+func (t *Tooltip) ShowItem(x, y int, text string, color, nameColor [4]float32, drawUp bool) {
+	t.Show(x, y, text, color, drawUp)
+	t.nameColor = nameColor
+	t.hasNameColor = true
+}
+
+// showItemTooltip 显示物品提示；带小极品属性或技能的装备名称单独着色。
+func (s *PlayScene) showItemTooltip(x, y int, item *BagItem, text string, color [4]float32, drawUp bool) {
+	if item != nil {
+		if nameColor, ok := lootBonusNameColor(item.LootBonus); ok {
+			s.tooltip.ShowItem(x, y, text, color, nameColor, drawUp)
+			return
+		}
+	}
+	s.tooltip.Show(x, y, text, color, drawUp)
 }
 
 func (t *Tooltip) Clear() {
@@ -82,8 +121,12 @@ func (t *Tooltip) Render(s *PlayScene, proj [16]float32) {
 	}
 
 	for i, ln := range t.lines {
+		c := t.color
+		if i == 0 && t.hasNameColor {
+			c = t.nameColor
+		}
 		s.text.DrawText(ln, fx+hintPadX, fy+hintPadY+float32(i*lineH),
-			t.color[0], t.color[1], t.color[2], t.color[3], proj)
+			c[0], c[1], c[2], c[3], proj)
 	}
 }
 

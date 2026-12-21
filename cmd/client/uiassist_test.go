@@ -118,23 +118,41 @@ func TestAssistItemTiers(t *testing.T) {
 	}
 }
 
-// TestAssistTierHighValueLowLevel 验证低佩戴等级的高价值装备不会落入初级分组。
-func TestAssistTierHighValueLowLevel(t *testing.T) {
+// TestAssistTierShopAvailability 验证基础装备按商店可购买性分级：
+// 商店买得到的统一初级，买不到的非装备按等级/价值归中高级。
+func TestAssistTierShopAvailability(t *testing.T) {
 	cases := []struct {
 		def  ClientItemDef
 		want assistItemTier
 	}{
-		{ClientItemDef{Name: "麻痹戒指", NeedLevel: 16, Price: 20000}, itemHigh},
-		{ClientItemDef{Name: "复活戒指", NeedLevel: 16, Price: 20000}, itemHigh},
-		{ClientItemDef{Name: "传送戒指", NeedLevel: 12, Price: 50000}, itemHigh},
-		{ClientItemDef{Name: "祈祷戒指", NeedLevel: 15, Price: 10000}, itemMiddle},
-		{ClientItemDef{Name: "天龙神型夺命剑", NeedLevel: 20, Price: 100000}, itemHigh},
-		{ClientItemDef{Name: "木剑", NeedLevel: 1, Price: 50}, itemBasic},
+		{ClientItemDef{Name: "木剑", StdMode: 5, NeedLevel: 1, Price: 50, ShopBuyable: true}, itemBasic},
+		{ClientItemDef{Name: "重盔甲(男)", StdMode: 10, NeedLevel: 22, Price: 12000, ShopBuyable: true}, itemBasic},
+		{ClientItemDef{Name: "凤天魔甲(男)", StdMode: 10, NeedLevel: 48, Price: 40000, ShopBuyable: true}, itemBasic},
+		{ClientItemDef{Name: "白色虎齿项链", StdMode: 19, Need: 3, NeedLevel: 11, Price: 3000, ShopBuyable: true}, itemBasic},
+		{ClientItemDef{Name: "麻痹戒指", StdMode: 22, NeedLevel: 16, Price: 20000}, itemHigh},
+		{ClientItemDef{Name: "复活戒指", StdMode: 22, NeedLevel: 16, Price: 20000}, itemHigh},
+		{ClientItemDef{Name: "传送戒指", StdMode: 22, NeedLevel: 12, Price: 50000}, itemHigh},
+		{ClientItemDef{Name: "祈祷戒指", StdMode: 22, NeedLevel: 15, Price: 10000}, itemMiddle},
+		{ClientItemDef{Name: "天龙神型夺命剑", StdMode: 5, NeedLevel: 20, Price: 100000}, itemHigh},
+		{ClientItemDef{Name: "圣战戒指", StdMode: 22, Need: 1, NeedLevel: 40, Price: 35000}, itemHigh},
+		{ClientItemDef{Name: "生命项链", StdMode: 20, Need: 2, NeedLevel: 25, Price: 10000}, itemMiddle},
+		{ClientItemDef{Name: "非商店低级装备", StdMode: 5, NeedLevel: 1, Price: 100}, itemMiddle},
 	}
 	for _, tc := range cases {
 		if got := tc.def.assistTier(); got != tc.want {
 			t.Errorf("%s 分组 = %d，期望 %d", tc.def.Name, got, tc.want)
 		}
+	}
+}
+
+// TestParseShopBuyable 验证服务端下发的商店商品索引会标记到物品定义。
+func TestParseShopBuyable(t *testing.T) {
+	gs := NewGameState()
+	gs.ItemDefs[6] = &ClientItemDef{Name: "木剑", StdMode: 5}
+	gs.ItemDefs[9] = &ClientItemDef{Name: "圣战戒指", StdMode: 22}
+	gs.ParseShopBuyable(string([]byte{6, 0, 99, 0}))
+	if !gs.ItemDefs[6].ShopBuyable || gs.ItemDefs[9].ShopBuyable {
+		t.Fatalf("商店标记异常：木剑=%v 圣战戒指=%v", gs.ItemDefs[6].ShopBuyable, gs.ItemDefs[9].ShopBuyable)
 	}
 }
 

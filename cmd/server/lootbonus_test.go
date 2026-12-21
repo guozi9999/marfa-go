@@ -10,6 +10,18 @@ import (
 	"github.com/guozi9999/marfago/internal/storage"
 )
 
+// 验证地面物品名称编码能携带小极品信息且普通物品保持原名。
+func TestEncodeGroundItemNameLootBonus(t *testing.T) {
+	bonus := byte(protocol.LootBonusSkillFirst + 1)
+	gi := &GroundItem{Name: "裁决之杖", UserItem: &protocol.UserItem{LootBonus: bonus}}
+	if got, want := protocol.DecodeString(encodeGroundItemName(gi)), "裁决之杖\x00"+string([]byte{bonus}); got != want {
+		t.Fatalf("带小极品名称编码=%q，期望 %q", got, want)
+	}
+	if got := protocol.DecodeString(encodeGroundItemName(&GroundItem{Name: "金币"})); got != "金币" {
+		t.Fatalf("普通地面物品名称=%q", got)
+	}
+}
+
 // 验证必出、关闭、非装备以及地面和尸体两种生成方式。
 func TestMonsterLootBonus(t *testing.T) {
 	cfg := &ServerConfig{}
