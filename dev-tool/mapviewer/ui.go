@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"unsafe"
 
 	"github.com/go-gl/glfw/v3.4/glfw"
@@ -53,10 +54,38 @@ func toImGuiWindow(w *glfw.Window) *igglfw.GLFWwindow {
 func Init(window *glfw.Window) {
 	ig.CreateContext()
 	ig.StyleColorsDark()
+	loadChineseFont()
 
 	imWin := toImGuiWindow(window)
 	igglfw.InitForOpenGL(imWin, true)
 	igopengl3.InitV("#version 330")
+}
+
+// loadChineseFont 加载系统中文字体（ImGui 1.92 按需栅格化，无需字符范围表），
+// 找不到可用字体时回退默认字体。
+func loadChineseFont() {
+	candidates := []string{
+		`C:\Windows\Fonts\msyh.ttc`,
+		`C:\Windows\Fonts\simhei.ttf`,
+		`C:\Windows\Fonts\simsun.ttc`,
+		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+		"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+	}
+	fonts := ig.CurrentIO().Fonts()
+	// cimgui-go 的字体接口不接受 nil FontConfig，必须显式创建。
+	fontCfg := ig.NewFontConfig()
+	defer fontCfg.Destroy()
+	fontCfg.SetSizePixels(16)
+	for _, path := range candidates {
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if f := fonts.AddFontFromFileTTFV(path, 16, fontCfg, nil); f != nil {
+			ig.CurrentStyle().SetFontSizeBase(16)
+			return
+		}
+	}
+	fonts.AddFontDefaultV(fontCfg)
 }
 
 // Shutdown 关闭 ImGui 后端并销毁上下文。
@@ -116,9 +145,9 @@ func RenderMenuBar(shouldClose *bool) bool {
 	if !ig.BeginMainMenuBar() {
 		return false
 	}
-	open := ig.BeginMenu("File")
+	open := ig.BeginMenu("文件")
 	if open {
-		if ig.MenuItemBool("Exit") {
+		if ig.MenuItemBool("退出") {
 			*shouldClose = true
 		}
 		ig.EndMenu()
@@ -138,18 +167,18 @@ func RenderRightPanel(state *UIState, glfwW, glfwH int32, menuH float32, mouseTi
 	ig.SetNextWindowPosV(ig.NewVec2(float32(glfwW-rightPanelWidth), menuH), ig.CondAlways, ig.NewVec2(0, 0))
 	ig.SetNextWindowSizeV(ig.NewVec2(rightPanelWidth, float32(glfwH)-menuH), ig.CondAlways)
 
-	ig.BeginV("Map Info", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize)
+	ig.BeginV("地图信息", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize)
 
 	if state.Map == nil {
-		ig.Text("Open a .map file via command line:")
-		ig.Text("  mapviewer <mapfile> [datadir]")
+		ig.Text("请通过命令行打开 .map 文件：")
+		ig.Text("  mapviewer <地图文件> [资源目录]")
 		ig.Separator()
-		ig.Text("Controls:")
-		ig.BulletText("Middle mouse: Pan")
-		ig.BulletText("WASD/Arrows: Navigate")
-		ig.BulletText("Scroll: Zoom to cursor")
-		ig.BulletText("G: Toggle grid")
-		ig.BulletText("Left click: Lock tile")
+		ig.Text("操作：")
+		ig.BulletText("中键拖拽：平移")
+		ig.BulletText("WASD/方向键：移动")
+		ig.BulletText("滚轮：以光标为中心缩放")
+		ig.BulletText("G：切换网格")
+		ig.BulletText("左键：锁定格子")
 		ig.End()
 		return
 	}
@@ -158,33 +187,34 @@ func RenderRightPanel(state *UIState, glfwW, glfwH int32, menuH float32, mouseTi
 	hdr := &m.Header
 	title := string(hdr.Title[:hdr.TitleLen])
 
-	ig.Text(fmt.Sprintf("Title: %s", title))
-	ig.Text("Format: standard (12 bytes/cell)")
+	ig.Text(fmt.Sprintf("标题：%s", title))
+	ig.Text("格式：标准（12 字节/格）")
 	ig.Separator()
-	ig.Text(fmt.Sprintf("Size: %d x %d", hdr.Width, hdr.Height))
-	ig.Text(fmt.Sprintf("Tiles: %d", int(hdr.Width)*int(hdr.Height)))
+	ig.Text(fmt.Sprintf("尺寸：%d x %d", hdr.Width, hdr.Height))
+	ig.Text(fmt.Sprintf("格子数：%d", int(hdr.Width)*int(hdr.Height)))
 	ig.Separator()
-	ig.Text("Layer Visibility")
-	ig.Checkbox("Back Layer", state.ShowBackground)
-	ig.Checkbox("Middle Layer", state.ShowMiddle)
-	ig.Checkbox("Front Layer", state.ShowForeground)
-	ig.Checkbox("Collision", state.ShowCollision)
-	ig.Checkbox("Grid (G)", state.ShowGrid)
+	ig.Text("图层显示")
+	ig.Checkbox("背景层", state.ShowBackground)
+	ig.Checkbox("中间层", state.ShowMiddle)
+	ig.Checkbox("前景层", state.ShowForeground)
+	ig.Checkbox("碰撞", state.ShowCollision)
+	ig.Checkbox("网格 (G)", state.ShowGrid)
 
 	ig.Separator()
-	ig.Text("Controls")
-	ig.BulletText("Middle mouse: Pan")
-	ig.BulletText("WASD/Arrows: Navigate")
-	ig.BulletText("Scroll: Zoom to cursor")
+	ig.Text("操作")
+	ig.BulletText("中键拖拽：平移")
+	ig.BulletText("WASD/方向键：移动")
+	ig.BulletText("滚轮：以光标为中心缩放")
+	ig.BulletText("PageUp/PageDown 或 [ / ]：切换地图")
 
 	ig.Separator()
-	ig.Text("Tile Info")
+	ig.Text("格子信息")
 
 	// 如果已锁定格子则使用锁定的，否则使用鼠标悬停的
 	var tileX, tileY int
 	if tileLocked {
 		tileX, tileY = lockedTileX, lockedTileY
-		ig.TextColored(ig.NewVec4(1, 0.5, 0.5, 1), "[Locked] Click to unlock")
+		ig.TextColored(ig.NewVec4(1, 0.5, 0.5, 1), "[已锁定] 点击解锁")
 	} else {
 		tileX, tileY = mouseTileX, mouseTileY
 	}
@@ -192,47 +222,47 @@ func RenderRightPanel(state *UIState, glfwW, glfwH int32, menuH float32, mouseTi
 	tileValid := tileX >= 0 && tileX < m.Width && tileY >= 0 && tileY < m.Height
 
 	if tileValid {
-		ig.Text(fmt.Sprintf("Pos: (%d, %d)", tileX, tileY))
+		ig.Text(fmt.Sprintf("坐标：(%d, %d)", tileX, tileY))
 	} else {
-		ig.Text("Pos: (-, -)")
+		ig.Text("坐标：(-, -)")
 	}
 	ig.Separator()
 
 	// 背景层
-	ig.TextColored(ig.NewVec4(0.5, 1, 0.5, 1), "Back Layer")
+	ig.TextColored(ig.NewVec4(0.5, 1, 0.5, 1), "背景层")
 	if tileValid {
 		info := m.InfoAt(tileX, tileY)
-		ig.Text(fmt.Sprintf("  lib: %d, image: %d", info.BackLib, info.BackImage))
+		ig.Text(fmt.Sprintf("  图库：%d，图像：%d", info.BackLib, info.BackImage))
 		if info.Collision {
-			ig.Text("  collision: Yes")
+			ig.Text("  碰撞：是")
 		} else {
-			ig.Text("  collision: No")
+			ig.Text("  碰撞：否")
 		}
 	} else {
-		ig.Text("  lib: -, image: -")
-		ig.Text("  collision: -")
+		ig.Text("  图库：-，图像：-")
+		ig.Text("  碰撞：-")
 	}
 
 	// 中间层
-	ig.TextColored(ig.NewVec4(1, 1, 0.5, 1), "Middle Layer")
+	ig.TextColored(ig.NewVec4(1, 1, 0.5, 1), "中间层")
 	if tileValid {
 		info := m.InfoAt(tileX, tileY)
-		ig.Text(fmt.Sprintf("  lib: %d, image: %d", info.MiddleLib, info.MiddleImage))
+		ig.Text(fmt.Sprintf("  图库：%d，图像：%d", info.MiddleLib, info.MiddleImage))
 	} else {
-		ig.Text("  lib: -, image: -")
+		ig.Text("  图库：-，图像：-")
 	}
 
 	// 前景层
-	ig.TextColored(ig.NewVec4(0.5, 0.8, 1, 1), "Front Layer")
+	ig.TextColored(ig.NewVec4(0.5, 0.8, 1, 1), "前景层")
 	if tileValid {
 		info := m.InfoAt(tileX, tileY)
-		ig.Text(fmt.Sprintf("  lib: %d, image: %d", info.FrontLib, info.FrontImage))
+		ig.Text(fmt.Sprintf("  图库：%d，图像：%d", info.FrontLib, info.FrontImage))
 	} else {
-		ig.Text("  lib: -, image: -")
+		ig.Text("  图库：-，图像：-")
 	}
 
 	// 动画信息
-	ig.TextColored(ig.NewVec4(1, 0.6, 0.3, 1), "Animation")
+	ig.TextColored(ig.NewVec4(1, 0.6, 0.3, 1), "动画")
 	if tileValid {
 		info := m.InfoAt(tileX, tileY)
 		if info.FrontLib >= 0 {
@@ -240,49 +270,49 @@ func RenderRightPanel(state *UIState, glfwW, glfwH int32, menuH float32, mouseTi
 			if info.FrontArea > 0 {
 				areaName = fmt.Sprintf("Objects%d.wil", info.FrontArea+1)
 			}
-			ig.Text(fmt.Sprintf("  Area: %d (%s)", info.FrontArea, areaName))
+			ig.Text(fmt.Sprintf("  区域：%d (%s)", info.FrontArea, areaName))
 
 			isBlend := info.FrontAniFrame&0x80 != 0
 			aniFrames := info.FrontAniFrame & 0x7F
-			blendStr := "N"
+			blendStr := "否"
 			if isBlend {
-				blendStr = "Y"
+				blendStr = "是"
 			}
-			ig.Text(fmt.Sprintf("  AniFrame: 0x%02X (blend=%s, frames=%d)", info.FrontAniFrame, blendStr, aniFrames))
-			ig.Text(fmt.Sprintf("  AniTick: %d", info.FrontAniTick))
+			ig.Text(fmt.Sprintf("  动画帧：0x%02X（混合=%s，帧数=%d）", info.FrontAniFrame, blendStr, aniFrames))
+			ig.Text(fmt.Sprintf("  动画间隔：%d", info.FrontAniTick))
 
 			doorOpen := info.FrontDoorOffset&0x80 != 0
 			hasDoor := info.FrontDoorIndex&0x7F != 0
-			doorOpenStr := "N"
+			doorOpenStr := "否"
 			if doorOpen {
-				doorOpenStr = "Y"
+				doorOpenStr = "是"
 			}
-			hasDoorStr := "N"
+			hasDoorStr := "否"
 			if hasDoor {
-				hasDoorStr = "Y"
+				hasDoorStr = "是"
 			}
-			ig.Text(fmt.Sprintf("  DoorOffset: 0x%02X (open=%s)", info.FrontDoorOffset, doorOpenStr))
-			ig.Text(fmt.Sprintf("  DoorIndex: 0x%02X (has_door=%s)", info.FrontDoorIndex, hasDoorStr))
+			ig.Text(fmt.Sprintf("  门偏移：0x%02X（开启=%s）", info.FrontDoorOffset, doorOpenStr))
+			ig.Text(fmt.Sprintf("  门索引：0x%02X（有门=%s）", info.FrontDoorIndex, hasDoorStr))
 		} else {
-			ig.TextDisabled("  No front object")
+			ig.TextDisabled("  无前景物件")
 		}
 	} else {
-		ig.TextDisabled("  No front object")
+		ig.TextDisabled("  无前景物件")
 	}
 
 	ig.Separator()
 	if tileValid {
 		info := m.InfoAt(tileX, tileY)
-		ig.Text(fmt.Sprintf("Door: %d", info.Door))
-		ig.Text(fmt.Sprintf("Light: %d", info.Light))
+		ig.Text(fmt.Sprintf("门：%d", info.Door))
+		ig.Text(fmt.Sprintf("光照：%d", info.Light))
 	} else {
-		ig.Text("Door: -")
-		ig.Text("Light: -")
+		ig.Text("门：-")
+		ig.Text("光照：-")
 	}
 
 	ig.Separator()
-	ig.Text(fmt.Sprintf("Zoom: %.0f%%", state.Cam.Zoom*100))
-	ig.Text(fmt.Sprintf("Camera: (%.0f, %.0f)", state.Cam.X, state.Cam.Y))
+	ig.Text(fmt.Sprintf("缩放：%.0f%%", state.Cam.Zoom*100))
+	ig.Text(fmt.Sprintf("相机：(%.0f, %.0f)", state.Cam.X, state.Cam.Y))
 
 	ig.End()
 }
@@ -300,7 +330,7 @@ func RenderMinimapWindow(state *UIState) {
 	}
 
 	ig.SetNextWindowSizeV(ig.NewVec2(220, 240), ig.CondFirstUseEver)
-	visible := ig.BeginV("Minimap", nil, ig.WindowFlagsNoScrollbar)
+	visible := ig.BeginV("小地图", nil, ig.WindowFlagsNoScrollbar)
 	defer ig.End()
 	state.minimapPos, state.minimapSize = ig.WindowPos(), ig.WindowSize()
 	if !visible {

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strings"
 
 	"github.com/go-gl/gl/v3.3-core/gl"
 	"github.com/go-gl/glfw/v3.4/glfw"
@@ -40,6 +42,9 @@ func main() {
 	if len(os.Args) >= 3 {
 		dataDir = os.Args[2]
 	}
+
+	// 同目录地图列表，用于 PageUp/PageDown 切换
+	mapFiles, mapIndex := collectMapFiles(mapPath)
 
 	// 解析地图文件
 	m, err := mapformat.Parse(mapPath)
@@ -151,6 +156,30 @@ func main() {
 	lockedTileX, lockedTileY := -1, -1
 	tileLocked := false
 
+	// 切换同目录地图（PageDown/] 下一张，PageUp/[ 上一张）。
+	switchDelta := 0
+	switchMap := func(delta int) {
+		if len(mapFiles) < 2 {
+			return
+		}
+		mapIndex = (mapIndex + delta + len(mapFiles)) % len(mapFiles)
+		newMap, err := mapformat.Parse(mapFiles[mapIndex])
+		if err != nil {
+			fmt.Printf("解析地图失败 %s: %v\n", mapFiles[mapIndex], err)
+			return
+		}
+		m = newMap
+		minimap.Destroy()
+		minimap = NewMinimap(m)
+		cam.CenterOnContent(float64(m.Width)*TileWidth, float64(m.Height)*TileHeight)
+		cam.ClampToBounds(m.Width, m.Height)
+		uiState.Map = m
+		tileLocked = false
+		lockedTileX, lockedTileY = -1, -1
+		window.SetTitle("Map Viewer - " + filepath.Base(mapFiles[mapIndex]))
+		fmt.Printf("地图 [%d/%d]: %s (%dx%d)\n", mapIndex+1, len(mapFiles), filepath.Base(mapFiles[mapIndex]), m.Width, m.Height)
+	}
+
 	var wheelEvents []mapWheelEvent
 	var tileClicks [][2]float64
 	SetGLFWCallbacks(window, func(w *glfw.Window, delta float64) bool {
@@ -162,14 +191,21 @@ func main() {
 		wheelEvents = append(wheelEvents, mapWheelEvent{x: x, y: y, delta: delta})
 		return true
 	}, func(key glfw.Key, action glfw.Action) {
-		if key != glfw.KeyG || action != glfw.Press || uiState.menuOpen {
+		if action != glfw.Press || uiState.menuOpen {
 			return
 		}
-		x, y := window.GetCursorPos()
-		width, height := window.GetSize()
-		// 地图视口拥有快捷键，右栏和菜单保留给 ImGui 输入处理。
-		if uiState.pointerTargetsMap(x, y, width, height) {
-			showGrid = !showGrid
+		switch key {
+		case glfw.KeyG:
+			x, y := window.GetCursorPos()
+			width, height := window.GetSize()
+			// 地图视口拥有快捷键，右栏和菜单保留给 ImGui 输入处理。
+			if uiState.pointerTargetsMap(x, y, width, height) {
+				showGrid = !showGrid
+			}
+		case glfw.KeyPageDown, glfw.KeyRightBracket:
+			switchDelta = 1
+		case glfw.KeyPageUp, glfw.KeyLeftBracket:
+			switchDelta = -1
 		}
 	}, func(w *glfw.Window) {
 		x, y := w.GetCursorPos()
@@ -180,11 +216,15 @@ func main() {
 	})
 
 	fmt.Println("地图查看器已启动。")
-	fmt.Println("操作: 中键拖拽=平移, 滚轮=缩放, WASD=移动, G=网格, 左键=锁定格子, ESC=退出。")
+	fmt.Println("操作: 中键拖拽=平移, 滚轮=缩放, WASD=移动, G=网格, 左键=锁定格子, PageUp/PageDown 或 [ / ]=上一张/下一张, ESC=退出。")
 
 	// 主循环
 	for !window.ShouldClose() {
 		glfw.PollEvents()
+		if switchDelta != 0 {
+			switchMap(switchDelta)
+			switchDelta = 0
+		}
 
 		glfwW, glfwH := window.GetSize()
 		fbW, fbH := window.GetFramebufferSize()
@@ -324,4 +364,37 @@ func main() {
 	ren.Destroy()
 	minimap.Destroy()
 	glState.Destroy()
+}
+
+// collectMapFiles 列出 mapPath 同目录下的全部 .map 文件（按文件名不区分大小写排序），
+// 并返回 mapPath 在列表中的下标。
+func collectMapFiles(mapPath string) ([]string, int) {
+	dir := filepath.Dir(mapPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []string{mapPath}, 0
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.EqualFold(filepath.Ext(entry.Name()), ".map") {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Slice(names, func(i, j int) bool {
+		return strings.ToLower(names[i]) < strings.ToLower(names[j])
+	})
+	files := make([]string, 0, len(names))
+	index := -1
+	base := filepath.Base(mapPath)
+	for _, name := range names {
+		files = append(files, filepath.Join(dir, name))
+		if index < 0 && strings.EqualFold(name, base) {
+			index = len(files) - 1
+		}
+	}
+	if index < 0 {
+		files = append([]string{mapPath}, files...)
+		index = 0
+	}
+	return files, index
 }

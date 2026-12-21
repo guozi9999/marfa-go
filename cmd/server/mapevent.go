@@ -9,13 +9,14 @@ import (
 )
 
 type MapEvent struct {
-	ServerID int32
-	Type     int
-	X, Y     int
-	Damage   int
-	Duration int64
-	EndTick  int64
-	OwnerID  int32
+	ServerID       int32
+	Type           int
+	X, Y           int
+	Damage         int
+	Duration       int64
+	EndTick        int64
+	NextDamageTick int64
+	OwnerID        int32
 }
 
 func (e *Environment) ProcessMapEvents(server *netserver.TCPServer, now int64) {
@@ -30,7 +31,10 @@ func (e *Environment) ProcessMapEvents(server *netserver.TCPServer, now int64) {
 		}
 		switch ev.Type {
 		case protocol.ETFire:
-			if ev.Damage > 0 {
+			// 火墙每 100ms 结算一次（perTick 按 Duration/100 折算），
+			// 主循环 tickInterval=10ms 时不能每个 tick 都扣血。
+			if ev.Damage > 0 && now >= ev.NextDamageTick {
+				ev.NextDamageTick = now + 100
 				e.processFireDamage(server, ev, now)
 			}
 		case protocol.ETMine:
@@ -108,19 +112,39 @@ func (e *Environment) processHolyCurtain(server *netserver.TCPServer, ev *MapEve
 }
 
 func (e *Environment) AddFireEvent(server *netserver.TCPServer, x, y, damage int, durationMs int64, ownerID int32) {
+	now := time.Now().UnixMilli()
 	e.eventIDSeq++
 	ev := &MapEvent{
-		ServerID: e.eventIDSeq,
-		Type:     protocol.ETFire,
-		X:        x,
-		Y:        y,
-		Damage:   damage,
-		Duration: durationMs,
-		EndTick:  time.Now().UnixMilli() + durationMs,
-		OwnerID:  ownerID,
+		ServerID:       e.eventIDSeq,
+		Type:           protocol.ETFire,
+		X:              x,
+		Y:              y,
+		Damage:         damage,
+		Duration:       durationMs,
+		EndTick:        now + durationMs,
+		NextDamageTick: now,
+		OwnerID:        ownerID,
 	}
 	e.Events = append(e.Events, ev)
 	e.broadcastShowEvent(server, ev)
+}
+
+// RemoveFireEvents 移除指定格上该施法者已有的火墙并通知客户端隐藏。
+// 重复施放火墙时先移除旧火墙再生成新火墙，使客户端重新播放火焰动画、
+// 刷新持续时间，而不是叠加多份火墙。
+func (e *Environment) RemoveFireEvents(server *netserver.TCPServer, x, y int, ownerID int32) {
+	if len(e.Events) == 0 {
+		return
+	}
+	alive := e.Events[:0]
+	for _, ev := range e.Events {
+		if ev.Type == protocol.ETFire && ev.X == x && ev.Y == y && ev.OwnerID == ownerID {
+			e.broadcastHideEvent(server, ev)
+			continue
+		}
+		alive = append(alive, ev)
+	}
+	e.Events = alive
 }
 
 // AddHolyCurtainEvent 创建圣幕事件（阻挡移动 + 伤害亡灵）。

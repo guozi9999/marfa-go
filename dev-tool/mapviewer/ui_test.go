@@ -2,10 +2,34 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	ig "github.com/AllenDang/cimgui-go/imgui"
 )
+
+func TestCollectMapFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"b.map", "A.MAP", "c.txt", "d.map"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, idx := collectMapFiles(filepath.Join(dir, "b.map"))
+	want := []string{"A.MAP", "b.map", "d.map"}
+	if len(files) != len(want) || idx != 1 {
+		t.Fatalf("collectMapFiles = %v, idx=%d", files, idx)
+	}
+	for i, name := range want {
+		if filepath.Base(files[i]) != name {
+			t.Fatalf("files[%d] = %s, want %s", i, files[i], name)
+		}
+	}
+	if _, idx := collectMapFiles(filepath.Join(dir, "c.txt")); idx != 0 {
+		t.Fatalf("非 .map 文件应回退到下标 0，实际 %d", idx)
+	}
+}
 
 func TestPointerTargetsMap(t *testing.T) {
 	state := &UIState{

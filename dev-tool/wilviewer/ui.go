@@ -72,12 +72,7 @@ func toImGuiWindow(w *glfw.Window) *igglfw.GLFWwindow {
 // Init 初始化 ImGui 并绑定 GLFW 窗口。
 func Init(window *glfw.Window) {
 	ig.CreateContext()
-
-	// 加载更大的默认字体
-	fontCfg := ig.NewFontConfig()
-	fontCfg.SetSizePixels(20.0)
-	ig.CurrentIO().Fonts().AddFontDefaultV(fontCfg)
-	fontCfg.Destroy()
+	loadChineseFont()
 
 	ig.StyleColorsDark()
 	ig.CurrentStyle().ScaleAllSizes(1.5)
@@ -85,6 +80,34 @@ func Init(window *glfw.Window) {
 	imWin := toImGuiWindow(window)
 	igglfw.InitForOpenGL(imWin, true)
 	igopengl3.InitV("#version 330")
+}
+
+// loadChineseFont 加载系统中文字体（ImGui 1.92 按需栅格化，无需字符范围表），
+// 找不到可用字体时回退默认字体。
+func loadChineseFont() {
+	candidates := []string{
+		`C:\Windows\Fonts\msyh.ttc`,
+		`C:\Windows\Fonts\simhei.ttf`,
+		`C:\Windows\Fonts\simsun.ttc`,
+		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+		"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+	}
+	fonts := ig.CurrentIO().Fonts()
+	// cimgui-go 的字体接口不接受 nil FontConfig，必须显式创建。
+	fontCfg := ig.NewFontConfig()
+	defer fontCfg.Destroy()
+	fontCfg.SetSizePixels(20)
+	for _, path := range candidates {
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if f := fonts.AddFontFromFileTTFV(path, 20, fontCfg, nil); f != nil {
+			ig.CurrentStyle().SetFontSizeBase(20)
+			return
+		}
+	}
+	// 加载更大的默认字体
+	fonts.AddFontDefaultV(fontCfg)
 }
 
 // Shutdown 关闭 ImGui 后端并销毁上下文。
@@ -170,10 +193,10 @@ func RenderLeftPanel(state *UIState, glfwW, glfwH int32) {
 	ig.SetNextWindowPosV(ig.NewVec2(0, 0), ig.CondAlways, ig.NewVec2(0, 0))
 	ig.SetNextWindowSizeV(ig.NewVec2(leftPanelWidth, float32(glfwH)), ig.CondAlways)
 
-	ig.BeginV("Files", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize|ig.WindowFlagsNoCollapse)
+	ig.BeginV("文件", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize|ig.WindowFlagsNoCollapse)
 
 	if state.DataDir == "" {
-		ig.Text("No data directory")
+		ig.Text("未指定资源目录")
 		ig.End()
 		return
 	}
@@ -183,7 +206,7 @@ func RenderLeftPanel(state *UIState, glfwW, glfwH int32) {
 
 	entries, err := os.ReadDir(state.DataDir)
 	if err != nil {
-		ig.Text("Error reading dir:")
+		ig.Text("读取目录失败：")
 		ig.Text(err.Error())
 		ig.End()
 		return
@@ -257,10 +280,10 @@ func RenderGridPanel(state *UIState, glfwW, glfwH int32) {
 	ig.SetNextWindowPosV(ig.NewVec2(gridX, 0), ig.CondAlways, ig.NewVec2(0, 0))
 	ig.SetNextWindowSizeV(ig.NewVec2(gridW, gridH), ig.CondAlways)
 
-	ig.BeginV("Grid", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize|ig.WindowFlagsNoScrollbar|ig.WindowFlagsNoTitleBar)
+	ig.BeginV("缩略图", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize|ig.WindowFlagsNoScrollbar|ig.WindowFlagsNoTitleBar)
 
 	if state.WILFile == nil {
-		ig.TextWrapped("Select a .wil file from the left panel")
+		ig.TextWrapped("请在左侧面板选择一个 .wil 文件")
 		ig.End()
 		return
 	}
@@ -318,7 +341,7 @@ func RenderGridPanel(state *UIState, glfwW, glfwH int32) {
 			if tex != 0 {
 				ig.SetTooltip(fmt.Sprintf("#%d  %dx%d", i, img.Width, img.Height))
 			} else {
-				ig.SetTooltip(fmt.Sprintf("#%d  Empty", i))
+				ig.SetTooltip(fmt.Sprintf("#%d  空图像", i))
 			}
 		}
 		if pressed {
@@ -352,18 +375,18 @@ func RenderInfoPanel(state *UIState, glfwW, glfwH int32) {
 	ig.SetNextWindowPosV(ig.NewVec2(float32(glfwW-rightPanelWidth), 0), ig.CondAlways, ig.NewVec2(0, 0))
 	ig.SetNextWindowSizeV(ig.NewVec2(rightPanelWidth, infoH), ig.CondAlways)
 
-	ig.BeginV("WIL Info", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize|ig.WindowFlagsNoCollapse)
+	ig.BeginV("文件信息", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize|ig.WindowFlagsNoCollapse)
 	ig.PushTextWrapPos()
 
 	if state.WILFile == nil {
-		ig.Text("Select a .wil file from")
-		ig.Text("the left panel")
+		ig.Text("请在左侧面板")
+		ig.Text("选择一个 .wil 文件")
 		ig.Separator()
-		ig.Text("Controls:")
-		ig.BulletText("Arrows: Select image")
-		ig.BulletText("Wheel: Zoom preview")
-		ig.BulletText("Middle-drag: Pan")
-		ig.BulletText("ESC: Quit")
+		ig.Text("操作：")
+		ig.BulletText("左右方向键：切换图像")
+		ig.BulletText("滚轮：缩放预览")
+		ig.BulletText("中键拖拽：平移")
+		ig.BulletText("ESC：退出")
 		ig.PopTextWrapPos()
 		ig.End()
 		return
@@ -372,19 +395,19 @@ func RenderInfoPanel(state *UIState, glfwW, glfwH int32) {
 	wf := state.WILFile
 
 	// 文件信息
-	ig.Text(fmt.Sprintf("Title: %s", wf.Title))
-	ig.Text(fmt.Sprintf("Images: %d", wf.Count))
+	ig.Text(fmt.Sprintf("标题：%s", wf.Title))
+	ig.Text(fmt.Sprintf("图像数：%d", wf.Count))
 	ig.Separator()
 
 	// 空图索引同样可以浏览，信息区明确显示空图状态。
-	ig.Text(fmt.Sprintf("Index: %d", state.CurrentIdx))
+	ig.Text(fmt.Sprintf("索引：%d", state.CurrentIdx))
 	img := wf.GetImage(state.CurrentIdx)
 	hasImage := img != nil && img.RGBA != nil
 	if hasImage {
-		ig.Text(fmt.Sprintf("Size: %d x %d", img.Width, img.Height))
-		ig.Text(fmt.Sprintf("Hotspot: (%d, %d)", img.HotX, img.HotY))
+		ig.Text(fmt.Sprintf("尺寸：%d x %d", img.Width, img.Height))
+		ig.Text(fmt.Sprintf("热点：(%d, %d)", img.HotX, img.HotY))
 	} else {
-		ig.Text("Empty image")
+		ig.Text("空图像")
 		ig.Text(" ")
 	}
 	ig.Separator()
@@ -425,7 +448,7 @@ func RenderInfoPanel(state *UIState, glfwW, glfwH int32) {
 
 	// 导出反馈放到按钮下一行，并保留到下一次导出或切换文件。
 	ig.BeginDisabledV(!hasImage)
-	if ig.Button("Export PNG") {
+	if ig.Button("导出 PNG") {
 		dir := filepath.Join(state.DataDir, "export")
 		path := filepath.Join(dir, formatIdx(state.CurrentIdx)+".png")
 		err := os.MkdirAll(dir, 0755)
@@ -434,14 +457,14 @@ func RenderInfoPanel(state *UIState, glfwW, glfwH int32) {
 		}
 		state.exportFailed = err != nil
 		if err != nil {
-			state.exportStatus = "Export failed: " + err.Error()
+			state.exportStatus = "导出失败：" + err.Error()
 		} else {
-			state.exportStatus = "Exported: " + path
+			state.exportStatus = "已导出：" + path
 		}
 	}
 	ig.EndDisabled()
 	ig.SameLine()
-	if ig.Button("Export All") {
+	if ig.Button("导出全部") {
 		dir := filepath.Join(state.DataDir, "export")
 		n := 0
 		err := os.MkdirAll(dir, 0755)
@@ -450,9 +473,9 @@ func RenderInfoPanel(state *UIState, glfwW, glfwH int32) {
 		}
 		state.exportFailed = err != nil
 		if err != nil {
-			state.exportStatus = "Export failed: " + err.Error()
+			state.exportStatus = "导出失败：" + err.Error()
 		} else {
-			state.exportStatus = fmt.Sprintf("Exported %d images", n)
+			state.exportStatus = fmt.Sprintf("已导出 %d 张图像", n)
 		}
 	}
 	if state.exportStatus != "" {
@@ -488,7 +511,7 @@ func RenderPreviewPanel(state *UIState, glfwW, glfwH int32) {
 	ig.SetNextWindowSizeV(ig.NewVec2(rightPanelWidth, previewH), ig.CondAlways)
 
 	// NoScrollbar：缩放/平移后图像超出内容区，不能出现滚动条（否则会抢占滚轮事件）
-	ig.BeginV("Preview", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize|ig.WindowFlagsNoCollapse|ig.WindowFlagsNoScrollbar|ig.WindowFlagsNoScrollWithMouse)
+	ig.BeginV("预览", nil, ig.WindowFlagsNoMove|ig.WindowFlagsNoResize|ig.WindowFlagsNoCollapse|ig.WindowFlagsNoScrollbar|ig.WindowFlagsNoScrollWithMouse)
 
 	if state.WILFile == nil {
 		ig.End()

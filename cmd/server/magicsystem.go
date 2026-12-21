@@ -777,7 +777,9 @@ func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx
 		perTick := max(power/int(fireDuration/100), 1)
 		for dy := -1; dy <= 1; dy++ {
 			for dx := -1; dx <= 1; dx++ {
-				p.envir.AddFireEvent(server, tx+dx, ty+dy, perTick, fireDuration, p.ID)
+				x, y := tx+dx, ty+dy
+				p.envir.RemoveFireEvents(server, x, y, p.ID)
+				p.envir.AddFireEvent(server, x, y, perTick, fireDuration, p.ID)
 			}
 		}
 	}

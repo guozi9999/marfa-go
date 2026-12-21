@@ -263,18 +263,9 @@ func CopyFile(src, dst string) error {
 	return err
 }
 
-// CopyDir 将 srcDir 中匹配 pattern 的所有文件复制到 dstDir。
-// pattern 形如 "*.map"，扩展名匹配不区分大小写（Linux 下 .MAP 与 .map 均命中）。
+// CopyDir 将 srcDir 中匹配 pattern 的文件复制到 dstDir（平铺，跳过子目录）。
+// pattern 形如 "*.txt"，扩展名匹配不区分大小写（Linux 下 .TXT 与 .txt 均命中）。
 func CopyDir(srcDir, dstDir, pattern string) (int, error) {
-	return copyDirInternal(srcDir, dstDir, pattern, false)
-}
-
-// CopyDirRecursive 递归复制 srcDir 中匹配 pattern 的文件到 dstDir，保留相对子目录结构。
-func CopyDirRecursive(srcDir, dstDir, pattern string) (int, error) {
-	return copyDirInternal(srcDir, dstDir, pattern, true)
-}
-
-func copyDirInternal(srcDir, dstDir, pattern string, recursive bool) (int, error) {
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
 		return 0, fmt.Errorf("reading directory %s: %w", srcDir, err)
@@ -284,21 +275,13 @@ func copyDirInternal(srcDir, dstDir, pattern string, recursive bool) (int, error
 
 	count := 0
 	for _, entry := range entries {
-		srcPath := filepath.Join(srcDir, entry.Name())
 		if entry.IsDir() {
-			if recursive {
-				sub, err := copyDirInternal(srcPath, filepath.Join(dstDir, entry.Name()), pattern, true)
-				if err != nil {
-					return count, err
-				}
-				count += sub
-			}
 			continue
 		}
 		if !strings.HasSuffix(strings.ToLower(entry.Name()), ext) {
 			continue
 		}
-		if err := CopyFile(srcPath, filepath.Join(dstDir, entry.Name())); err != nil {
+		if err := CopyFile(filepath.Join(srcDir, entry.Name()), filepath.Join(dstDir, entry.Name())); err != nil {
 			return count, err
 		}
 		count++

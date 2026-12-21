@@ -54,16 +54,6 @@ func ConvertMonsters(inputDir, outputDir string) error {
 		return fmt.Errorf("converting MonItems: %w", err)
 	}
 
-	// Copy SmartMonster/*.ini
-	if err := copySmartMonster(envirDir, outputDir); err != nil {
-		return fmt.Errorf("copying SmartMonster: %w", err)
-	}
-
-	// Copy MonUseItems/*.txt（人形怪装备配置）
-	if err := copyMonUseItems(envirDir, outputDir); err != nil {
-		return fmt.Errorf("copying MonUseItems: %w", err)
-	}
-
 	return nil
 }
 
@@ -257,37 +247,6 @@ func convertMonItems(envirDir, outputDir string) error {
 	}
 
 	fmt.Printf("  转换了 %d 个怪物掉落表\n", count)
-	return nil
-}
-
-func copySmartMonster(envirDir, outputDir string) error {
-	srcDir := filepath.Join(envirDir, "SmartMonster")
-	dstDir := filepath.Join(outputDir, "monsters", "smart_monster")
-
-	count, err := CopyDir(srcDir, dstDir, "*.ini")
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("  复制了 %d 个智能怪物配置\n", count)
-	return nil
-}
-
-func copyMonUseItems(envirDir, outputDir string) error {
-	srcDir := filepath.Join(envirDir, "MonUseItems")
-	dstDir := filepath.Join(outputDir, "monsters", "mon_use_items")
-
-	if !DirExists(srcDir) {
-		fmt.Println("  跳过 MonUseItems (目录不存在)")
-		return nil
-	}
-
-	count, err := CopyDir(srcDir, dstDir, "*.txt")
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("  复制了 %d 个怪物装备配置\n", count)
 	return nil
 }
 

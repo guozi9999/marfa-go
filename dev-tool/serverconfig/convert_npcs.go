@@ -62,11 +62,6 @@ func ConvertNPCs(inputDir, outputDir string) error {
 		return err
 	}
 
-	// Copy MapQuest_def/*.txt
-	if err := copyNpcScripts(envirDir, outputDir, "MapQuest_def", "map_quest_scripts"); err != nil {
-		return fmt.Errorf("copying MapQuest_def: %w", err)
-	}
-
 	return nil
 }
 
@@ -260,8 +255,8 @@ func copyNpcScripts(envirDir, outputDir, srcSubdir, dstSubdir string) error {
 		return nil
 	}
 
-	// 递归复制以保留子目录（如 market_def/魔龙城、market_def/backup）。
-	count, err := CopyDirRecursive(srcDir, dstDir, "*.txt")
+	// 服务端只按 <名>-<地图>.txt 平铺查找脚本，跳过子目录（如 market_def/backup）。
+	count, err := CopyDir(srcDir, dstDir, "*.txt")
 	if err != nil {
 		return err
 	}

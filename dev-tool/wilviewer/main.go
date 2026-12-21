@@ -60,7 +60,7 @@ func main() {
 	if runtime.GOOS == "windows" {
 		glfw.WindowHint(glfw.Visible, glfw.False)
 	}
-	window, err := glfw.CreateWindow(windowW, windowH, "WIL Viewer - "+filepath.Base(dataDir), nil, nil)
+	window, err := glfw.CreateWindow(windowW, windowH, "WIL 查看器 - "+filepath.Base(dataDir), nil, nil)
 	if err != nil {
 		mlog.Logf(mlog.LevelError, "Main", "窗口创建失败: %v", err)
 		log.Fatal(err)

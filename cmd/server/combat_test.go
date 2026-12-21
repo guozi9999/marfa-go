@@ -922,6 +922,64 @@ func TestFireWallDoesNotDamageOwner(t *testing.T) {
 	}
 }
 
+// TestFireWallRecastRefreshesEvents 验证同一施法者重复施放火墙时替换原有火墙，
+// 不会叠加出多份火墙事件，且持续时间与事件编号都会刷新。
+func TestFireWallRecastRefreshesEvents(t *testing.T) {
+	p, server := newTestPlayer()
+	env := newTestEnv(20, 20)
+	p.envir = env
+	p.CurrX, p.CurrY, p.Job = 5, 5, 1
+	p.Engine = &UserEngine{Config: &ServerConfig{}}
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{22: {MagID: 22, Job: 1, Spell: 10}}}
+	p.castMageSpell(server, 22, 80, 8, 5, 0, 2)
+	if len(env.Events) != 9 {
+		t.Fatalf("首次火墙事件数 = %d, want 9", len(env.Events))
+	}
+	firstIDs := make([]int32, 0, len(env.Events))
+	firstEnd := make([]int64, 0, len(env.Events))
+	for _, ev := range env.Events {
+		firstIDs = append(firstIDs, ev.ServerID)
+		firstEnd = append(firstEnd, ev.EndTick)
+	}
+	time.Sleep(5 * time.Millisecond)
+	p.castMageSpell(server, 22, 80, 8, 5, 0, 2)
+	if len(env.Events) != 9 {
+		t.Fatalf("重复施放后火墙事件数 = %d, want 9", len(env.Events))
+	}
+	for i, ev := range env.Events {
+		if ev.ServerID == firstIDs[i] {
+			t.Fatalf("第 %d 格火墙未替换: ServerID=%d", i, ev.ServerID)
+		}
+		if ev.EndTick <= firstEnd[i] {
+			t.Fatalf("第 %d 格火墙持续时间未刷新: %d <= %d", i, ev.EndTick, firstEnd[i])
+		}
+	}
+}
+
+// TestFireWallDamageCadence 验证火墙按 100ms 间隔结算伤害，而不是每个 10ms tick 扣血。
+func TestFireWallDamageCadence(t *testing.T) {
+	p, server := newTestPlayer()
+	env := newTestEnv(12, 12)
+	p.envir = env
+	mon := placeMonster(env, 2, 6, 5)
+	mon.WAbil.HP, mon.WAbil.MaxHP = 1000, 1000
+	env.AddFireEvent(server, mon.CurrX, mon.CurrY, 10, 5000, p.ID)
+	base := time.Now().UnixMilli()
+	env.ProcessMapEvents(server, base)
+	if mon.WAbil.HP != 990 {
+		t.Fatalf("首次结算后 HP=%d, want 990", mon.WAbil.HP)
+	}
+	env.ProcessMapEvents(server, base+10)
+	env.ProcessMapEvents(server, base+50)
+	if mon.WAbil.HP != 990 {
+		t.Fatalf("100ms 内不应重复扣血，HP=%d", mon.WAbil.HP)
+	}
+	env.ProcessMapEvents(server, base+100)
+	if mon.WAbil.HP != 980 {
+		t.Fatalf("100ms 后应再次扣血，HP=%d", mon.WAbil.HP)
+	}
+}
+
 // TestMeteorShower 验证落火范围内各目标按自身魔御结算全额技能威力。
 func TestMeteorShower(t *testing.T) {
 	p, server := newTestPlayer()

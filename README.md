@@ -1,12 +1,24 @@
 # MarfaGo（玛法重铸）
 
-MarfaGo 使用 Go 重新实现《热血传奇》（MIR2）的客户端和服务端，并提供地图查看器、WIL 图像资源查看器和服务端配置转换工具。项目仍处于开发阶段，部分游戏功能尚未完善。
+[![GitHub stars](https://img.shields.io/github/stars/guozi9999/marfago?style=social)](https://github.com/guozi9999/marfago)
+[![GitHub forks](https://img.shields.io/github/forks/guozi9999/marfago?style=social)](https://github.com/guozi9999/marfago/fork)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#开源协议)
+[![Go Version](https://img.shields.io/badge/Go-1.26%2B-blue)](https://go.dev/)
 
-更多调试说明和技术参考见[项目文档索引](doc/README.md)。
+**GitHub 仓库：<https://github.com/guozi9999/marfago>** — 欢迎 Star、Fork、提交 Issue 或 PR。
+
+MarfaGo 使用 Go 语言重新实现经典 2D MMORPG（MIR2 协议）的客户端与服务端，并提供地图查看器、WIL 图像资源查看器、服务端配置转换工具和 GM 管理面板。项目仍处于开发阶段，部分游戏功能尚未完善。
+
+- 服务端：单端口统一处理登录/选角/游戏消息，覆盖战斗、技能、怪物 AI、掉落、行会、交易、攻城等玩法
+- 客户端：OpenGL 3.3 渲染，三层地图、动画、特效、小地图、光照与完整 UI
+- 工具链：`dev-tool/` 下提供配置转换、地图查看器、WIL 资源查看器
+- 文档：更多调试说明和技术参考见[项目文档索引](doc/README.md)
+
+> 本项目仅用于学习与技术研究，与《热血传奇》官方及任何权利人无关联，详见[免责声明](#免责声明)。
 
 ## 项目来源
 
-本项目 fork 自 [pyq0109/mirgo](https://github.com/pyq0109/mirgo)，并在此基础上继续开发和修改。
+本项目基于 [pyq0109/mirgo](https://github.com/pyq0109/mirgo) 的早期代码继续开发和重构，当前维护仓库为 <https://github.com/guozi9999/marfago>。
 
 - 原项目地址：<https://github.com/pyq0109/mirgo>
 - 本项目仅是基于原项目的学习与衍生版本，原作者不对本仓库中的后续修改负责。
@@ -23,15 +35,19 @@ sudo apt install gcc g++ pkg-config libasound2-dev libgl1-mesa-dev xorg-dev
 
 ```text
 asset/
-├── client/
-│   ├── Data/    # 客户端美术资源
-│   └── Map/     # 客户端地图
-└── server/     # 原始服务端配置
+├── client/          # 客户端美术资源（Data/ + Map/）
+└── server/          # 原始服务端配置（Envir/ 等）
 ```
 
-- 可以直接下载打包好的 `asset/` 和 `serverconfig/`，解压到仓库根目录即可使用，无需再提取资源或转换配置。[资源和配置文件.zip（提取码 hfv5）](https://pan.baidu.com/s/1sDubmMP3mGAr4t5hsZOhOQ?pwd=hfv5)
-- 将原始服务端配置放入 `asset/server/`。
+所需资源来源（均为第三方分享，本仓库不包含、也不分发这些文件）：
 
+- **客户端美术资源**：[热血传奇十周年硬盘版.rar（提取码 ussz）](https://pan.baidu.com/s/1Fo4rnHku8EFRXDUcE-incw?pwd=ussz)（来自原项目 README 收集的第三方网盘链接）。下载解压后重命名为 `client` 放入 `asset/client/`，本项目只使用其中的 `Data/` 和 `Map/` 美术资源部分。
+- **服务端配置文件**：[cjlaaa/Mir2-GeeM2](https://github.com/cjlaaa/Mir2-GeeM2)（commit `26b2881`）。下载后重命名为 `server` 放入 `asset/server/`。
+
+准备好原始资源后，按下方「本地运行」第 1 步转换生成 `serverconfig/`。
+
+> **资源使用提醒**：上述客户端资源、地图、美术素材及服务端配置等文件，其版权归各自权利人所有。本仓库不包含上述资源文件，外部分享链接仅供已合法获取相关文件的个人用于本地学习研究，请勿二次传播、商用或用于搭建公开/商业私服，并请在试用后及时删除。
+>
 > **安全提醒**：上述第三方资源（客户端硬盘版、服务端配置、参考源码）可能存在病毒或恶意程序，请自行甄别来源并做好安全防护，由此产生的风险由使用者自行承担。
 
 ## 本地运行
@@ -93,14 +109,19 @@ go run -tags x11 ./dev-tool/mapviewer ./asset/client/Map/0.map
 go run -tags x11 ./dev-tool/wilviewer ./asset/client/Data
 ```
 
+## 反馈与贡献
+
+- 问题反馈 / 功能建议：<https://github.com/guozi9999/marfago/issues>
+- 欢迎提交 Pull Request 一起完善项目；如果本项目对你有帮助，欢迎点一个 Star 支持作者。
+
 ## 免责声明
 
 1. 本项目仅供学习、技术研究和个人交流使用，不得用于任何商业运营、盈利活动或非法用途。
-2. 本项目与《热血传奇》的版权方、运营方及其他相关权利人无任何关联，也未获得其授权或认可。
-3. 游戏中涉及的客户端资源、地图、美术素材、商标、原始服务端配置及参考源码等，其版权归各自权利人所有。本仓库不提供也不分发上述资源文件，使用前请自行确认合法来源与使用权限。
+2. 本项目与《热血传奇》的版权方、运营方及其他相关权利人无任何关联，也未获得其授权或认可。《热血传奇》、MIR2 等名称及相关商标仅用于客观说明协议与资源格式的兼容性，其权利归各自权利人所有。
+3. 本仓库仅包含 Go 语言源代码、配置转换工具与文档，不包含也不分发游戏客户端资源、地图、美术素材、原始服务端配置等版权文件。README 中提及的外部资源链接由第三方分享，其版权归各自权利人所有，仅供已合法获取相关文件的个人用于本地学习研究，请勿二次传播、商用或用于搭建公开/商业私服。
 4. 请勿使用本项目搭建公开或商业私服、从事侵权、赌博或其他违反法律法规和公序良俗的活动。
-5. 使用本项目产生的任何直接或间接后果及法律风险，均由使用者自行承担；项目作者和贡献者不承担任何责任。
-6. 如相关权利方认为本仓库内容侵犯其合法权益，请通过项目 Issue 联系，我们将及时处理。
+5. 使用本项目及第三方资源产生的任何直接或间接后果及法律风险，均由使用者自行承担；项目作者和贡献者不承担任何责任。
+6. 如相关权利方认为本仓库内容或链接侵犯其合法权益，请通过项目 Issue 联系，我们将及时核实并删除相关内容或链接。
 
 如不同意上述声明，请立即停止使用并删除本项目相关内容。
 

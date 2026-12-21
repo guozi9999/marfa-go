@@ -41,11 +41,6 @@ func ConvertMisc(inputDir, outputDir string) error {
 		return fmt.Errorf("converting notice: %w", err)
 	}
 
-	// 转换 CustomMagic/*.ini
-	if err := convertCustomMagic(envirDir, outputDir); err != nil {
-		return fmt.Errorf("converting custom magic: %w", err)
-	}
-
 	// 转换网关黑名单（路线图批次6）：
 	// DenyIPAddrList.txt → BlockIPList.txt（连接期 IP 黑名单）
 	// DenyAccountList.txt → DenyAccountList.txt（登录期账号黑名单）
@@ -305,22 +300,4 @@ var castleComments = map[string]string{
 var noticeComments = map[string]string{
 	// content 为叶子（字符串），注释放行尾
 	"content": "登录公告原文（Notice.txt GBK→UTF-8 全文；为空时服务端回退默认文案）",
-}
-
-func convertCustomMagic(envirDir, outputDir string) error {
-	customMagicDir := filepath.Join(envirDir, "CustomMagic")
-	dstDir := filepath.Join(outputDir, "magic", "custom_magic")
-
-	if !DirExists(customMagicDir) {
-		fmt.Println("  跳过自定义魔法 (目录不存在)")
-		return nil
-	}
-
-	count, err := CopyDir(customMagicDir, dstDir, "*.ini")
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("  复制了 %d 个自定义魔法配置\n", count)
-	return nil
 }

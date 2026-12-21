@@ -48,9 +48,8 @@ func main() {
 	subdirs := []string{
 		"maps", "items", "monsters", "magic", "npcs",
 		"guards", "castle", "notice",
-		"monsters/mon_items", "monsters/mon_use_items", "monsters/smart_monster",
-		"magic/custom_magic",
-		"npcs/npc_scripts", "npcs/merchant_scripts", "npcs/map_quest_scripts",
+		"monsters/mon_items",
+		"npcs/npc_scripts", "npcs/merchant_scripts",
 	}
 	for _, subdir := range subdirs {
 		dir := filepath.Join(*outputDir, subdir)
@@ -161,8 +160,6 @@ func main() {
 		if *verbose {
 			fmt.Println("  -> monsters/mon_gen.jsonc")
 			fmt.Println("  -> monsters/mon_items/*.jsonc")
-			fmt.Println("  -> monsters/smart_monster/*.ini")
-			fmt.Println("  -> monsters/mon_use_items/*.txt")
 		}
 	}
 
@@ -178,7 +175,6 @@ func main() {
 			fmt.Println("  -> npcs/merchant_list.jsonc")
 			fmt.Println("  -> npcs/merchant_scripts/*.txt")
 			fmt.Println("  -> npcs/npc_scripts/*.txt")
-			fmt.Println("  -> npcs/map_quest_scripts/*.txt")
 		}
 	}
 
@@ -194,7 +190,6 @@ func main() {
 			fmt.Println("  -> guards/admin_list.jsonc")
 			fmt.Println("  -> castle/sabuk_wall.jsonc")
 			fmt.Println("  -> notice/notice.jsonc")
-			fmt.Println("  -> magic/custom_magic/*.ini")
 		}
 	}
 

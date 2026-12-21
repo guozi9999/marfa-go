@@ -29,10 +29,10 @@ go run ./dev-tool/serverconfig -input asset/server -output serverconfig -v
 - `String.ini` → `strings.jsonc`
 - `GlobalVal.ini` → `global_vars.jsonc`
 - `数据库/GEEM2.db`（SQLite，`StdItems` / `Monster` / `Magic` 表）→ `items/std_items.jsonc`、`monsters/monster_db.jsonc`、`magic/magic_db.jsonc`
-- `Envir/mapinfo.txt`、`MiniMap.txt`、`StartPoint.txt` → `maps/` 下的 `map_info.jsonc`、`map_routes.jsonc`、`mini_map.jsonc`、`start_points.jsonc`，并复制 `Map/*.map` 到 `maps/`
-- `Envir/` 下的物品与怪物列表、`MonItems/`、`SmartMonster/`、`MonUseItems/`、`mongen.txt` → `items/`、`monsters/`
-- `Envir/Npcs.txt`、`merchant.txt`、`Npc_def/`、`market_def/`、`MapQuest_def/` → `npcs/`
-- `Envir/GuardList.txt`、`AdminList.txt`、`Castle/0/SabukW.txt`、`Notice/Notice.txt`、`CustomMagic/` → `guards/`、`castle/`、`notice/`、`magic/custom_magic/`
+- `Envir/mapinfo.txt`、`MiniMap.txt`、`StartPoint.txt` → `maps/` 下的 `map_info.jsonc`、`map_routes.jsonc`、`mini_map.jsonc`、`start_points.jsonc`（不再复制 `Map/*.map`，服务端用 `-maps` 指向地图目录）
+- `Envir/` 下的物品与怪物列表、`MonItems/`、`mongen.txt` → `items/`、`monsters/`（不再复制 `SmartMonster/`、`MonUseItems/`，服务端不读取）
+- `Envir/Npcs.txt`、`merchant.txt`、`Npc_def/`、`market_def/` → `npcs/`（脚本只平铺复制根目录文件，跳过子目录；不复制 `MapQuest_def/`）
+- `Envir/GuardList.txt`、`AdminList.txt`、`Castle/0/SabukW.txt`、`Notice/Notice.txt` → `guards/`、`castle/`、`notice/`（不再复制 `CustomMagic/`）
 - `Envir/WordFilter.txt` 存在时复制为 `WordFilter.txt`
 
 `mon_gen_supplement.json` 和 `mon_item_supplement.json` 通过 `go:embed` 编入，用于补充 `mongen.txt` 与 `MonItems/` 未覆盖的刷怪和掉落。

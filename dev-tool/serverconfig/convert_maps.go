@@ -53,11 +53,6 @@ func ConvertMaps(inputDir, outputDir string) error {
 		return fmt.Errorf("converting mapinfo.txt: %w", err)
 	}
 
-	// Copy .map files
-	if err := copyMapFiles(inputDir, outputDir); err != nil {
-		return fmt.Errorf("copying map files: %w", err)
-	}
-
 	// 转换 MiniMap.txt
 	if err := convertMiniMap(envirDir, outputDir); err != nil {
 		return fmt.Errorf("converting MiniMap.txt: %w", err)
@@ -179,19 +174,6 @@ func convertMapInfo(envirDir, outputDir string) error {
 	}
 	routeComment := fmt.Sprintf("传送路线\n来源: asset/server/Envir/mapinfo.txt\n数量: %d 条路线\n字段说明:\n  srcMap/srcX/srcY  出发点地图编号与坐标（踩到该坐标触发传送）\n  dstMap/dstX/dstY  目标点地图编号与坐标", len(routes))
 	return WriteJSONC(filepath.Join(outputDir, "maps", "map_routes.jsonc"), routeJSON, routeComment)
-}
-
-func copyMapFiles(inputDir, outputDir string) error {
-	srcDir := filepath.Join(inputDir, "Map")
-	dstDir := filepath.Join(outputDir, "maps")
-
-	count, err := CopyDir(srcDir, dstDir, "*.map")
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("  复制了 %d 个地图文件\n", count)
-	return nil
 }
 
 func convertMiniMap(envirDir, outputDir string) error {
