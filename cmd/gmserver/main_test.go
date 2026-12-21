@@ -252,7 +252,9 @@ func TestGameplayEditor(t *testing.T) {
 		t.Fatalf("默认倍率读取失败，返回 %d %s", rec.Code, rec.Body)
 	}
 	want := gmconfig.GameplayRates{
-		SpawnMultiplier: 3, LowExpLevel: 32, LowExpMultiplier: 60, ExpMultiplier: 2, DropMultiplier: 7,
+		SpawnMultiplier: 3, LowExpLevel: 32, LowExpMultiplier: 60,
+		MidExpLevel: 60, MidExpMultiplier: 30, HighExpLevel: 80, HighExpMultiplier: 10,
+		ExpMultiplier: 2, DropMultiplier: 7,
 		MoveSpeed: 200, AttackSpeed: 50, MagicSpeed: 25, TaoistSpeed: 200,
 	}
 	body, _ := json.Marshal(want)

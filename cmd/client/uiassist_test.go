@@ -118,6 +118,26 @@ func TestAssistItemTiers(t *testing.T) {
 	}
 }
 
+// TestAssistTierHighValueLowLevel 验证低佩戴等级的高价值装备不会落入初级分组。
+func TestAssistTierHighValueLowLevel(t *testing.T) {
+	cases := []struct {
+		def  ClientItemDef
+		want assistItemTier
+	}{
+		{ClientItemDef{Name: "麻痹戒指", NeedLevel: 16, Price: 20000}, itemHigh},
+		{ClientItemDef{Name: "复活戒指", NeedLevel: 16, Price: 20000}, itemHigh},
+		{ClientItemDef{Name: "传送戒指", NeedLevel: 12, Price: 50000}, itemHigh},
+		{ClientItemDef{Name: "祈祷戒指", NeedLevel: 15, Price: 10000}, itemMiddle},
+		{ClientItemDef{Name: "天龙神型夺命剑", NeedLevel: 20, Price: 100000}, itemHigh},
+		{ClientItemDef{Name: "木剑", NeedLevel: 1, Price: 50}, itemBasic},
+	}
+	for _, tc := range cases {
+		if got := tc.def.assistTier(); got != tc.want {
+			t.Errorf("%s 分组 = %d，期望 %d", tc.def.Name, got, tc.want)
+		}
+	}
+}
+
 // TestAssistPickupRules 验证同格物品按编号拾取且显示规则独立。
 func TestAssistPickupRules(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")

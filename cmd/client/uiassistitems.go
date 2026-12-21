@@ -23,20 +23,31 @@ const (
 	itemHigh
 )
 
-// assistTier 按服务端下发的需求类型和数值分类。
+// assistTier 按服务端下发的需求类型和数值分类；
+// 佩戴等级低但价值高的装备（特戒、天龙套等）按价格提升分组。
 func (def *ClientItemDef) assistTier() assistItemTier {
 	switch {
 	case def.Need >= 1 && def.Need <= 3:
 		return itemAttribute
 	case def.Need != 0 || def.NeedLevel == 0:
 		return itemOther
-	case def.NeedLevel <= 20:
-		return itemBasic
-	case def.NeedLevel <= 35:
-		return itemMiddle
-	default:
-		return itemHigh
 	}
+	var tier assistItemTier
+	switch {
+	case def.NeedLevel <= 20:
+		tier = itemBasic
+	case def.NeedLevel <= 35:
+		tier = itemMiddle
+	default:
+		tier = itemHigh
+	}
+	switch {
+	case def.Price >= 20000:
+		tier = max(tier, itemHigh)
+	case def.Price >= 8000:
+		tier = max(tier, itemMiddle)
+	}
+	return tier
 }
 
 // assistItemSettings 保存当前角色会话中的地面物品显示设置。

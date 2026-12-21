@@ -193,6 +193,15 @@ func main() {
 		}
 	}
 
+	// T10: 恢复被整合包改名的装备为官服名称
+	fmt.Println("[T10] 恢复装备官服名称...")
+	if n, err := applyItemNameRestore(*outputDir); err != nil {
+		fmt.Fprintf(os.Stderr, "警告: 恢复装备名称失败: %v\n", err)
+		stats.Errors++
+	} else if *verbose {
+		fmt.Printf("  -> 已替换 %d 个文件\n", n)
+	}
+
 	// 输出汇总
 	elapsed := time.Since(start)
 	fmt.Println()

@@ -47,11 +47,15 @@
     <fieldset disabled>
       <legend>杀怪经验</legend>
       <div class="fields">
-        <label>经验加成等级界限<input name="lowExpLevel" type="number" min="1" max="65535" required></label>
-        <label>低于界限的经验倍率（倍）<input name="lowExpMultiplier" type="number" min="1" max="1000" required></label>
-        <label>达到界限后的经验倍率（倍）<input name="expMultiplier" type="number" min="1" max="1000" required></label>
+        <label>一档等级界限<input name="lowExpLevel" type="number" min="1" max="65535" required></label>
+        <label>低于一档界限的经验倍率（倍）<input name="lowExpMultiplier" type="number" min="1" max="1000" required></label>
+        <label>二档等级界限<input name="midExpLevel" type="number" min="1" max="65535" required></label>
+        <label>二档经验倍率（倍）<input name="midExpMultiplier" type="number" min="1" max="1000" required></label>
+        <label>三档等级界限<input name="highExpLevel" type="number" min="1" max="65535" required></label>
+        <label>三档经验倍率（倍）<input name="highExpMultiplier" type="number" min="1" max="1000" required></label>
+        <label>达到三档后的经验倍率（倍）<input name="expMultiplier" type="number" min="1" max="1000" required></label>
       </div>
-      <p>按每名角色结算前的等级选用对应倍率。地图与经验卷的加成照常结算。</p>
+      <p>按每名角色结算前的等级选用对应倍率。默认 40 级以下 100 倍、40~59 级 30 倍、60~79 级 10 倍、80 级及以上 1 倍。地图与经验卷的加成照常结算。</p>
     </fieldset>
     <fieldset disabled>
       <legend>装备爆率</legend>

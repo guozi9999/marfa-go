@@ -55,7 +55,8 @@ func TestExpScrolls(t *testing.T) {
 	}
 }
 
-// TestPartyKillExpLevelThreshold 验证组队后按个人等级应用倍率，升到 40 级后恢复常规经验。
+// TestPartyKillExpLevelThreshold 验证组队后按个人等级应用倍率，
+// 队友升到 40 级后改为 40~59 级倍率。
 func TestPartyKillExpLevelThreshold(t *testing.T) {
 	killer, server := newTestPlayer()
 	member, _ := newTestPlayer()
@@ -71,14 +72,32 @@ func TestPartyKillExpLevelThreshold(t *testing.T) {
 	killer.Engine, member.Engine = engine, engine
 	mon := &MonsterObject{Exp: 100}
 
+	// 击杀者 40 级按 30 倍结算 50×30=1500；队友 39 级按 100 倍结算 5000 并升到 40 级。
 	killer.awardExp(server, mon)
-	if killer.WAbil.Exp != 50 || member.WAbil.Level != 40 || member.WAbil.Exp != 4999 {
+	if killer.WAbil.Exp != 1500 || member.WAbil.Level != 40 || member.WAbil.Exp != 4999 {
 		t.Fatalf("组队经验异常：击杀者经验 %d，队友等级 %d、经验 %d", killer.WAbil.Exp, member.WAbil.Level, member.WAbil.Exp)
 	}
 
+	// 队友升到 40 级后同样按 30 倍结算 1500。
 	killer.awardExp(server, mon)
-	if killer.WAbil.Exp != 100 || member.WAbil.Exp != 5049 {
+	if killer.WAbil.Exp != 3000 || member.WAbil.Exp != 6499 {
 		t.Fatalf("达到 40 级后的组队经验异常：击杀者经验 %d，队友经验 %d", killer.WAbil.Exp, member.WAbil.Exp)
+	}
+}
+
+// TestKillExpMultiplierTiers 验证按等级分档的杀怪经验倍率。
+func TestKillExpMultiplierTiers(t *testing.T) {
+	rates := defaultGameplayRates()
+	cases := []struct {
+		level uint16
+		want  int
+	}{
+		{39, 100}, {40, 30}, {59, 30}, {60, 10}, {79, 10}, {80, 1}, {100, 1},
+	}
+	for _, tc := range cases {
+		if got := rates.KillExpMultiplier(tc.level); got != tc.want {
+			t.Errorf("等级 %d 经验倍率 = %d，期望 %d", tc.level, got, tc.want)
+		}
 	}
 }
 

@@ -16,21 +16,28 @@ const (
 
 // GameplayRates 保存游戏当前使用的玩法倍率。
 type GameplayRates struct {
-	SpawnMultiplier  int   `json:"spawnMultiplier"`
-	LowExpLevel      int   `json:"lowExpLevel"`
-	LowExpMultiplier int   `json:"lowExpMultiplier"`
-	ExpMultiplier    int   `json:"expMultiplier"`
-	DropMultiplier   int   `json:"dropMultiplier"`
-	MoveSpeed        int64 `json:"moveSpeed"`
-	AttackSpeed      int64 `json:"attackSpeed"`
-	MagicSpeed       int64 `json:"magicSpeed"`
-	TaoistSpeed      int64 `json:"taoistSpeed"`
+	SpawnMultiplier   int   `json:"spawnMultiplier"`
+	LowExpLevel       int   `json:"lowExpLevel"`
+	LowExpMultiplier  int   `json:"lowExpMultiplier"`
+	MidExpLevel       int   `json:"midExpLevel"`
+	MidExpMultiplier  int   `json:"midExpMultiplier"`
+	HighExpLevel      int   `json:"highExpLevel"`
+	HighExpMultiplier int   `json:"highExpMultiplier"`
+	ExpMultiplier     int   `json:"expMultiplier"`
+	DropMultiplier    int   `json:"dropMultiplier"`
+	MoveSpeed         int64 `json:"moveSpeed"`
+	AttackSpeed       int64 `json:"attackSpeed"`
+	MagicSpeed        int64 `json:"magicSpeed"`
+	TaoistSpeed       int64 `json:"taoistSpeed"`
 }
 
 // DefaultGameplayRates 返回默认玩法倍率。
 func DefaultGameplayRates() GameplayRates {
 	return GameplayRates{
-		SpawnMultiplier: 5, LowExpLevel: 40, LowExpMultiplier: 100, ExpMultiplier: 1, DropMultiplier: 5,
+		SpawnMultiplier: 5, LowExpLevel: 40, LowExpMultiplier: 100,
+		MidExpLevel: 60, MidExpMultiplier: 30,
+		HighExpLevel: 80, HighExpMultiplier: 10,
+		ExpMultiplier: 1, DropMultiplier: 5,
 		MoveSpeed: 100, AttackSpeed: 100, MagicSpeed: 100, TaoistSpeed: 100,
 	}
 }
@@ -40,9 +47,14 @@ func (rates GameplayRates) Validate() error {
 	switch {
 	case rates.SpawnMultiplier < 1 || rates.SpawnMultiplier > MaxSpawnMultiplier:
 		return fmt.Errorf("刷怪数量倍率必须为 1 到 %d", MaxSpawnMultiplier)
-	case rates.LowExpLevel < 1 || rates.LowExpLevel > 65535:
+	case rates.LowExpLevel < 1 || rates.LowExpLevel > 65535 ||
+		rates.MidExpLevel < 1 || rates.MidExpLevel > 65535 ||
+		rates.HighExpLevel < 1 || rates.HighExpLevel > 65535:
 		return fmt.Errorf("经验加成等级界限必须为 1 到 65535")
-	case rates.LowExpMultiplier < 1 || rates.LowExpMultiplier > 1000 || rates.ExpMultiplier < 1 || rates.ExpMultiplier > 1000:
+	case rates.LowExpMultiplier < 1 || rates.LowExpMultiplier > 1000 ||
+		rates.MidExpMultiplier < 1 || rates.MidExpMultiplier > 1000 ||
+		rates.HighExpMultiplier < 1 || rates.HighExpMultiplier > 1000 ||
+		rates.ExpMultiplier < 1 || rates.ExpMultiplier > 1000:
 		return fmt.Errorf("经验倍率必须为 1 到 1000")
 	case rates.DropMultiplier < 1 || rates.DropMultiplier > 1000:
 		return fmt.Errorf("装备爆率倍率必须为 1 到 1000")
@@ -54,12 +66,21 @@ func (rates GameplayRates) Validate() error {
 	return nil
 }
 
-// KillExpMultiplier 按每名角色结算前的等级选择对应倍率。
+// KillExpMultiplier 按每名角色结算前的等级选择对应倍率：
+// 低于 LowExpLevel 用 LowExpMultiplier，低于 MidExpLevel 用 MidExpMultiplier，
+// 低于 HighExpLevel 用 HighExpMultiplier，其余用 ExpMultiplier。
 func (rates GameplayRates) KillExpMultiplier(level uint16) int {
-	if int(level) < rates.LowExpLevel {
+	lv := int(level)
+	switch {
+	case lv < rates.LowExpLevel:
 		return rates.LowExpMultiplier
+	case lv < rates.MidExpLevel:
+		return rates.MidExpMultiplier
+	case lv < rates.HighExpLevel:
+		return rates.HighExpMultiplier
+	default:
+		return rates.ExpMultiplier
 	}
-	return rates.ExpMultiplier
 }
 
 // LoadGameplayRates 读取已保存的倍率，未创建文件时使用默认值。

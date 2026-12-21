@@ -1062,6 +1062,9 @@ func (p *PlayObject) RecalcAbilitys() {
 		p.WAbil.MAC += bonus << 16
 	}
 
+	// 背包负重上限放大 10 倍（本服玩法调整，按最终值计算并封顶 uint16）。
+	p.WAbil.MaxWeight = uint16(min(65535, int(p.WAbil.MaxWeight)*10))
+
 	if p.WAbil.HP > p.WAbil.MaxHP {
 		p.WAbil.HP = p.WAbil.MaxHP
 	}
