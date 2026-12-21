@@ -601,6 +601,18 @@ func (p *PlayObject) ProcessMessage(msg SendMessage, server *netserver.TCPServer
 		p.sendTurnToClient(server, msg)
 	case RM_DISAPPEAR:
 		p.sendDisappearToClient(server, msg)
+	case RM_SPACEMOVE_FIRE:
+		server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMSpaceMoveHide, msg.SourceID, 0, 0, 0), "")
+	case RM_SPACEMOVE_SHOW:
+		if source, ok := p.envir.getObjectByID(msg.SourceID).(*PlayObject); ok &&
+			abs(source.CurrX-p.CurrX) <= p.ViewRange && abs(source.CurrY-p.CurrY) <= p.ViewRange {
+			resp, body := p.newVisibleEntryMsg(source)
+			if resp.Ident == protocol.SMTurn {
+				resp.Ident = protocol.SMSpaceMoveShow
+				server.Send(p.Session.ID, resp, body)
+				p.sendFeatureChangedToClient(server, msg)
+			}
+		}
 	case RM_HIT:
 		p.sendHitToClient(server, protocol.SMHit, msg)
 	case RM_HEAVYHIT:
@@ -679,7 +691,7 @@ func (p *PlayObject) HandleTurn(msg SendMessage, server *netserver.TCPServer) {
 		return
 	}
 	now := time.Now().UnixMilli()
-	if !p.checkActionSpeed(now, p.Engine.Config.GetTurnInterval(), &p.TurnTick, server) {
+	if !p.checkActionSpeed(now, p.Engine.Config.GetTurnInterval(), &p.TurnTick, msg.Ident, server) {
 		return
 	}
 	p.TurnTo(dir)
@@ -696,7 +708,7 @@ func (p *PlayObject) HandleSitDown(msg SendMessage, server *netserver.TCPServer)
 		return
 	}
 	now := time.Now().UnixMilli()
-	if !p.checkActionSpeed(now, p.Engine.Config.GetTurnInterval(), &p.TurnTick, server) {
+	if !p.checkActionSpeed(now, p.Engine.Config.GetTurnInterval(), &p.TurnTick, msg.Ident, server) {
 		return
 	}
 	if dir := msg.Param1; dir >= 0 && dir <= 7 {
@@ -973,7 +985,7 @@ func (p *PlayObject) kickOutOfGame(server *netserver.TCPServer) {
 
 // checkActionSpeed 校验动作间隔并记录超速违规。
 // 返回 true 表示允许动作，false 表示拒绝（速度过快）。
-func (p *PlayObject) checkActionSpeed(now, interval int64, tick *int64, server *netserver.TCPServer) bool {
+func (p *PlayObject) checkActionSpeed(now, interval int64, tick *int64, ident int, server *netserver.TCPServer) bool {
 	// Delphi m_boTestSpeedMode 豁免（ObjBase.pas:4735/4949/4993 动作速度校验）。
 	if p.TestSpeedMode {
 		*tick = now
@@ -993,7 +1005,12 @@ func (p *PlayObject) checkActionSpeed(now, interval int64, tick *int64, server *
 			p.kickOutOfGame(server)
 			return false
 		}
-		sendCtrl(server, p.Session.ID, "FAIL")
+		// 施法被限速时使用专属失败消息，避免客户端回滚同时发出的移动。
+		if ident == protocol.CMSpell {
+			p.sendMagicFail(server)
+		} else {
+			sendCtrl(server, p.Session.ID, "FAIL")
+		}
 		return false
 	}
 	*tick = now
@@ -1045,7 +1062,7 @@ func (p *PlayObject) checkActionTransition(now int64, ident, dir int, server *ne
 			}
 		}
 	}
-	ok := p.checkActionSpeed(now, interval, &p.LastActionTick, server)
+	ok := p.checkActionSpeed(now, interval, &p.LastActionTick, ident, server)
 	p.OldIdent = ident
 	p.OldDir = dir
 	return ok
@@ -3183,18 +3200,19 @@ func (p *PlayObject) CheckMapRoute(server *netserver.TCPServer, passed ...[2]int
 	}
 }
 
-// SpaceMove 执行带收缩/展开动画的传送，供卷轴、随机传送和传送员复用。
+// SpaceMove 执行带原版离场和登场特效的传送，供卷轴、随机传送和传送员复用。
 func (p *PlayObject) SpaceMove(server *netserver.TCPServer, newEnvir *Environment, newX, newY int) bool {
 	if newEnvir == nil || newX < 0 || newX >= newEnvir.Width || newY < 0 || newY >= newEnvir.Height {
 		return false
 	}
-	// 先让客户端播放离场收缩动画，再切图并播放登场展开动画。
-	server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMSpaceMoveHide2, p.ID, 0, 0, 0), "")
+	// 原版卷轴在离场前通知旧视野，切图后通知本人和新视野。
+	p.SendRefMsg(RM_SPACEMOVE_FIRE, 0, 0, 0, "")
 	if !p.EnterAnotherMap(server, newEnvir, newX, newY) {
 		return false
 	}
-	show := protocol.MakeDefaultMsg(protocol.SMSpaceMoveShow2, p.ID, 0, 0, 0)
-	server.Send(p.Session.ID, show, protocol.EncodeBuffer(p.encodeCharDesc(p.Feature(), p.FeatureEx())))
+	show := protocol.MakeDefaultMsg(protocol.SMSpaceMoveShow, p.ID, uint16(p.CurrX), uint16(p.CurrY), uint16(p.Dir))
+	server.Send(p.Session.ID, show, protocol.EncodeBuffer(p.encodeCharDesc(p.Feature(), int32(objectCharStatus(p)))))
+	p.SendRefMsg(RM_SPACEMOVE_SHOW, 0, 0, 0, "")
 	return true
 }
 

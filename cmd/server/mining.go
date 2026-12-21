@@ -92,7 +92,7 @@ func (p *PlayObject) tryMineAt(server *netserver.TCPServer, fx, fy int) bool {
 		return false
 	}
 	now := time.Now().UnixMilli()
-	if !p.checkActionSpeed(now, p.Engine.Config.GetDigUpInterval(), &p.DigUpTick, server) {
+	if !p.checkActionSpeed(now, p.Engine.Config.GetDigUpInterval(), &p.DigUpTick, protocol.CMMineDig, server) {
 		return true // 限流：本次挥镐被消费，不回退普通攻击
 	}
 	me := p.envir.GetMineEventAt(fx, fy)

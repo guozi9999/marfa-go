@@ -324,7 +324,7 @@ func (a *Actor) drawMonsterEffect(glState *engine.GLState, resources *engine.Res
 	if tex == 0 {
 		return
 	}
-	left, top, w, h := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height), 1)
+	left, top, w, h := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height))
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
 	glState.DrawQuad(tex, screenX+float32(left), screenY+float32(top), float32(w), float32(h), proj)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)

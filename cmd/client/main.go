@@ -556,10 +556,11 @@ type netEvent struct {
 	rawBody string // 未解码的 body 原文（SMTurn 需按 Delphi 方式分段解码名称）
 }
 
-// mapLoadResult 将解析好的地图或读取错误交回主线程。
+// mapLoadResult 将解析好的地图、待上传图像或读取错误交回主线程。
 type mapLoadResult struct {
-	data *mapformat.MapData
-	err  error
+	data   *mapformat.MapData
+	images []mapImageRef
+	err    error
 }
 
 // reconnectResult 将选角连接的拨号结果交回帧循环。
@@ -595,8 +596,7 @@ type NetHandler struct {
 	queue         []netEvent
 	pendingEvents []netEvent
 	mapLoad       <-chan mapLoadResult
-	// teleportHoldUntil 在自身传送收缩动画播放期间暂缓后续切图消息。
-	teleportHoldUntil int64
+	mapReady      mapLoadResult // 解析完成后保留地图及剩余待上传图像。
 
 	// ReadLoop 异常退出时向此 channel 发送错误，Pump 检查并触发断线处理。
 	errCh chan error
@@ -631,7 +631,8 @@ func (h *NetHandler) Pump() {
 				return
 			}
 			// 旧读循环已退出，丢弃旧连接残留的消息与错误。
-			h.queue, h.pendingEvents, h.teleportHoldUntil = nil, nil, 0
+			h.queue, h.pendingEvents = nil, nil
+			h.mapLoad, h.mapReady = nil, mapLoadResult{}
 			h.conn = result.conn
 			h.done, h.readDone = make(chan struct{}), make(chan struct{})
 			h.errCh = make(chan error, 1)
@@ -655,14 +656,6 @@ func (h *NetHandler) Pump() {
 	default:
 	}
 
-	// 自身传送收缩动画播放期间暂缓后续清场/切图/展开消息，避免动画被瞬间跳掉。
-	if h.teleportHoldUntil > 0 {
-		if time.Now().UnixMilli() < h.teleportHoldUntil {
-			return
-		}
-		h.teleportHoldUntil = 0
-	}
-
 	h.queueMu.Lock()
 	events := h.queue
 	h.queue = nil
@@ -676,7 +669,7 @@ func (h *NetHandler) Pump() {
 		if e.msg.Ident == protocol.SMChangeMap || e.msg.Ident == protocol.SMNewMap {
 			scene := h.playScene
 			if scene.mapData == nil || scene.State.MapName != e.body {
-				if h.mapLoad == nil {
+				if h.mapLoad == nil && h.mapReady.data == nil {
 					result := make(chan mapLoadResult, 1)
 					h.mapLoad = result
 					path := filepath.Join(scene.mapDir, worldexpansion.Terrain(e.body)+".map")
@@ -691,32 +684,41 @@ func (h *NetHandler) Pump() {
 					resources, anim, done := scene.resources, scene.animCounter, h.done
 					go func() {
 						data, err := mapformat.Parse(path)
+						var images []mapImageRef
 						if err == nil && resources != nil {
-							warmMapView(data, resources, cam, x, y, anim, done)
+							images = warmMapView(data, resources, cam, x, y, anim, done)
 						}
-						result <- mapLoadResult{data: data, err: err}
+						result <- mapLoadResult{data: data, images: images, err: err}
 					}()
 				}
-				select {
-				case result := <-h.mapLoad:
-					h.mapLoad = nil
-					if result.err != nil {
-						log.Logf(log.LevelError, "Client", "failed to load map %s: %v", e.body, result.err)
-						h.Close()
-						h.sceneMgr.ChangeScene(engine.SceneLogin)
-						globalFade = fadeState{}
-						h.loginScene.SetError(fmt.Sprintf("无法读取地图 %s，请检查客户端地图文件。", e.body))
-						if h.onFail != nil {
-							h.onFail()
+				if h.mapLoad != nil {
+					select {
+					case result := <-h.mapLoad:
+						h.mapLoad = nil
+						if result.err != nil {
+							log.Logf(log.LevelError, "Client", "failed to load map %s: %v", e.body, result.err)
+							h.Close()
+							h.sceneMgr.ChangeScene(engine.SceneLogin)
+							globalFade = fadeState{}
+							h.loginScene.SetError(fmt.Sprintf("无法读取地图 %s，请检查客户端地图文件。", e.body))
+							if h.onFail != nil {
+								h.onFail()
+							}
+							return
 						}
+						h.mapReady = result
+					default:
+						// 角色、装备等消息必须在新地图就绪后按原顺序处理。
+						h.pendingEvents = events[i:]
 						return
 					}
-					loaded = result.data
-				default:
-					// 角色、装备等消息必须在新地图就绪后按原顺序处理。
+				}
+				h.mapReady.images = scene.uploadMapView(h.mapReady.images)
+				if len(h.mapReady.images) > 0 {
 					h.pendingEvents = events[i:]
 					return
 				}
+				loaded, h.mapReady = h.mapReady.data, mapLoadResult{}
 			}
 		}
 		if e.isCtrl {
@@ -724,10 +726,6 @@ func (h *NetHandler) Pump() {
 		} else {
 			h.handleMessage(e.msg, e.body, e.rawBody, loaded)
 			if h.reconnect != nil {
-				return
-			}
-			if h.teleportHoldUntil > 0 && time.Now().UnixMilli() < h.teleportHoldUntil {
-				h.pendingEvents = events[i+1:]
 				return
 			}
 		}
@@ -969,7 +967,7 @@ func (h *NetHandler) handleControlMsg(payload string) {
 		ps.ActionLock = false
 		ps.targetX = -1
 		ps.targetY = -1
-		ps.actionFailLockUntil = time.Now().UnixMilli() + 1000
+		ps.actionFailLockUntil = time.Now().UnixMilli() + moveTickMillis
 		if ps.State.MySelf != nil {
 			ps.State.MySelf.MoveFail()
 		}
@@ -1285,7 +1283,7 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		h.sceneMgr.ChangeScene(engine.ScenePlayGame)
 		globalFade.startIn(nil)
 
-	case protocol.SMTurn:
+	case protocol.SMTurn, protocol.SMSpaceMoveShow, protocol.SMSpaceMoveShow2:
 		actor := h.playScene.State.Actors.Get(msg.Recog)
 		if actor == nil {
 			actor = NewActorFromMessage(msg, body)
@@ -1301,6 +1299,15 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 			actor.UserName = name
 		}
 		actor.SendMsg(protocol.SMTurn, int(msg.Param), int(msg.Tag), int(msg.Series)&0xFF, feature, status)
+		if msg.Ident != protocol.SMTurn {
+			// 原版登场特效随角色移动（Actor.pas:1645-1657）。
+			base := 260
+			if msg.Ident == protocol.SMSpaceMoveShow2 {
+				base = 1600
+			}
+			h.playScene.effects.AddSpaceMove(base, actor.CurrX, actor.CurrY, actor)
+			gSound.PlaySound(sSpacemoveIn)
+		}
 
 	case protocol.SMWalk:
 		if h.playScene.State.MySelf != nil && msg.Recog == h.playScene.State.MySelf.RecogID {
@@ -1343,7 +1350,7 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		h.playScene.ActionLock = false
 		h.playScene.targetX = -1
 		h.playScene.targetY = -1
-		h.playScene.actionFailLockUntil = time.Now().UnixMilli() + 1000
+		h.playScene.actionFailLockUntil = time.Now().UnixMilli() + moveTickMillis
 		if h.playScene.State.MySelf != nil {
 			h.playScene.State.MySelf.MoveFail()
 			my := h.playScene.State.MySelf
@@ -2632,30 +2639,15 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		}
 
 	case protocol.SMSpaceMoveHide, protocol.SMSpaceMoveHide2:
-		// D4: 传送隐藏动画（垂直收缩）；HIDE2 为变体（ClMain.pas:3959-3985 合并处理）
-		now := time.Now().UnixMilli()
-		if actor := h.playScene.State.Actors.Get(msg.Recog); actor != nil {
-			actor.ScrollHideState = 1
-			actor.ScrollHideFrame = 0
-			actor.ScrollHideTick = now
-			// 自身传送等待收缩动画播完（10 帧 × 30ms）再应用后续切图消息。
-			if actor == h.playScene.State.MySelf {
-				h.teleportHoldUntil = now + 300
+		// 原版离场特效留在旧坐标，角色移除后仍继续播放。
+		if actor := h.playScene.State.Actors.Get(msg.Recog); actor != nil && actor != h.playScene.State.MySelf {
+			base := 250
+			if msg.Ident == protocol.SMSpaceMoveHide2 {
+				base = 1590
 			}
+			h.playScene.effects.AddSpaceMove(base, actor.CurrX, actor.CurrY, nil)
+			gSound.PlaySound(sSpacemoveOut)
 		}
-		gSound.PlaySound(sSpacemoveOut)
-
-	case protocol.SMSpaceMoveShow, protocol.SMSpaceMoveShow2:
-		// D4: 传送显示动画（从地面展开）；SHOW2 携带 TCharDesc body 换外观重建
-		if actor := h.playScene.State.Actors.Get(msg.Recog); actor != nil {
-			if msg.Ident == protocol.SMSpaceMoveShow2 && body != "" {
-				actor.updateFeatureFromBody(body)
-			}
-			actor.ScrollHideState = 3
-			actor.ScrollHideFrame = 10
-			actor.ScrollHideTick = time.Now().UnixMilli()
-		}
-		gSound.PlaySound(sSpacemoveIn)
 
 	case protocol.SMOpenHealth:
 		if actor := h.playScene.State.Actors.Get(msg.Recog); actor != nil {

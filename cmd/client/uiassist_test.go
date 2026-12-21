@@ -219,14 +219,19 @@ func TestAssistSettingsRoundTrip(t *testing.T) {
 func TestMagicLockHotkey(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
 	s.State.MySelf = NewActor(1, 4, 4, 0)
-	s.State.Magics = []LearnedMagic{{MagID: 22, Key: '1'}}
+	s.State.Magics = []LearnedMagic{{MagID: 11, Key: '1'}, {MagID: 22, Key: '2'}}
 	s.cam = engine.NewCamera(ScreenWidth, ScreenHeight)
 	monster := NewActor(2, 6, 5, 0)
 	monster.Type = ActorMonster
 	s.State.Actors.Add(monster)
 	var skill int
 	var target int32
-	s.SetSendSpell(func(id, _, _ int, actorID int32) { skill, target = id, actorID })
+	s.SetSendSpell(func(id, x, y int, actorID int32) {
+		skill, target = id, actorID
+		if id == 22 && (x != 6 || y != 4) {
+			t.Fatalf("火墙落点错误 (%d,%d)", x, y)
+		}
+	})
 
 	s.OnKey(combatAssistKey, 1)
 	s.OnMouse(float64(s.combatAssist.AbsX()+300), float64(s.combatAssist.AbsY()+280), 0, 1, 0)
@@ -238,11 +243,16 @@ func TestMagicLockHotkey(t *testing.T) {
 		t.Helper()
 		s.lastSpellTick = 0
 		s.OnKey(290, 1)
-		if skill != 22|spellLockFlag || target != wantTarget {
+		if skill != 11|spellLockFlag || target != wantTarget {
 			t.Fatalf("施法技能=%d，目标=%d，预期锁定目标=%d", skill, target, wantTarget)
 		}
 	}
 	cast(monster.RecogID)
+	s.lastSpellTick = 0
+	s.OnKey(291, 1)
+	if skill != 22 || target != 0 || s.spellTarget != monster {
+		t.Fatal("火墙应忽略并保留原有锁定目标")
+	}
 	s.mouseX, s.mouseY = 0, 0
 	cast(monster.RecogID)
 	s.OnKey(keyEscape, 1)

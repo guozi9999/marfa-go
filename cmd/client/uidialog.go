@@ -89,7 +89,7 @@ func (d *DialogBox) complete(mr ModalResult) {
 }
 
 // handleKey 对应 DMsgDlgKeyDown (FState.pas:2139-2158): 仅有单个
-// Ok/Yes 时 Enter 确认; 有 Cancel 时 Esc 取消。
+// Ok/Yes 时 Enter 确认; Esc 优先取消或选择否。
 func (d *DialogBox) handleKey(key int) bool {
 	has := func(mr ModalResult) bool {
 		return slices.Contains(d.buttons, mr)
@@ -105,10 +105,12 @@ func (d *DialogBox) handleKey(key int) bool {
 			return true
 		}
 	case keyEscape:
-		if has(MrCancel) {
+		if has(MrNo) && !has(MrCancel) {
+			d.complete(MrNo)
+		} else {
 			d.complete(MrCancel)
-			return true
 		}
+		return true
 	}
 	return false
 }

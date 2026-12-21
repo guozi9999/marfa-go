@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -596,7 +597,11 @@ func TestTeleportStones(t *testing.T) {
 			}
 			p := NewPlayObject(session, "tester", 1)
 			p.MapMgr, p.envir, p.MapName = maps, env, env.Name
+			p.Dir = 2
 			env.AddObject(0, 0, OS_MOVINGOBJECT, p)
+			observer := NewPlayObject(session, "observer", 2)
+			observer.envir, observer.MapName = env, env.Name
+			env.AddObject(0, 0, OS_MOVINGOBJECT, observer)
 			def := &ItemDef{Idx: 1, Name: tc.name, StdMode: 2}
 			p.ItemDB = &ItemDB{byIdx: map[int]*ItemDef{1: def}}
 			stone := &protocol.UserItem{MakeIndex: 500, WIndex: 1, Dura: tc.dura, DuraMax: tc.dura}
@@ -615,11 +620,29 @@ func TestTeleportStones(t *testing.T) {
 			if (p.CurrX != 0 || p.CurrY != 0) != tc.changed {
 				t.Fatalf("坐标 (%d,%d)，预期是否移动 %t", p.CurrX, p.CurrY, tc.changed)
 			}
+			var observerMessages []int
+			for {
+				msg, ok := observer.GetMsg()
+				if !ok {
+					break
+				}
+				observerMessages = append(observerMessages, msg.Ident)
+			}
+			var wantObserverMessages []int
+			if tc.changed {
+				wantObserverMessages = append(wantObserverMessages, RM_SPACEMOVE_FIRE, RM_DISAPPEAR)
+				if p.envir == env {
+					wantObserverMessages = append(wantObserverMessages, RM_SPACEMOVE_SHOW)
+				}
+			}
+			if !slices.Equal(observerMessages, wantObserverMessages) {
+				t.Fatalf("旁观者传送消息 %v，期望 %v", observerMessages, wantObserverMessages)
+			}
 
 			// TCP 可能合包，逐帧核对客户端获得的移动、使用和背包同步消息。
 			conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 			reader := bufio.NewReader(conn)
-			var mapChanged, useOK, useFail, notified, hideAnimated, showAnimated bool
+			var mapChanged, useOK, useFail, notified, showAnimated bool
 			for {
 				frame, err := reader.ReadString('!')
 				if strings.HasPrefix(frame, "*") {
@@ -633,9 +656,12 @@ func TestTeleportStones(t *testing.T) {
 				}
 				msg := protocol.DecodeMessage(frame[1 : 1+protocol.DefBlockSize])
 				switch msg.Ident {
-				case protocol.SMSpaceMoveHide2:
-					hideAnimated = true
-				case protocol.SMSpaceMoveShow2:
+				case protocol.SMSpaceMoveHide, protocol.SMSpaceMoveHide2, protocol.SMSpaceMoveShow2:
+					t.Fatalf("本人收到多余的传送消息 %+v", msg)
+				case protocol.SMSpaceMoveShow:
+					if !mapChanged || msg.Recog != p.ID || int(msg.Param) != p.CurrX || int(msg.Tag) != p.CurrY || int(msg.Series) != p.Dir {
+						t.Fatalf("本人登场消息未跟在切图后或落点错误：%+v", msg)
+					}
 					showAnimated = true
 				case protocol.SMChangeMap:
 					mapChanged = int(msg.Param) == p.CurrX && int(msg.Tag) == p.CurrY
@@ -650,8 +676,8 @@ func TestTeleportStones(t *testing.T) {
 					if mapChanged != tc.changed || useOK != tc.changed || useFail == tc.changed || notified == tc.changed {
 						t.Fatalf("切图 %t，成功 %t，失败 %t，提示 %t", mapChanged, useOK, useFail, notified)
 					}
-					if hideAnimated != tc.changed || showAnimated != tc.changed {
-						t.Fatalf("传送动画 离场 %t，登场 %t，期望 %t", hideAnimated, showAnimated, tc.changed)
+					if showAnimated != tc.changed {
+						t.Fatalf("登场动画 %t，期望 %t", showAnimated, tc.changed)
 					}
 					if useOK && (msg.Recog != 500 || (msg.Ident == protocol.SMDelItem) != (tc.wantDura == 0) || msg.Param != tc.wantDura) {
 						t.Fatalf("传送石增量错误 %+v", msg)

@@ -109,7 +109,7 @@ func TestCmdTestSpeedMode(t *testing.T) {
 	}
 	// 过期 tick（正常会被拒）在测试模式下豁免。
 	tick := int64(1 << 40)
-	if !p.checkActionSpeed(0, 1000, &tick, server) {
+	if !p.checkActionSpeed(0, 1000, &tick, 0, server) {
 		t.Error("TestSpeedMode should bypass action-speed checks")
 	}
 	if tick != 0 {

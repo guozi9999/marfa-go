@@ -525,7 +525,7 @@ func ConvertServer(inputDir, outputDir string) error {
 			FleeChance:           30,
 		},
 		Magic: MagicSection{
-			FireWallDuration: 8000,
+			FireWallDuration: 50000,
 			HealingPoolCap:   300,
 			TrainThreshold0:  20,
 			TrainThreshold1:  50,

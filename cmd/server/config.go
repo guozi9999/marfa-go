@@ -1414,7 +1414,7 @@ func (c *ServerConfig) GetFireWallDuration() int64 {
 	if c.Magic.FireWallDuration > 0 {
 		return c.Magic.FireWallDuration
 	}
-	return 8000
+	return 50000
 }
 
 func (c *ServerConfig) GetHealingPoolCap() int {

@@ -26,6 +26,7 @@ const (
 	EffReady        MagicEffectType = 12
 	EffThunder2     MagicEffectType = 13
 	EffFlyBug       MagicEffectType = 14
+	EffSpaceMove    MagicEffectType = 15
 )
 
 // MagicEffectParams 每种特效类型的渲染参数，集中原散落在 main.go
@@ -221,6 +222,15 @@ type EffectManager struct {
 
 func NewEffectManager() *EffectManager {
 	return &EffectManager{}
+}
+
+// AddSpaceMove 播放原版传送的 10 帧 Magic.wil 特效。离场使用固定格点，登场跟随角色。
+func (em *EffectManager) AddSpaceMove(base, x, y int, target *Actor) {
+	em.effects = append(em.effects, &MagicEffect{
+		Type: EffSpaceMove, BaseIdx: base, MaxFrame: 10, FrameTime: 30,
+		X: float64(x * engine.TileWidth), Y: float64(y * engine.TileHeight),
+		Target: target, LastTick: time.Now().UnixMilli(),
+	})
 }
 
 // AddExplosion 在目标点播放爆炸动画。effNum 为魔法 EffectNumber，
@@ -541,6 +551,15 @@ func (em *EffectManager) drawEffect(eff *MagicEffect, glState *engine.GLState, r
 	if eff.Hotspot {
 		drawX = float32(eff.X)
 		drawY = float32(eff.Y)
+	}
+	if eff.Type == EffSpaceMove {
+		// Delphi TMapEffect / TCharEffect 以格点为原点，直接叠加 WIL 热点。
+		drawX = float32(eff.X) + float32(img.HotX)
+		drawY = float32(eff.Y) + float32(img.HotY)
+		if actor := eff.Target; actor != nil {
+			drawX = float32(float64(actor.Rx*engine.TileWidth)+actor.ShiftX) + float32(img.HotX)
+			drawY = float32(float64(actor.Ry*engine.TileHeight)+actor.ShiftY) + float32(img.HotY)
+		}
 	}
 
 	switch eff.Type {

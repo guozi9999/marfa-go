@@ -688,12 +688,12 @@ func TestAutoLockMagicTarget(t *testing.T) {
 		t.Fatalf("火球应优先锁定指向的怪物 (%d,%d)，实际 (%d,%d)", selected.CurrX, selected.CurrY, x, y)
 	}
 	x, y = p.autoLockMagicTarget(22, near.CurrX, near.CurrY, selected.ID)
-	if x != selected.CurrX || y != selected.CurrY {
-		t.Fatalf("开启锁定时火墙应以目标为中心，实际 (%d,%d)", x, y)
+	if x != near.CurrX || y != near.CurrY {
+		t.Fatalf("开启锁定时火墙应以原落点为中心，实际 (%d,%d)", x, y)
 	}
 }
 
-// TestMagicLockGroundSpell 验证火墙在锁定时读取目标实时坐标，关闭时使用原落点。
+// TestMagicLockGroundSpell 验证火墙在开关锁定时都使用原落点。
 func TestMagicLockGroundSpell(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -701,7 +701,7 @@ func TestMagicLockGroundSpell(t *testing.T) {
 		x, y int
 	}{
 		{"普通施法", 0, 6, 5},
-		{"锁定施法", spellLockFlag, 8, 6},
+		{"锁定施法", spellLockFlag, 6, 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, server := newTestPlayer()
@@ -1071,5 +1071,50 @@ func TestProjectileDistance(t *testing.T) {
 	p.processPendingMagics(server, last)
 	if far.WAbil.HP != 90 {
 		t.Fatal("远处弹道未命中")
+	}
+}
+
+// TestSpellSpeedFailure 验证施法间隔和动作转换限速均不会误发移动回滚消息。
+func TestSpellSpeedFailure(t *testing.T) {
+	srv, session, conn := startMinimapServer(t)
+	p, _ := newTestPlayer()
+	p.Session = session
+	p.Engine = &UserEngine{Config: &ServerConfig{}}
+	p.envir = newTestEnv(20, 20)
+	p.Job, p.WAbil.MP = 1, 100
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{22: {Job: 1, Spell: 10}}}
+	p.learnMagic(22, 0, '1')
+	for _, transition := range []bool{false, true} {
+		now := time.Now().UnixMilli()
+		p.SpellTick = now
+		if transition {
+			p.SpellTick = 0
+			p.LastActionTick, p.OldIdent = now, protocol.CMWalk
+		}
+		p.HandleSpellFull(SendMessage{Param1: 22, Param2: 5, Param3: 5, SpellRequestTick: now}, srv)
+		if msg := readFrame(t, conn); msg.Ident != protocol.SMMagicFireFail || len(p.combatActions) != 0 || p.WAbil.MP != 100 {
+			t.Fatalf("限速应只拒绝技能，动作转换=%v 消息=%d", transition, msg.Ident)
+		}
+	}
+}
+
+// TestFireWallLifetime 验证火墙持续五十秒，单次伤害不随持续时间降低。
+func TestFireWallLifetime(t *testing.T) {
+	p, server := newTestPlayer()
+	p.envir = newTestEnv(20, 20)
+	p.Engine = &UserEngine{Config: &ServerConfig{}}
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{22: {MagID: 22, Job: 1}}}
+	p.castMageSpell(server, 22, 240, 8, 5, 0, 2)
+	ev := p.envir.Events[0]
+	if ev.Duration != 50000 || ev.Damage != 3 {
+		t.Fatalf("持续时间 %d，单次伤害 %d", ev.Duration, ev.Damage)
+	}
+	p.envir.ProcessMapEvents(server, ev.EndTick-1)
+	if len(p.envir.Events) != 9 {
+		t.Fatal("火墙提前消失")
+	}
+	p.envir.ProcessMapEvents(server, p.envir.Events[8].EndTick+1)
+	if len(p.envir.Events) != 0 {
+		t.Fatal("火墙到期后仍存在")
 	}
 }

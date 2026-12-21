@@ -1025,8 +1025,8 @@ func (s *PlayScene) stepMouseTarget() {
 func (s *PlayScene) tryMoveStep(tx, ty int, run bool) bool {
 	my := s.State.MySelf
 	now := time.Now().UnixMilli()
-	interruptSpell := my.CurrentAction == protocol.SMSpell && my.LastFrameTick != 0 &&
-		now >= my.SpellMoveUntil && my.MsgCount() == 0
+	// 移动可以在施法首帧接续，技能冷却仍由施法入口和服务端控制。
+	interruptSpell := my.CurrentAction == protocol.SMSpell && my.MsgCount() == 0
 	if (!my.IsIdle() && !interruptSpell) || !s.ServerAcceptNextAction() {
 		return false
 	}
@@ -1124,6 +1124,8 @@ func (s *PlayScene) Render(glState *engine.GLState, proj [16]float32) {
 	bottom := float32(cam.Y + float64(cam.ViewH)/cam.Zoom)
 	proj = engine.OrthoProj4(left, right, bottom, top)
 
+	// 场景和头顶标签共用同一帧的绘制顺序。
+	actors := s.State.Actors.SortedByY()
 	// 地图使用原始全亮色彩，角色死亡时才套用灰度效果。
 	if s.deathGray {
 		// Delphi ceGrayScale：世界层画入离屏 FBO 后灰度输出
@@ -1139,19 +1141,19 @@ func (s *PlayScene) Render(glState *engine.GLState, proj [16]float32) {
 			s.gray.bind()
 			gl.ClearColor(0, 0, 0, 1)
 			gl.Clear(gl.COLOR_BUFFER_BIT)
-			s.renderWorld(proj)
+			s.renderWorld(proj, actors)
 			s.gray.unbind()
 			s.gl.SetViewport(0, 0, fbW, fbH)
 			s.gray.draw(engine.OrthoProj(ScreenWidth, ScreenHeight))
 		} else {
-			s.renderWorld(proj)
+			s.renderWorld(proj, actors)
 		}
 	} else {
-		s.renderWorld(proj)
+		s.renderWorld(proj, actors)
 	}
 
 	// 头顶标签使用世界投影，在世界层之后、界面之前绘制。
-	s.drawActorLabels(proj)
+	s.drawActorLabels(proj, actors)
 
 	// UI 层使用完整窗口逻辑视口。
 	s.gl.SetViewport(0, 0, fbW, fbH)
@@ -1169,7 +1171,7 @@ func (s *PlayScene) Render(glState *engine.GLState, proj [16]float32) {
 
 // renderWorld 渲染世界层（地图三层 + 角色 + 特效 + 物品闪光 + 飘字），
 // 供 Render 直绘或灰度 FBO 两用。UI 不在此列。
-func (s *PlayScene) renderWorld(proj [16]float32) {
+func (s *PlayScene) renderWorld(proj [16]float32, actors []*Actor) {
 	m := s.mapData
 	cam := s.cam
 	view := mapViewport{
@@ -1246,7 +1248,7 @@ func (s *PlayScene) renderWorld(proj [16]float32) {
 		}
 	}
 
-	s.renderFrontWithActors(fStartX, fStartY, fEndX, fEndY, view, proj)
+	s.renderFrontWithActors(fStartX, fStartY, fEndX, fEndY, view, proj, actors)
 	// 晚层特效（爆炸类，Delphi m_EffectList.DrawEff，PlayScn.pas:1328-1335）。
 	s.effects.Render(s.gl, s.resources, proj)
 
@@ -1260,7 +1262,7 @@ func (s *PlayScene) renderWorld(proj [16]float32) {
 	}
 }
 
-func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, view mapViewport, proj [16]float32) {
+func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, view mapViewport, proj [16]float32, actors []*Actor) {
 	// 阶段 A：先绘制 48×32 地面层前景物件——它们始终在所有角色后面
 	// （PlayScn.pas:1064-1108）。
 	startX, startY, endX, endY := s.cam.ViewportTiles(0, 0)
@@ -1277,7 +1279,6 @@ func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, vi
 
 	// 阶段 B：逐行 Y 排序——大型/混合前景物件、地图事件、
 	// 地面物品和角色按行交错绘制（PlayScn.pas:1124-1249）。
-	actors := s.State.Actors.SortedByY()
 	groundItems := s.sortedGroundItems()
 	actorIdx := 0
 
@@ -1485,17 +1486,13 @@ func nameColorRGB(color int) (float32, float32, float32) {
 }
 
 // drawActorLabels 在地图和光照之上绘制角色名称、血量和聊天气泡。
-func (s *PlayScene) drawActorLabels(proj [16]float32) {
+func (s *PlayScene) drawActorLabels(proj [16]float32, actors []*Actor) {
 	lineHeight := float32(14)
 	if s.text != nil {
 		lineHeight = float32(max(14, s.text.LineHeight()))
 	}
-	for _, a := range s.State.Actors.SortedByY() {
+	for _, a := range actors {
 		if s.hideMonsterCorpse(a) {
-			continue
-		}
-		scale := a.ScrollHideScale()
-		if scale <= 0 {
 			continue
 		}
 		worldX := float32(float64(a.Rx*engine.TileWidth) + a.ShiftX)
@@ -1518,7 +1515,7 @@ func (s *PlayScene) drawActorLabels(proj [16]float32) {
 			}
 			standImage := a.bodyImageAtFrame(s.resources, standFrame)
 			if standImage != nil && standImage.Height > 0 {
-				_, top, _, height := a.spriteBounds(float64(standImage.HotX), float64(standImage.HotY), float64(standImage.Width), float64(standImage.Height), 1)
+				_, top, _, height := a.spriteBounds(float64(standImage.HotX), float64(standImage.HotY), float64(standImage.Width), float64(standImage.Height))
 				y = min(y, worldY+float32(top)-4)
 				nameY = worldY + float32(top+height/2)
 			}
@@ -1672,11 +1669,7 @@ func (s *PlayScene) drawFrontLarge(info *mapformat.CellInfo, x, y int, view mapV
 	if !isBlend && tex.width == 48 && tex.height == 32 {
 		return
 	}
-	wy := bottom - float32(tex.height)
-	if isBlend {
-		wx += float32(tex.hotX) - 2
-		wy = float32(y*engine.TileHeight) + float32(tex.hotY) - 68
-	}
+	wx, wy := largeFrontPosition(wx, float32(y*engine.TileHeight), tex, isBlend)
 	if !view.intersects(wx, wy, tex) {
 		return
 	}
@@ -1688,6 +1681,14 @@ func (s *PlayScene) drawFrontLarge(info *mapformat.CellInfo, x, y int, view mapV
 	if isBlend {
 		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 	}
+}
+
+// largeFrontPosition 统一地图预加载和绘制的大型前景图像坐标。
+func largeFrontPosition(wx, wy float32, tex mapTexture, blend bool) (float32, float32) {
+	if blend {
+		return wx + float32(tex.hotX) - 2, wy + float32(tex.hotY) - 68
+	}
+	return wx, wy + engine.TileHeight - float32(tex.height)
 }
 
 func (s *PlayScene) getObjectsLoader(area int) *wil.File {
@@ -1882,29 +1883,45 @@ func (s *PlayScene) OnKey(key int, action int) {
 	if action == 0 || (key == combatAssistKey && action != 1) {
 		return
 	}
-	// 大地图放行腰带快捷键，沿用普通场景的按键和物品使用规则。
-	beltKey := key >= '1' && key <= '6'
-	if s.showWorldMap && !beltKey {
-		if action == 1 && (key == keyEscape || key == keyTab) {
-			s.showWorldMap = false
+	// Esc 先取消模态操作，再一次关闭大地图和所有游戏面板。
+	if key == keyEscape {
+		if action != 1 {
+			return
 		}
-		return
-	}
-	// UI（模态框 / 聚焦的编辑控件）优先接收按键。
-	if s.ui.RouteKeyDown(key) {
-		return
-	}
-	if key == keyEscape { // Esc
-		// Delphi 中 Esc 仅两处有效：EdChat 内取消聊天
-		// (PlayScn.pas:435-439) 与模态框 (FState:2152-2157,
-		// 已由 RouteKeyDown 处理)。聊天优先于手持物品。
+		st := s.State
+		opened := s.ui.Modal != nil || s.showWorldMap || s.showInspect || st.ShowBag || st.ShowEquip ||
+			st.ShowGroupDlg || st.ShowPlusAbil || st.ShowFriend || st.ShowNpcDialog || st.ShowGuild || st.ShowShop || st.InDeal
+		if modal := s.ui.Modal; modal != nil {
+			s.ui.RouteKeyDown(key)
+			if s.ui.Modal == modal {
+				s.ui.CloseModal(modal)
+			}
+		}
+		s.showWorldMap, s.showInspect = false, false
+		st.ShowBag, st.ShowEquip, st.ShowGroupDlg, st.ShowPlusAbil = false, false, false, false
+		st.ShowFriend, st.ShowNpcDialog, st.ShowGuild, st.ShowShop = false, false, false, false
+		if st.InDeal {
+			s.cancelDeal()
+		}
+		if opened {
+			s.ui.ReleaseFocus()
+			s.ui.ReleaseCapture()
+			for _, win := range s.ui.Root.Children {
+				if win.Kind == KindWindow && win != s.hudBottom {
+					win.Hide()
+				}
+			}
+		}
 		if s.chatMode {
 			s.chatInput = ""
 			s.chatMode = false
-			return
+			opened = true
 		}
 		if s.itemMove.Moving { // Go 扩展：Esc 取消手持物品
 			s.itemMove.Cancel(s.State)
+			return
+		}
+		if opened {
 			return
 		}
 		s.spellTarget = nil
@@ -1921,6 +1938,18 @@ func (s *PlayScene) OnKey(key int, action int) {
 		return
 	}
 
+	// 大地图放行腰带快捷键，沿用普通场景的按键和物品使用规则。
+	beltKey := key >= '1' && key <= '6'
+	if s.showWorldMap && !beltKey {
+		if action == 1 && key == keyTab {
+			s.showWorldMap = false
+		}
+		return
+	}
+	// UI（模态框 / 聚焦的编辑控件）优先接收按键。
+	if s.ui.RouteKeyDown(key) {
+		return
+	}
 	// 聊天退格: 接受 press+repeat (按住连删, 对齐 Delphi TEdit 手感)。
 	// 其余热键必须仅 press 响应, 留在下面的 action==1 门后。
 	if key == keyBackspace {
@@ -2120,6 +2149,12 @@ func (s *PlayScene) OnKey(key int, action int) {
 					if s.sendSpell != nil && s.cam != nil {
 						wx, wy := s.cam.ScreenToWorld(s.mouseX, s.mouseY)
 						tx, ty := s.cam.WorldToTile(wx, wy)
+						// 火墙只取鼠标所在格，保留其他技能已锁定的目标。
+						if magID == 22 {
+							s.sendSpell(magID, tx, ty, 0)
+							s.lastSpellTick = now
+							return
+						}
 						var target *Actor
 						if s.mouseY < MapSurfaceH && !s.ui.blocksWorldClick(int(s.mouseX), int(s.mouseY)) {
 							if a := s.findTargetActor(wx, wy, true); a != nil && !a.Burrowed {
@@ -2132,7 +2167,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 						if s.assistOptions.MagicLock {
 							if target == nil {
 								for _, a := range []*Actor{s.spellTarget, s.targetCret} {
-									if a != nil && !a.Death && !a.Burrowed && a.ScrollHideScale() > 0 &&
+									if a != nil && !a.Death && !a.Burrowed &&
 										s.State.Actors.Get(a.RecogID) == a {
 										target = a
 										break
@@ -2611,20 +2646,16 @@ func (s *PlayScene) findTargetActor(wx, wy float64, liveOnly bool) *Actor {
 // actorPixelHit 像素级命中（Delphi CheckSelect，Actor.pas:1947-1961）：
 // 目标像素及其上下左右 4 邻域均非透明才算命中，缩放边界与绘制共用。
 func (s *PlayScene) actorPixelHit(a *Actor, wx, wy float64) bool {
-	scale := float64(a.ScrollHideScale())
-	if scale <= 0 {
-		return false
-	}
 	img := a.GetBodyImage(s.resources)
 	if img == nil || img.RGBA == nil {
 		return false
 	}
 	worldX := float64(a.Rx*engine.TileWidth) + a.ShiftX
 	worldY := float64(a.Ry*engine.TileHeight) + a.ShiftY
-	left, top, _, _ := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height), scale)
+	left, top, _, _ := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height))
 	spriteScale := a.spriteScale()
 	px := int(math.Floor((wx - worldX - left) / spriteScale))
-	py := int(math.Floor((wy - worldY - top) / (spriteScale * scale)))
+	py := int(math.Floor((wy - worldY - top) / spriteScale))
 	opaque := func(x, y int) bool {
 		if x < 0 || x >= img.Width || y < 0 || y >= img.Height {
 			return false
@@ -2639,10 +2670,6 @@ func (s *PlayScene) actorPixelHit(a *Actor, wx, wy float64) bool {
 // actorHitTest 判断世界坐标 (wx, wy) 是否落在 Actor 精灵的包围盒内。
 // 包围盒由当前帧 body 图的宽高与热点推算，大精灵按 Delphi 规则裁去透明边距。
 func (s *PlayScene) actorHitTest(a *Actor, wx, wy float64) bool {
-	scale := float64(a.ScrollHideScale())
-	if scale <= 0 {
-		return false
-	}
 	worldX := float64(a.Rx*engine.TileWidth) + a.ShiftX
 	worldY := float64(a.Ry*engine.TileHeight) + a.ShiftY
 
@@ -2658,7 +2685,7 @@ func (s *PlayScene) actorHitTest(a *Actor, wx, wy float64) bool {
 		hotX, hotY = -engine.TileWidth/2, -70
 	}
 
-	left, top, w, h := a.spriteBounds(hotX, hotY, w, h, scale)
+	left, top, w, h := a.spriteBounds(hotX, hotY, w, h)
 	left += worldX
 	top += worldY
 	right := left + w

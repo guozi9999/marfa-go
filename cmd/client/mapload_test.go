@@ -67,8 +67,8 @@ func TestPumpKeepsOpenDoorOnSameMap(t *testing.T) {
 	}
 }
 
-// 自身传送先播放收缩动画，延迟切图后在落点播放展开动画。
-func TestPumpPlaysTeleportHideBeforeMapChange(t *testing.T) {
+// 自身随机传送立即更新落点，登场特效绑定切图后创建的角色。
+func TestPumpPlaysTeleportArrivalAfterMapChange(t *testing.T) {
 	state := NewGameState()
 	state.MapName = "same"
 	oldActor := NewActor(7, 1, 1, 0)
@@ -76,19 +76,45 @@ func TestPumpPlaysTeleportHideBeforeMapChange(t *testing.T) {
 	state.Actors.Add(oldActor)
 	m := &mapformat.MapData{Width: 2, Height: 1, CellInfos: make([]mapformat.CellInfo, 2)}
 	h := &NetHandler{playScene: &PlayScene{State: state, mapData: m}}
-	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMSpaceMoveHide2, 7, 0, 0, 0)})
+	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMSpaceMoveHide, 7, 0, 0, 0)})
 	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMClearObjects, 0, 0, 0, 0)})
 	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMChangeMap, 7, 1, 0, 0), body: "same"})
-	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMSpaceMoveShow2, 7, 0, 0, 0)})
-	h.Pump()
-	if oldActor.ScrollHideState != 1 || state.MySelf != oldActor || state.MySelf.CurrX != 1 {
-		t.Fatal("收缩动画期间不应提前应用切图")
-	}
-	h.teleportHoldUntil = time.Now().UnixMilli() - 1
+	h.enqueue(netEvent{msg: protocol.MakeDefaultMsg(protocol.SMSpaceMoveShow, 7, 1, 0, 2)})
 	h.Pump()
 	actor := state.MySelf
-	if actor == oldActor || actor == nil || actor.CurrX != 1 || actor.CurrY != 0 || actor.ScrollHideState != 3 {
-		t.Fatalf("收缩结束后未切图或未播放展开动画：%+v", actor)
+	if actor == oldActor || actor == nil || actor.CurrX != 1 || actor.CurrY != 0 {
+		t.Fatal("自身传送应直接更新至落点")
+	}
+	effects := h.playScene.effects
+	if len(effects.effects) != 1 {
+		t.Fatalf("自身传送特效数 = %d，期望 1", len(effects.effects))
+	}
+	effect := effects.effects[0]
+	if effect.Target != actor || effect.BaseIdx != 260 || effect.MaxFrame != 10 || effect.FrameTime != 30 {
+		t.Fatalf("登场特效没有按原版绑定落点角色或设置帧参数：%+v", effect)
+	}
+}
+
+// 旁观者的离场特效保留在旧坐标，登场消息可在新坐标创建角色。
+func TestTeleportEffectsForObserver(t *testing.T) {
+	state := NewGameState()
+	state.Actors.Add(NewActor(7, 2, 3, 0))
+	effects := NewEffectManager()
+	h := &NetHandler{playScene: &PlayScene{State: state, effects: effects}}
+	h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMSpaceMoveHide2, 7, 0, 0, 0), "", "")
+	h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMDisappear, 7, 0, 0, 0), "", "")
+	h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMSpaceMoveShow2, 7, 4, 5, 2), "", "")
+	actor := state.Actors.Get(7)
+	if actor == nil || actor.CurrX != 4 || actor.CurrY != 5 || actor.Dir != 2 {
+		t.Fatal("旁观者未收到正确的登场角色")
+	}
+	if len(effects.effects) != 2 {
+		t.Fatalf("旁观者特效数 = %d，期望 2", len(effects.effects))
+	}
+	hide, show := effects.effects[0], effects.effects[1]
+	if hide.BaseIdx != 1590 || hide.Target != nil || hide.X != 2*engine.TileWidth || hide.Y != 3*engine.TileHeight ||
+		show.BaseIdx != 1600 || show.Target != actor {
+		t.Fatalf("旁观者离场或登场特效错误：%+v %+v", hide, show)
 	}
 }
 

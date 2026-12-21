@@ -31,7 +31,7 @@ func (e *Environment) ProcessMapEvents(server *netserver.TCPServer, now int64) {
 		}
 		switch ev.Type {
 		case protocol.ETFire:
-			// 火墙每 100ms 结算一次（perTick 按 Duration/100 折算），
+			// 火墙每 100ms 结算一次，
 			// 主循环 tickInterval=10ms 时不能每个 tick 都扣血。
 			if ev.Damage > 0 && now >= ev.NextDamageTick {
 				ev.NextDamageTick = now + 100

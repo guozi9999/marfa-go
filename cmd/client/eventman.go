@@ -11,7 +11,7 @@ import (
 
 // fireBurnBase 对应 Delphi clEvent.pas 的 ET_FIRE（非 CUSTOMLIB）：火焰动画
 // 在 Magic.wil（g_WMagicImages）中从 FIREBURNBASE 起共 6 帧，
-// 以 (frame/2) mod 6 循环，叠加混合绘制。
+// 相邻格错开循环，避免整片火墙同步起伏。
 const fireBurnBase = 1630
 
 // holyCurtainBase 是 Magic.wil 中困魔咒圣幕的首帧。
@@ -41,6 +41,10 @@ func (em *EventManager) AddEvent(e *MapEvent) {
 			return
 		}
 	}
+	if e.EType == protocol.ETFire {
+		e.FrameTime = 70
+		e.Frame = (2*e.X + 3*e.Y) % 6
+	}
 	e.LastTick = time.Now().UnixMilli()
 	em.events = append(em.events, e)
 }
@@ -61,8 +65,9 @@ func (em *EventManager) Clear() {
 func (em *EventManager) Update(now int64) {
 	for _, ev := range em.events {
 		if ev.FrameTime > 0 && now-ev.LastTick >= ev.FrameTime {
-			ev.LastTick = now
-			ev.Frame++
+			steps := (now - ev.LastTick) / ev.FrameTime
+			ev.LastTick += steps * ev.FrameTime
+			ev.Frame += int(steps)
 		}
 	}
 }
@@ -106,7 +111,7 @@ func (em *EventManager) renderEvent(glState *engine.GLState, resources *engine.R
 	idx := -1
 	switch ev.EType {
 	case protocol.ETFire:
-		idx = fireBurnBase + (ev.Frame/2)%6
+		idx = fireBurnBase + ev.Frame%6
 	case protocol.ETHolyCurtain:
 		idx = holyCurtainBase + ev.Frame%10
 	}
@@ -118,7 +123,15 @@ func (em *EventManager) renderEvent(glState *engine.GLState, resources *engine.R
 					w := float32(img.Width)
 					h := float32(img.Height)
 					gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-					glState.DrawQuad(tex, px-w/2, py-h/2, w, h, proj)
+					if ev.EType == protocol.ETFire {
+						// 以格心为缩放基准，保留各帧热点，避免裁剪高度变化带动火焰根部跳动。
+						const heightScale = 0.65
+						x := px - engine.TileWidth/2 + float32(img.HotX)
+						y := py + (float32(img.HotY)-engine.TileHeight/2)*heightScale
+						glState.DrawQuadTint(tex, x, y, w, h*heightScale, 1, 1, 1, 0.72, proj)
+					} else {
+						glState.DrawQuad(tex, px-w/2, py-h/2, w, h, proj)
+					}
 					gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 					return
 				}

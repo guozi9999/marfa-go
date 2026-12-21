@@ -101,13 +101,9 @@ func (s *PlayScene) buildDealPanels() {
 	closeBtn.OnDirectPaint = s.paintMerchantClose
 	// 关闭与确认共用节流门控 (FState:5667-5673)。
 	closeBtn.OnClick = func(c *UIControl, x, y int) {
-		if s.dealThrottled() {
-			return
+		if !s.dealThrottled() {
+			s.cancelDeal()
 		}
-		if s.sendDealCancel != nil {
-			s.sendDealCancel()
-		}
-		s.State.InDeal = false
 	}
 	own.AddChild(closeBtn)
 }
@@ -295,4 +291,12 @@ func (s *PlayScene) resetDeal() {
 	st.DealGold = 0
 	st.DealRemoteGold = 0
 	st.DealEnd = false
+}
+
+// cancelDeal 让关闭按钮和 Esc 共用交易取消逻辑。
+func (s *PlayScene) cancelDeal() {
+	if s.sendDealCancel != nil {
+		s.sendDealCancel()
+	}
+	s.State.InDeal = false
 }

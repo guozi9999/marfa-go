@@ -135,6 +135,11 @@ func TestWorldExpansion(t *testing.T) {
 	if err := json.Unmarshal(worldexpansion.Config, &config); err != nil {
 		t.Fatal(err)
 	}
+	for _, route := range maps.routes {
+		if strings.HasPrefix(strings.ToLower(route.DstMap), "d5x_trial") {
+			t.Errorf("试炼地图只能通过传送员进入，发现坐标入口 %+v", route)
+		}
+	}
 	for _, route := range config.Routes {
 		source, target := maps.FindMap(route.SrcMap), maps.FindMap(route.DstMap)
 		if source == nil || target == nil || !source.CanWalkEx(route.SrcX, route.SrcY, true) ||

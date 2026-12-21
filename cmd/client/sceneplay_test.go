@@ -41,7 +41,7 @@ func TestSpellHotkeyUsesLockedMonster(t *testing.T) {
 // TestMonsterSpriteAndHitScale 验证怪物放大后的边界和点击范围，以及城墙的原尺寸。
 func TestMonsterSpriteAndHitScale(t *testing.T) {
 	monster := &Actor{Type: ActorMonster, Race: 19}
-	left, top, w, h := monster.spriteBounds(-20, -60, 40, 60, 1)
+	left, top, w, h := monster.spriteBounds(-20, -60, 40, 60)
 	if left != -24 || top != -72 || w != 48 || h != 72 {
 		t.Fatalf("怪物精灵边界 = (%v,%v,%v,%v)", left, top, w, h)
 	}
@@ -203,24 +203,31 @@ func TestChaseFollowsCurrentTarget(t *testing.T) {
 	}
 }
 
-// TestMoveAfterSpell 验证施法停顿为 10 毫秒，结束后可以打断动画移动。
+// TestMoveAfterSpell 验证两步之间收到施法确认时，当帧即可继续走跑。
 func TestMoveAfterSpell(t *testing.T) {
-	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
-	s.mapData = &mapformat.MapData{Width: 12, Height: 12, CellInfos: make([]mapformat.CellInfo, 144)}
-	my := NewActor(1, 4, 4, 2)
-	my.IsSelf = true
-	s.State.MySelf = my
-	var moves int
-	s.sendMove = func(ident, dir int) { moves++ }
-	my.ReadyAction(ActorMsg{Ident: protocol.SMSpell, X: 4, Y: 4, Dir: 2})
-	start := time.Now().Add(time.Second).UnixMilli()
-	my.Run(start)
-	if my.SpellMoveUntil != start+10 || s.tryMoveStep(5, 4, false) || moves != 0 {
-		t.Fatal("施法开始后应停顿 10 毫秒")
-	}
-	my.SpellMoveUntil = time.Now().UnixMilli()
-	if !s.tryMoveStep(5, 4, false) || moves != 1 || my.CurrentAction != 0 {
-		t.Fatal("停顿结束后应立即允许走路，即使施法动画还未播完")
+	for _, run := range []bool{false, true} {
+		s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+		s.mapData = &mapformat.MapData{Width: 12, Height: 12, CellInfos: make([]mapformat.CellInfo, 144)}
+		my := NewActor(1, 4, 4, 2)
+		my.IsSelf = true
+		s.State.MySelf = my
+		var sent int
+		s.sendMove = func(ident, dir int) { sent = ident }
+		my.SendMsg(protocol.SMSpell, 3, 4, 0, 0, 0)
+		if my.CurrentAction != protocol.SMSpell || my.CurrX != 4 {
+			t.Fatal("空闲施法应立即开始并保持位置")
+		}
+		want := protocol.CMWalk
+		if run {
+			want = protocol.CMRun
+		}
+		if !s.tryMoveStep(8, 4, run) || sent != want || my.spellEffectTick == 0 {
+			t.Fatalf("施法首帧未接续移动，期望 %d，实际 %d", want, sent)
+		}
+		my.ProcMsg()
+		if my.CurrentAction == protocol.SMSpell || my.MsgCount() != 0 {
+			t.Fatal("移动后仍有施法动作积压")
+		}
 	}
 }
 
@@ -624,5 +631,77 @@ func TestSameMapTeleportKeepsMapState(t *testing.T) {
 	}
 	if s.effects == oldEffects || len(s.groundItems) != 0 || len(s.floatingTexts) != 0 || s.focusActor != nil {
 		t.Fatal("同图传送后旧视野仍有残留")
+	}
+}
+
+// TestEscapeClosesWindows 验证一次 Esc 关闭叠加窗口，保留底栏且不会确认操作。
+func TestEscapeClosesWindows(t *testing.T) {
+	ui := NewUIManager(nil, nil, nil)
+	st := NewGameState()
+	s := &PlayScene{State: st, ui: ui, showWorldMap: true, showInspect: true}
+	s.hudBottom = NewUIControl("底栏", KindWindow)
+	bag := NewUIControl("背包", KindWindow)
+	for _, c := range []*UIControl{s.hudBottom, bag} {
+		ui.Root.AddChild(c)
+		c.Visible = true
+	}
+	st.ShowBag, st.ShowEquip, st.ShowNpcDialog, st.ShowShop, st.InDeal = true, true, true, true, true
+	cancels := 0
+	s.sendDealCancel = func() { cancels++ }
+	ui.Capture = bag
+	modal := NewUIControl("确认", KindWindow)
+	result := MrNone
+	d := &DialogBox{scene: s, win: modal, buttons: []ModalResult{MrYes, MrNo}, onResult: func(m ModalResult, _ string) { result = m }}
+	modal.OnKeyDown = func(_ *UIControl, key int) { d.handleKey(key) }
+	ui.ShowModal(modal)
+	ui.SetFocus(modal)
+	s.OnKey(keyEscape, 1)
+	if st.ShowBag || st.ShowEquip || st.ShowNpcDialog || st.ShowShop || st.InDeal || s.showWorldMap || s.showInspect || bag.Visible || !s.hudBottom.Visible {
+		t.Fatal("关闭面板后应保留底栏")
+	}
+	if ui.Modal != nil || ui.Capture != nil || ui.Focused != nil || result != MrNo || cancels != 1 {
+		t.Fatal("应拒绝确认、取消交易并释放输入")
+	}
+}
+
+// TestSpellWhileMoving 验证施法回包不阻塞移动，也不会把人物拉回施法前的位置。
+func TestSpellWhileMoving(t *testing.T) {
+	for _, move := range []int{protocol.CMWalk, protocol.CMRun, protocol.CMHorseRun} {
+		a := NewActor(1, 4, 4, 2)
+		a.IsSelf = true
+		a.Type = ActorHuman
+		a.UpdateMsg(move, 5, 4, 2, 0, 0, 1000)
+		a.SendMsg(protocol.SMSpell, 4, 4, 0, 0, 0)
+		a.ProcMsg()
+		a.SendMsg(protocol.SMSpell, 4, 4, 0, 0, 0)
+		if a.spellEffectTick == 0 || a.MsgCount() != 0 || a.Dir != 2 || !a.movePlayer(2000) || !a.IsIdle() {
+			t.Fatalf("移动 %d 被施法打断或阻塞", move)
+		}
+		a.SendMsg(protocol.SMSpell, 4, 4, 0, 0, 0)
+		a.ProcMsg()
+		if a.CurrentAction != protocol.SMSpell || a.CurrX != 5 || a.Rx != 5 {
+			t.Fatalf("移动 %d 结束后迟到的施法消息改变了位置", move)
+		}
+	}
+}
+
+// TestFireWallFrames 验证相邻火焰错帧播放，延迟更新时保留未满一帧的时间。
+func TestFireWallFrames(t *testing.T) {
+	events := NewEventManager()
+	a := &MapEvent{ServerID: 1, EType: protocol.ETFire, X: 4, Y: 4}
+	b := &MapEvent{ServerID: 2, EType: protocol.ETFire, X: 5, Y: 4}
+	events.AddEvent(a)
+	events.AddEvent(b)
+	if a.Frame == b.Frame {
+		t.Fatal("相邻火焰不应同步播放")
+	}
+	start, frame := a.LastTick, a.Frame
+	events.Update(start + 205)
+	if a.Frame != frame+2 || a.LastTick != start+140 {
+		t.Fatal("火墙帧时间未正确累计")
+	}
+	events.Update(start + 420)
+	if a.Frame%6 != frame {
+		t.Fatal("六帧后应回到原帧")
 	}
 }

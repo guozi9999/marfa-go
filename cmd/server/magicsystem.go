@@ -305,7 +305,7 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		p.sendMagicFail(server)
 		return
 	}
-	if !p.checkActionSpeed(requestTick, spellInterval, &spellTick, server) ||
+	if !p.checkActionSpeed(requestTick, spellInterval, &spellTick, protocol.CMSpell, server) ||
 		!p.checkActionTransition(requestTick, protocol.CMSpell, dir, server) {
 		return
 	}
@@ -419,6 +419,10 @@ func (p *PlayObject) liveSpellTarget(id int32) *BaseObject {
 
 // autoLockMagicTarget 用目标实时位置瞄准，没有选中对象时为攻击技能寻找附近怪物。
 func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int, int) {
+	// 火墙只能按地面坐标铺设，旧客户端传来的锁定目标也不参与选点。
+	if magID == 22 {
+		return tx, ty
+	}
 	target := p.liveSpellTarget(targetID)
 	switch magID {
 	case 14, 15, 19, 29:
@@ -774,7 +778,9 @@ func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx
 		}
 	case 22:
 		fireDuration := p.Engine.Config.GetFireWallDuration()
-		perTick := max(power/int(fireDuration/100), 1)
+		// 沿用原先 8 秒、每 100 毫秒一次的伤害基准，延长持续时间不稀释每跳伤害。
+		const baseTicks = 8000 / 100
+		perTick := max(power/baseTicks, 1)
 		for dy := -1; dy <= 1; dy++ {
 			for dx := -1; dx <= 1; dx++ {
 				x, y := tx+dx, ty+dy

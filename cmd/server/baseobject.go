@@ -17,6 +17,8 @@ const (
 	RM_HORSERUN           = 10004
 	RM_TURN               = 10005
 	RM_DISAPPEAR          = 10006
+	RM_SPACEMOVE_FIRE     = 8062 // 原版传送离场通知。
+	RM_SPACEMOVE_SHOW     = 8100 // 原版传送登场通知。
 	RM_STRUCK             = 10007
 	RM_DEATH              = 10008
 	RM_SKELETON           = 10009

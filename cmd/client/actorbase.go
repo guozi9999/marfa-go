@@ -100,7 +100,7 @@ type Actor struct {
 
 	UseMagic        bool
 	SpellFrame      int
-	SpellMoveUntil  int64 // 本地施法动作开始后允许移动的时间。
+	spellEffectTick int64 // 自身施法特效独立计时，移动时继续播放。
 	moveSpeed       int64 // 本地移动速度百分比。
 	attackSpeed     int64 // 本地挥刀速度百分比。
 	CurEffFrame     int
@@ -143,9 +143,6 @@ type Actor struct {
 	WeaponEffect      int   // weapon glow effect number (0=none)
 	WeaponEffectUntil int64 // 武器特效到期时间（Delphi 破碎特效 5帧×120ms，Actor.pas:3557-3563）
 	EffectNumber      int   // spell effect WIL index for casting animation
-	ScrollHideState   int   // 0=normal, 1=hiding, 2=hidden, 3=showing
-	ScrollHideFrame   int   // teleport animation frame (0-10)
-	ScrollHideTick    int64 // animation start time (ms)
 	Highlighted       bool  // targeted actor highlight
 	RushBounce        bool  // RushKung bounce-back animation flag
 	RushBounceDir     int   // bounce direction
@@ -198,14 +195,22 @@ func NewActor(recogID int32, x, y, dir int) *Actor {
 }
 
 func (a *Actor) SendMsg(ident, x, y, dir, feature, state int) {
+	// 自身移动和施法可以同时发生。施法回包中的旧坐标不参与位置校正。
+	if ident == protocol.SMSpell && a.IsSelf {
+		a.spellEffectTick = time.Now().UnixMilli()
+		// 空闲时直接开始施法，避免消息排队占用下一次移动输入。
+		if a.IsIdle() {
+			a.ReadyAction(ActorMsg{Ident: ident, X: a.CurrX, Y: a.CurrY, Dir: dir})
+		} else if a.MagicSerial > 0 {
+			gSound.PlaySound(10000 + a.MagicSerial*10)
+		}
+		return
+	}
 	a.msgMu.Lock()
 	// 快速连放只合并相邻的施法动作，保留移动、死亡等消息的顺序。
 	if ident == protocol.SMSpell {
 		if n := len(a.MsgList); n > 0 && a.MsgList[n-1].Ident == ident {
 			a.MsgList = a.MsgList[:n-1]
-		} else if n == 0 && a.IsSelf && a.CurrentAction == ident {
-			a.msgMu.Unlock()
-			return
 		}
 	}
 	a.sendMsgLocked(ident, x, y, dir, feature, state)
@@ -961,9 +966,6 @@ func (a *Actor) Run(now int64) {
 		// Actor.pas:3416）。否则同一次 Update 中 Run 会立即跳帧。
 		if a.LastFrameTick == 0 {
 			a.LastFrameTick = now
-			if a.IsSelf && a.CurrentAction == protocol.SMSpell {
-				a.SpellMoveUntil = now + protocol.SpellIntervalMillis
-			}
 			return
 		}
 		ft := a.FrameTime
@@ -1411,22 +1413,18 @@ func (a *Actor) spriteScale() float64 {
 	return 1
 }
 
-// spriteBounds 计算相对地图格锚点的精灵边界，传送动画从底边纵向收缩。
-func (a *Actor) spriteBounds(hotX, hotY, width, height, scrollScale float64) (left, top, w, h float64) {
+// spriteBounds 计算相对地图格锚点的精灵边界。
+func (a *Actor) spriteBounds(hotX, hotY, width, height float64) (left, top, w, h float64) {
 	scale := a.spriteScale()
 	left = hotX * scale
 	w = width * scale
 	h = height * scale
-	top = hotY*scale + h*(1-scrollScale)
-	return left, top, w, h * scrollScale
+	top = hotY * scale
+	return left, top, w, h
 }
 
 // drawBody 绘制怪物或 NPC 的身体和随动作叠加的特效。
 func (a *Actor) drawBody(glState *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, proj [16]float32) {
-	scale := a.ScrollHideScale()
-	if scale <= 0 {
-		return
-	}
 	img := a.GetBodyImage(resources)
 	if img == nil || img.RGBA == nil {
 		return
@@ -1440,7 +1438,7 @@ func (a *Actor) drawBody(glState *engine.GLState, resources *engine.ResourceMana
 	if tex == 0 {
 		return
 	}
-	left, top, width, height := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height), float64(scale))
+	left, top, width, height := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height))
 	drawX, drawY := screenX+float32(left), screenY+float32(top)
 	w, h := float32(width), float32(height)
 
@@ -1580,14 +1578,6 @@ func (a *Actor) wingBehind() bool {
 }
 
 func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, proj [16]float32) {
-	if a.ScrollHideState == 1 || a.ScrollHideState == 3 {
-		a.updateScrollHide()
-	}
-	scrollScale := a.ScrollHideScale()
-	if scrollScale <= 0 {
-		return
-	}
-
 	wpord := getWordOrder(a.Sex, a.CurrentFrame)
 
 	blend := a.State&0x00800000 != 0
@@ -1600,11 +1590,11 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 	alpha := stateAlpha(a.State)
 
 	if a.Effect > 0 && a.wingBehind() && (!a.IsSelf || a.RedrawPass) {
-		a.drawWingLayer(glState, resources, screenX, screenY, tintR, tintG, tintB, useTint, alpha, scrollScale, proj)
+		a.drawWingLayer(glState, resources, screenX, screenY, tintR, tintG, tintB, useTint, alpha, proj)
 	}
 
 	if wpord == 0 && a.Weapon >= 2 {
-		a.drawWeaponLayer(glState, resources, screenX, screenY, tintR, tintG, tintB, useTint, alpha, scrollScale, proj)
+		a.drawWeaponLayer(glState, resources, screenX, screenY, tintR, tintG, tintB, useTint, alpha, proj)
 	}
 
 	bodyIdx := HumanFrame*a.Dress + a.CurrentFrame
@@ -1624,7 +1614,6 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 				h := float32(img.Height)
 				bx := screenX + float32(img.HotX)
 				by := screenY + float32(img.HotY)
-				by, h = applyScale(by, h, scrollScale)
 				if debugRenderFrame <= 2 {
 					transparent, opaqueBlack, opaqueOther := 0, 0, 0
 					for yy := 0; yy < img.Height; yy++ {
@@ -1672,7 +1661,6 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 					h := float32(img.Height)
 					hx := screenX + float32(img.HotX)
 					hy := screenY + float32(img.HotY)
-					hy, h = applyScale(hy, h, scrollScale)
 					drawTintedQuad(glState, tex, hx, hy, w, h, tintR, tintG, tintB, useTint, alpha, proj)
 				}
 			}
@@ -1680,11 +1668,11 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 	}
 
 	if wpord == 1 && a.Weapon >= 2 {
-		a.drawWeaponLayer(glState, resources, screenX, screenY, tintR, tintG, tintB, useTint, alpha, scrollScale, proj)
+		a.drawWeaponLayer(glState, resources, screenX, screenY, tintR, tintG, tintB, useTint, alpha, proj)
 	}
 
 	if a.Effect > 0 && !a.wingBehind() && (!a.IsSelf || a.RedrawPass) {
-		a.drawWingLayer(glState, resources, screenX, screenY, tintR, tintG, tintB, useTint, alpha, scrollScale, proj)
+		a.drawWingLayer(glState, resources, screenX, screenY, tintR, tintG, tintB, useTint, alpha, proj)
 	}
 
 	// D2 Layer 7: 魔法盾泡泡（GetCharStatus 的 STATE_BUBBLEDEFENCEUP = 0x00100000）
@@ -1709,10 +1697,15 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 	}
 
 	// D2 Layer 8: 施法身特效（对应 Delphi Actor.pas:3899-3911，GetEffectBase 路由 + CurEffFrame）
-	if a.UseMagic && a.EffectNumber > 0 && a.CurEffFrame >= 0 && a.CurEffFrame < a.SpellFrame {
+	spellFrame, showSpell := a.CurEffFrame, a.UseMagic && a.CurEffFrame < a.SpellFrame
+	if a.IsSelf && a.spellEffectTick != 0 {
+		spellFrame = int(time.Now().UnixMilli()-a.spellEffectTick) / HA.ActSpell.FTime
+		showSpell = !a.Death && spellFrame < HA.ActSpell.Frame
+	}
+	if showSpell && a.EffectNumber > 0 && spellFrame >= 0 {
 		f, base := getEffectBase(resources, a.EffectNumber-1, 0)
 		if f != nil {
-			spellIdx := base + a.CurEffFrame
+			spellIdx := base + spellFrame
 			if spellIdx >= 0 && spellIdx < f.Count {
 				if img := f.GetImage(spellIdx); img != nil && img.RGBA != nil {
 					if tex := resources.GetTexture(f, spellIdx); tex != 0 {
@@ -1763,14 +1756,7 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 	}
 }
 
-func applyScale(y, h, scale float32) (float32, float32) {
-	if scale >= 1.0 {
-		return y, h
-	}
-	return y + h*(1-scale), h * scale
-}
-
-func (a *Actor) drawWeaponLayer(gl *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, tintR, tintG, tintB float32, useTint bool, alpha, scale float32, proj [16]float32) {
+func (a *Actor) drawWeaponLayer(gl *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, tintR, tintG, tintB float32, useTint bool, alpha float32, proj [16]float32) {
 	weaponIdx := HumanFrame*a.Weapon + a.CurrentFrame
 	if resources.Weapon == nil || weaponIdx < 0 || weaponIdx >= resources.Weapon.Count {
 		return
@@ -1786,11 +1772,10 @@ func (a *Actor) drawWeaponLayer(gl *engine.GLState, resources *engine.ResourceMa
 	w := float32(img.Width)
 	h := float32(img.Height)
 	wy := screenY + float32(img.HotY)
-	wy, h = applyScale(wy, h, scale)
 	drawTintedQuad(gl, tex, screenX+float32(img.HotX), wy, w, h, tintR, tintG, tintB, useTint, alpha, proj)
 }
 
-func (a *Actor) drawWingLayer(glState *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, tintR, tintG, tintB float32, useTint bool, alpha, scale float32, proj [16]float32) {
+func (a *Actor) drawWingLayer(glState *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, tintR, tintG, tintB float32, useTint bool, alpha float32, proj [16]float32) {
 	var wilFile *wil.File
 	var wingIdx int
 
@@ -1824,7 +1809,6 @@ func (a *Actor) drawWingLayer(glState *engine.GLState, resources *engine.Resourc
 	w := float32(img.Width)
 	h := float32(img.Height)
 	wy := screenY + float32(img.HotY)
-	wy, h = applyScale(wy, h, scale)
 	// Delphi Actor.pas:3767-3880: 翅膀始终使用加法混合（DrawBlend）
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
 	drawTintedQuad(glState, tex, screenX+float32(img.HotX), wy, w, h, tintR, tintG, tintB, useTint, alpha, proj)
@@ -2066,41 +2050,6 @@ func (a *Actor) Say(text string) {
 	a.SayLineCount = line
 }
 
-// updateScrollHide 推进传送动画帧（D4）。
-// State 1=隐藏中（收缩），3=显示中（展开）。每 30ms 一帧，共 10 帧。
-func (a *Actor) updateScrollHide() {
-	now := time.Now().UnixMilli()
-	elapsed := now - a.ScrollHideTick
-	frame := min(int(elapsed/30), 10)
-	switch a.ScrollHideState {
-	case 1: // 隐藏中
-		a.ScrollHideFrame = 10 - frame
-		if frame >= 10 {
-			a.ScrollHideState = 2 // 完全隐藏
-		}
-	case 3: // 显示中
-		a.ScrollHideFrame = frame
-		if frame >= 10 {
-			a.ScrollHideState = 0 // 恢复正常
-			a.ScrollHideFrame = 10
-		}
-	}
-}
-
-// ScrollHideScale 返回传送动画的 Y 缩放因子（0.0~1.0）。
-func (a *Actor) ScrollHideScale() float32 {
-	switch a.ScrollHideState {
-	case 1:
-		return float32(a.ScrollHideFrame) / 10.0
-	case 2:
-		return 0.0
-	case 3:
-		return float32(a.ScrollHideFrame) / 10.0
-	default:
-		return 1.0
-	}
-}
-
 // --- 调试线框：图层边界框计算 ---
 
 type LayerBounds struct {
@@ -2168,11 +2117,6 @@ func ComputeAlphaStats(img *wil.Image) (transparent, opaqueBlack, opaqueOther in
 }
 
 func (a *Actor) ComputeLayerBounds(resources *engine.ResourceManager, worldX, worldY float32) []LayerBounds {
-	scale := a.ScrollHideScale()
-	if scale <= 0 {
-		return nil
-	}
-
 	var bounds []LayerBounds
 
 	// body 层
@@ -2184,7 +2128,7 @@ func (a *Actor) ComputeLayerBounds(resources *engine.ResourceManager, worldX, wo
 		if wilFile != nil {
 			tex = resources.GetTexture(wilFile, texIdx)
 		}
-		left, top, w, h := a.spriteBounds(float64(bodyImg.HotX), float64(bodyImg.HotY), float64(bodyImg.Width), float64(bodyImg.Height), float64(scale))
+		left, top, w, h := a.spriteBounds(float64(bodyImg.HotX), float64(bodyImg.HotY), float64(bodyImg.Width), float64(bodyImg.Height))
 		bounds = append(bounds, LayerBounds{
 			LayerName: "body",
 			WilName:   wilDisplayName(wilFile, resources),
@@ -2213,7 +2157,6 @@ func (a *Actor) ComputeLayerBounds(resources *engine.ResourceManager, worldX, wo
 				tex := resources.GetTexture(resources.Weapon, weaponIdx)
 				dy := worldY + float32(img.HotY)
 				h := float32(img.Height)
-				dy, h = applyScale(dy, h, scale)
 				bounds = append(bounds, LayerBounds{
 					LayerName: "weapon",
 					WilName:   "Weapon.wil",
@@ -2252,7 +2195,6 @@ func (a *Actor) ComputeLayerBounds(resources *engine.ResourceManager, worldX, wo
 				tex := resources.GetTexture(resources.Hair, hairIdx)
 				dy := worldY + float32(img.HotY)
 				h := float32(img.Height)
-				dy, h = applyScale(dy, h, scale)
 				bounds = append(bounds, LayerBounds{
 					LayerName: "hair",
 					WilName:   "Hair.wil",
@@ -2294,7 +2236,6 @@ func (a *Actor) ComputeLayerBounds(resources *engine.ResourceManager, worldX, wo
 				tex := resources.GetTexture(wilFile, wingIdx)
 				dy := worldY + float32(img.HotY)
 				h := float32(img.Height)
-				dy, h = applyScale(dy, h, scale)
 				bounds = append(bounds, LayerBounds{
 					LayerName: "wing",
 					WilName:   wilDisplayName(wilFile, resources),

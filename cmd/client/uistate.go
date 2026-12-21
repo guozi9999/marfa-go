@@ -288,17 +288,29 @@ func (s *PlayScene) paintEquipSlot(def stateSlotDef, ax, ay int, proj [16]float3
 		}
 		return
 	}
-	f, idx := s.stateItemFile(s.equippedLooks(item))
-	if f == nil {
+	looks := s.equippedLooks(item)
+	f, idx := s.stateItemFile(looks)
+	var img *wil.Image
+	if f != nil {
+		img = f.GetImage(idx)
+	}
+	// 十周年客户端的 StateItem.wil 用 1×1 透明帧占位（如宝玉和神珠）。
+	// 扩展槽缺少装备图时，使用同一 Looks 的背包图标。
+	if equipSlotLabel(def.slot) != "" && (img == nil || img.Width <= 1 || img.Height <= 1) {
+		f, idx = s.resources.Items, looks
+		if f != nil {
+			img = f.GetImage(idx)
+		}
+	}
+	if img == nil {
 		return
 	}
-	img := f.GetImage(idx)
 	tex := s.resources.GetTexture(f, idx)
-	if img == nil || img.RGBA == nil || tex == 0 {
+	if tex == 0 {
 		return
 	}
-	iw, ih := float32(img.Width), float32(img.Height)
-	s.gl.DrawQuad(tex, float32(ax)+float32(def.w-int(iw))/2, float32(ay)+float32(def.h-int(ih))/2, iw, ih, proj)
+	s.gl.DrawQuad(tex, float32(ax+(def.w-img.Width)/2), float32(ay+(def.h-img.Height)/2),
+		float32(img.Width), float32(img.Height), proj)
 }
 
 // paintStatePage 在 DStateWin.OnDirectPaint 内渲染页面主体。
