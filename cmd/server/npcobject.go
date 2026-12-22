@@ -85,6 +85,7 @@ type NpcObject struct {
 	mu         sync.RWMutex
 	script     *NpcScript
 	scriptTime int64
+	dirty      bool // 商品库存或价格变更后置位，供 ProcessNpcs 仅持久化脏商人
 }
 
 func NewNpcObject(name string, id int32, appr uint16) *NpcObject {
@@ -218,6 +219,7 @@ func (o *NpcObject) InitGoodsFromScript(script *NpcScript, itemDB *ItemDB, engin
 		for name := range o.GoodsList {
 			if def := itemDB.GetByName(name); def != nil && def.StdMode == 4 && !magicDB.supportsSkillBook(name) {
 				delete(o.GoodsList, name)
+				o.dirty = true
 			}
 		}
 	}
@@ -287,6 +289,7 @@ func (o *NpcObject) InitGoodsFromScript(script *NpcScript, itemDB *ItemDB, engin
 					item.MakeIndex = engine.allocItemID()
 				}
 				stock.Items = append(stock.Items, item)
+				o.dirty = true
 			}
 		}
 	}
@@ -330,10 +333,12 @@ func (o *NpcObject) RefillGoods(itemDB *ItemDB, engine *UserEngine) {
 						item.MakeIndex = engine.allocItemID()
 					}
 					stock.Items = append(stock.Items, item)
+					o.dirty = true
 				}
 			}
 		} else if current > cfg.MaxCount {
 			stock.Items = stock.Items[:cfg.MaxCount]
+			o.dirty = true
 		}
 
 		// Delphi CheckItemPrice（ObjNpc.pas:798-823）：首次入表按
@@ -341,6 +346,7 @@ func (o *NpcObject) RefillGoods(itemDB *ItemDB, engine *UserEngine) {
 		// 798-816 行 Exit 前未赋值），可观察行为即价格不再上涨。
 		if _, ok := o.PriceList[def.Idx]; !ok {
 			o.PriceList[def.Idx] = &ItemPrice{ItemIdx: def.Idx, Price: int(def.Price) * 11 / 10}
+			o.dirty = true
 		}
 	}
 }
@@ -365,20 +371,44 @@ func (o *NpcObject) NpcDataKey() string {
 	return o.Name + "-" + o.MapName
 }
 
+// collectDirtyData 收集发生过库存/价格变动的商人持久化记录并清除脏标记。
+func (o *NpcObject) collectDirtyData() []storage.NpcDataRecord {
+	if !o.IsMerchant {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.dirty {
+		return nil
+	}
+	records := o.marshalDataLocked()
+	o.dirty = false
+	return records
+}
+
+func (o *NpcObject) marshalDataLocked() []storage.NpcDataRecord {
+	key := o.NpcDataKey()
+	var records []storage.NpcDataRecord
+	if data, err := json.Marshal(o.GoodsList); err == nil {
+		records = append(records, storage.NpcDataRecord{NpcKey: key, DataType: "goods", JSONData: data})
+	}
+	if data, err := json.Marshal(o.PriceList); err == nil {
+		records = append(records, storage.NpcDataRecord{NpcKey: key, DataType: "prices", JSONData: data})
+	}
+	return records
+}
+
 // SaveData 将商品库存和价格列表持久化到 SQLite。
 func (o *NpcObject) SaveData(db *storage.Database) {
 	if db == nil || !o.IsMerchant {
 		return
 	}
-	key := o.NpcDataKey()
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-
-	if data, err := json.Marshal(o.GoodsList); err == nil {
-		db.SaveNpcData(key, "goods", data)
-	}
-	if data, err := json.Marshal(o.PriceList); err == nil {
-		db.SaveNpcData(key, "prices", data)
+	o.mu.Lock()
+	records := o.marshalDataLocked()
+	o.dirty = false
+	o.mu.Unlock()
+	if len(records) > 0 {
+		db.SaveNpcDataBatch(records)
 	}
 }
 

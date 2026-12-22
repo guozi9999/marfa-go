@@ -18,10 +18,25 @@ var texLogCount int
 // FreeOldMemorys/MaxMemorySize 的等价机制，防止长跑图内存只增不减）。
 const maxCachedTextures = 8192
 
+// Sprite 是已上传到 GPU 的 WIL 精灵及其布局元数据。
+type Sprite struct {
+	Tex    uint32
+	Width  int
+	Height int
+	HotX   int16
+	HotY   int16
+}
+
+// texKey 是纹理缓存的值类型键，避免热路径每帧用 fmt.Sprintf 拼接字符串。
+type texKey struct {
+	file  *wil.File
+	index int
+}
+
 // texEntry 是纹理缓存 LRU 节点。
 type texEntry struct {
-	key string
-	tex uint32
+	key    texKey
+	sprite Sprite
 }
 
 // ResourceManager 管理 WIL 文件加载与纹理缓存。
@@ -55,11 +70,11 @@ type ResourceManager struct {
 	MagIcon   *wil.File
 
 	// 纹理缓存（LRU：长期未访问的纹理被淘汰释放显存）
-	mu       sync.RWMutex
-	texCache map[string]*list.Element // "wilPtr:index" -> LRU 节点
+	mu       sync.Mutex
+	texCache map[texKey]*list.Element // (wil, index) -> LRU 节点
 	texLRU   *list.List               // 头部最近使用
 
-	// 懒加载的辅助 WIL（St<N>.wil 装备外观文件）；nil 值用于缓存
+	// 懒加载的辅助 WIL（St<N>.wil 装备外观文件、magic6.wil 等）；nil 值用于缓存
 	// 加载失败的结果。
 	extraMu sync.Mutex
 	extras  map[string]*wil.File
@@ -70,7 +85,7 @@ func NewResourceManager(dataDir string, gl *GLState) (*ResourceManager, error) {
 	rm := &ResourceManager{
 		dataDir:  dataDir,
 		gl:       gl,
-		texCache: make(map[string]*list.Element),
+		texCache: make(map[texKey]*list.Element),
 		texLRU:   list.New(),
 	}
 
@@ -190,31 +205,47 @@ func (rm *ResourceManager) loadAll() error {
 
 // GetTexture 返回给定 WIL 文件和图像索引对应的缓存纹理。
 func (rm *ResourceManager) GetTexture(f *wil.File, index int) uint32 {
-	if f == nil || index < 0 || index >= f.Count {
+	sp, ok := rm.GetSprite(f, index)
+	if !ok {
 		return 0
 	}
+	return sp.Tex
+}
 
-	key := fmt.Sprintf("%p:%d", f, index)
-
-	rm.mu.RLock()
-	if el, ok := rm.texCache[key]; ok {
-		tex := el.Value.(*texEntry).tex
-		rm.mu.RUnlock()
-		// 命中提升 LRU 位置（升级写锁）
-		rm.mu.Lock()
-		rm.texLRU.MoveToFront(el)
-		rm.mu.Unlock()
-		return tex
+// GetSprite 返回给定 WIL 文件和图像索引对应的 GPU 纹理及尺寸/热点。
+// 命中缓存时直接返回，不再访问 WIL 像素缓存，避免 CPU 缓存淘汰后反复重解码。
+func (rm *ResourceManager) GetSprite(f *wil.File, index int) (Sprite, bool) {
+	if f == nil || index < 0 || index >= f.Count {
+		return Sprite{}, false
 	}
-	rm.mu.RUnlock()
+
+	key := texKey{file: f, index: index}
+
+	rm.mu.Lock()
+	if el, ok := rm.texCache[key]; ok {
+		if el != rm.texLRU.Front() {
+			rm.texLRU.MoveToFront(el)
+		}
+		sp := el.Value.(*texEntry).sprite
+		rm.mu.Unlock()
+		return sp, true
+	}
+	rm.mu.Unlock()
 
 	img := f.GetImage(index)
 	if img == nil || img.RGBA == nil {
 		log.Logf(log.LevelWarn, "GL", "GetTexture MISS file=%s idx=%d img=%v rgba=%v", f.Title, index, img != nil, img != nil && img.RGBA != nil)
-		return 0
+		return Sprite{}, false
 	}
 
 	tex := rm.gl.UploadTexture(img.RGBA)
+	sp := Sprite{
+		Tex:    tex,
+		Width:  img.Width,
+		Height: img.Height,
+		HotX:   img.HotX,
+		HotY:   img.HotY,
+	}
 	texLogCount++
 	if texLogCount <= 30 {
 		iw := img.Width
@@ -231,14 +262,25 @@ func (rm *ResourceManager) GetTexture(f *wil.File, index int) uint32 {
 			texLogCount, f.Title, index, img.Width, img.Height, tex, midSample.String())
 	}
 
+	// 纯绘制图层（技能特效、武器、头发、翅膀等，不做 CPU 像素级鼠标拾取）
+	// 上传 GPU 后立即释放 CPU 像素，不挤占 128 MiB 解码预算也不增加 GC 压力。
+	if rm.dropCPUAfterUpload(f) {
+		f.DropImage(index)
+	}
+
 	rm.mu.Lock()
+	if rm.texCache == nil {
+		rm.texCache = make(map[texKey]*list.Element)
+		rm.texLRU = list.New()
+	}
 	// 并发竞态：另一路径可能已插入同一 key
 	if el, ok := rm.texCache[key]; ok {
+		existing := el.Value.(*texEntry).sprite
 		rm.mu.Unlock()
 		rm.gl.DeleteTexture(tex)
-		return el.Value.(*texEntry).tex
+		return existing, true
 	}
-	el := rm.texLRU.PushFront(&texEntry{key: key, tex: tex})
+	el := rm.texLRU.PushFront(&texEntry{key: key, sprite: sp})
 	rm.texCache[key] = el
 	// LRU 淘汰：超出上限删除最久未访问的纹理（释放显存）
 	for rm.texLRU.Len() > maxCachedTextures {
@@ -249,11 +291,21 @@ func (rm *ResourceManager) GetTexture(f *wil.File, index int) uint32 {
 		evicted := back.Value.(*texEntry)
 		rm.texLRU.Remove(back)
 		delete(rm.texCache, evicted.key)
-		rm.gl.DeleteTexture(evicted.tex)
+		rm.gl.DeleteTexture(evicted.sprite.Tex)
 	}
 	rm.mu.Unlock()
 
-	return tex
+	return sp, true
+}
+
+// dropCPUAfterUpload 判断该 WIL 文件上传 GPU 后是否可直接回收 CPU 像素。
+// 保留 Hum/Mon/Npc/Dragon/Effect/DnItems/Prguse*/Items 等需要像素级拾取的文件。
+func (rm *ResourceManager) dropCPUAfterUpload(f *wil.File) bool {
+	if f == rm.Magic || f == rm.Magic2 || f == rm.Event ||
+		f == rm.HumEffect || f == rm.Weapon || f == rm.Hair || f == rm.Mmap {
+		return true
+	}
+	return f != nil && strings.EqualFold(filepath.Base(f.Path()), "magic6.wil")
 }
 
 // GetImage 返回给定 WIL 文件和索引对应的原始图像。
@@ -292,10 +344,12 @@ func (rm *ResourceManager) GetExtraWil(name string) *wil.File {
 func (rm *ResourceManager) ClearCache() {
 	rm.mu.Lock()
 	for _, el := range rm.texCache {
-		rm.gl.DeleteTexture(el.Value.(*texEntry).tex)
+		rm.gl.DeleteTexture(el.Value.(*texEntry).sprite.Tex)
 	}
-	rm.texCache = make(map[string]*list.Element)
-	rm.texLRU.Init()
+	rm.texCache = make(map[texKey]*list.Element)
+	if rm.texLRU != nil {
+		rm.texLRU.Init()
+	}
 	rm.mu.Unlock()
 }
 

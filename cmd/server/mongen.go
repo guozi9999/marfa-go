@@ -555,6 +555,7 @@ visible:
 		m := e.Monsters[e.currMonster]
 		// 过期幽灵直接从轮询列表回收，换入的末尾对象留在当前位置处理。
 		if m.ghostTick > 0 && now-m.ghostTick > ghostDelay {
+			delete(e.monsterByID, m.ID)
 			last := len(e.Monsters) - 1
 			e.Monsters[e.currMonster] = e.Monsters[last]
 			e.Monsters[last] = nil
@@ -716,7 +717,7 @@ func (e *UserEngine) SpawnMonster(entry *MonGenEntry, server *netserver.TCPServe
 	initMeatQuality(mon)
 
 	env.AddObject(x, y, OS_MOVINGOBJECT, mon)
-	e.Monsters = append(e.Monsters, mon)
+	e.addMonster(mon)
 	entry.LiveList = append(entry.LiveList, mon)
 
 	// log.Logf(log.LevelInfo, "MonGen", "spawned %s (id=%d) at %s(%d,%d)", mon.Name, mon.ID, mon.MapName, x, y)
@@ -867,7 +868,7 @@ func (e *UserEngine) SpawnCastleStructure(mapName string, x, y int, name string,
 
 	env.AddObject(x, y, OS_MOVINGOBJECT, mon)
 	e.mu.Lock()
-	e.Monsters = append(e.Monsters, mon)
+	e.addMonster(mon)
 	e.mu.Unlock()
 	return mon
 }
@@ -915,7 +916,7 @@ func (e *UserEngine) SpawnMonsterByName(mapName string, x, y int, name string, n
 
 	env.AddObject(x, y, OS_MOVINGOBJECT, mon)
 	e.mu.Lock()
-	e.Monsters = append(e.Monsters, mon)
+	e.addMonster(mon)
 	e.mu.Unlock()
 	mon.SendRefMsg(RM_TURN, mon.Dir, x, y, mon.Name)
 	return mon
@@ -987,7 +988,7 @@ func (e *UserEngine) spawnChild(parent *MonsterObject, childName string, x, y in
 
 	env.AddObject(x, y, OS_MOVINGOBJECT, child)
 	e.mu.Lock()
-	e.Monsters = append(e.Monsters, child)
+	e.addMonster(child)
 	e.mu.Unlock()
 	child.SendRefMsg(RM_TURN, child.Dir, x, y, child.Name)
 	return child
@@ -1024,7 +1025,7 @@ func (e *UserEngine) spawnSplitZombies(parent *MonsterObject, _ *netserver.TCPSe
 		child.AIBehavior = AIMelee // 分裂体为普通近战
 		child.initAITimers(now, e.Config)
 		parent.envir.AddObject(cx, cy, OS_MOVINGOBJECT, child)
-		e.Monsters = append(e.Monsters, child)
+		e.addMonster(child)
 		child.SendRefMsg(RM_TURN, child.Dir, cx, cy, child.Name)
 	}
 	log.Logf(log.LevelInfo, "Monster", "%s split into small zombies", parent.Name)

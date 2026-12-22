@@ -313,19 +313,12 @@ func (a *Actor) drawMonsterEffect(glState *engine.GLState, resources *engine.Res
 		}
 	}
 	idx := base + effectDirOffset(spec.DirMode, a.Dir, a.Fire16Dir) + rel
-	if idx < 0 || idx >= file.Count {
+	sp, ok := resources.GetSprite(file, idx)
+	if !ok || sp.Tex == 0 {
 		return
 	}
-	img := file.GetImage(idx)
-	if img == nil || img.RGBA == nil {
-		return
-	}
-	tex := resources.GetTexture(file, idx)
-	if tex == 0 {
-		return
-	}
-	left, top, w, h := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height))
+	left, top, w, h := a.spriteBounds(float64(sp.HotX), float64(sp.HotY), float64(sp.Width), float64(sp.Height))
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-	glState.DrawQuad(tex, screenX+float32(left), screenY+float32(top), float32(w), float32(h), proj)
+	glState.DrawQuad(sp.Tex, screenX+float32(left), screenY+float32(top), float32(w), float32(h), proj)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 }

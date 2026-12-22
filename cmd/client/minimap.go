@@ -18,12 +18,8 @@ func (s *PlayScene) renderMinimap(proj [16]float32) {
 	if idx < 0 || s.resources.Mmap == nil {
 		return
 	}
-	img := s.resources.Mmap.GetImage(idx)
-	if img == nil || img.RGBA == nil {
-		return
-	}
-	tex := s.resources.GetTexture(s.resources.Mmap, idx)
-	if tex == 0 {
+	sp, ok := s.resources.GetSprite(s.resources.Mmap, idx)
+	if !ok || sp.Tex == 0 {
 		return
 	}
 
@@ -33,9 +29,9 @@ func (s *PlayScene) renderMinimap(proj [16]float32) {
 
 	// 贴近右下边缘时移动整个取样框，尺寸仅受原图大小限制。
 	const viewSize = 120
-	w, h := min(viewSize, img.Width), min(viewSize, img.Height)
-	left := clamp(mx-viewSize/2, 0, img.Width-w)
-	top := clamp(my-viewSize/2, 0, img.Height-h)
+	w, h := min(viewSize, sp.Width), min(viewSize, sp.Height)
+	left := clamp(mx-viewSize/2, 0, sp.Width-w)
+	top := clamp(my-viewSize/2, 0, sp.Height-h)
 	const screenX = ScreenWidth - viewSize
 
 	alpha := float32(1)
@@ -43,7 +39,7 @@ func (s *PlayScene) renderMinimap(proj [16]float32) {
 		// Lv=1 半透明：近似 DrawBlendEx 的 50% 调色板混合（PlayScn.pas:815-816）。
 		alpha = 0.5
 	}
-	s.gl.DrawQuadSub(tex, float32(img.Width), float32(img.Height),
+	s.gl.DrawQuadSub(sp.Tex, float32(sp.Width), float32(sp.Height),
 		float32(left), float32(top), float32(w), float32(h),
 		screenX, 0, float32(w), float32(h),
 		1, 1, 1, alpha, proj)

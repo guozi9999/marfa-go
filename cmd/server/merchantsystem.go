@@ -399,6 +399,9 @@ func (p *PlayObject) HandleBuyItem(msg SendMessage, server *netserver.TCPServer)
 		if len(stock.Items) == 0 {
 			delete(npc.GoodsList, name)
 		}
+		if item != nil {
+			npc.dirty = true
+		}
 	}
 	npc.mu.Unlock()
 
@@ -586,6 +589,7 @@ func (p *PlayObject) HandleSellItem(msg SendMessage, server *netserver.TCPServer
 		}
 		if len(stock.Items) < 5000 {
 			stock.Items = append(stock.Items, &itemCopy)
+			npc.dirty = true
 		}
 		npc.mu.Unlock()
 	}

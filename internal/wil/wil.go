@@ -18,11 +18,27 @@ import (
 // DefaultCacheLimit 是全局解码缓存的默认像素字节预算（所有 *File 共享）。
 const DefaultCacheLimit int64 = 128 << 20
 
+// 全局解码缓存：所有 *File 共享一条 LRU 与字节预算。
+// 早期实现按文件各自淘汰，一旦某个文件（如远景地图物件）占满预算，
+// 其他文件（人物、武器、魔法）每插入一张新图都只能淘汰自己的条目，
+// 同屏精灵逐帧互相挤出并重新解码，表现为走动/放技能时偶发卡顿。
+//
+// 锁顺序：File.mu → cacheMu。淘汰其他文件条目时先在 cacheMu 下出队，
+// 释放 cacheMu 后再获取目标文件的 File.mu，二者从不反序嵌套。
 var (
 	cacheMu    sync.Mutex
 	cacheUsed  int64
 	cacheLimit int64 = DefaultCacheLimit
+	cacheLRU         = list.New() // 头部最近使用，Value 为 *cacheEntry
 )
+
+// cacheEntry 是全局 LRU 中的一张已解码图片。
+type cacheEntry struct {
+	file  *File
+	idx   int
+	bytes int64
+	elem  *list.Element // 受 cacheMu 保护；nil 表示已出队（淘汰或释放）
+}
 
 // SetCacheLimit 设置全局解码缓存的像素字节预算；n <= 0 表示不淘汰。
 // 只调整阈值，不立即触发裁剪（避免与文件锁形成反序死锁）；
@@ -44,7 +60,28 @@ type Image struct {
 	HotY   int16
 	RGBA   *image.RGBA
 
-	cachedBytes int64 // 入账时的像素字节数；RGBA 被释放后置 0
+	cachedBytes int64       // 入账时的像素字节数；RGBA 被释放后置 0
+	entry       *cacheEntry // 全局 LRU 节点，受所属 File.mu 保护；壳/空图为 nil
+}
+
+// ImageInfo 是图片头中的尺寸与热点，读取时不解码像素。
+type ImageInfo struct {
+	Width  int
+	Height int
+	HotX   int16
+	HotY   int16
+}
+
+// 图片头缓存状态。
+const (
+	infoUnknown uint8 = iota
+	infoValid
+	infoInvalid
+)
+
+type imageHeader struct {
+	w, h, hotX, hotY int16
+	state            uint8
 }
 
 type File struct {
@@ -59,9 +96,7 @@ type File struct {
 	file    *os.File
 	offsets []int32
 	path    string
-
-	lruList *list.List            // 头部最近使用，Value 为图片索引
-	lruElem map[int]*list.Element // 索引 -> LRU 节点
+	headers []imageHeader // Info 懒加载的图片头缓存，受 mu 保护
 }
 
 // resolveInsensitive 在 target 所在目录中查找基名（不含扩展名）大小写不敏感匹配、
@@ -201,8 +236,6 @@ func Load(wilPath string) (*File, error) {
 
 	wf.offsets = offsets
 	wf.Images = make([]*Image, wf.Count)
-	wf.lruList = list.New()
-	wf.lruElem = make(map[int]*list.Element)
 
 	log.Logf(log.LevelTrace, "WIL", "已加载 %s：%d 张图片（懒加载）", filepath.Base(wilPath), wf.Count)
 	return wf, nil
@@ -214,65 +247,112 @@ func (wf *File) ColorCount() int { return wf.colorCount }
 // Path 返回加载来源的 .wil 文件路径 (调试 inspector 用)。
 func (wf *File) Path() string { return wf.path }
 
+// GetImage 返回解码后的图片，命中缓存时不做任何 I/O。
+// 解码在文件锁外进行（ReadAt 可并发），后台预热协程解码时不会阻塞
+// 渲染线程对同一文件其他图片的访问。
 func (wf *File) GetImage(idx int) *Image {
 	if idx < 0 || idx >= wf.Count {
 		return nil
 	}
 
 	wf.mu.Lock()
-	defer wf.mu.Unlock()
-
 	if img := wf.Images[idx]; img != nil {
-		if el, ok := wf.lruElem[idx]; ok {
-			wf.lruList.MoveToFront(el)
+		if e := img.entry; e != nil {
+			cacheTouch(e)
 		}
+		wf.mu.Unlock()
 		return img
 	}
+	file := wf.file
+	wf.mu.Unlock()
 
-	img := wf.decodeImage(idx)
-	if img.RGBA != nil {
-		img.cachedBytes = int64(len(img.RGBA.Pix))
+	if file == nil {
+		log.Logf(log.LevelWarn, "WIL", "image %d: file closed", idx)
+		return &Image{}
+	}
+	img := wf.decodeImage(file, idx)
+
+	wf.mu.Lock()
+	if wf.file == nil {
+		// 解码期间文件被关闭：不入缓存，也不记账。
+		wf.mu.Unlock()
+		return img
+	}
+	if cur := wf.Images[idx]; cur != nil {
+		// 其他协程已抢先解码同一张图，沿用已缓存的结果。
+		if e := cur.entry; e != nil {
+			cacheTouch(e)
+		}
+		wf.mu.Unlock()
+		return cur
 	}
 	wf.Images[idx] = img
-	wf.lruElem[idx] = wf.lruList.PushFront(idx)
-	if img.cachedBytes > 0 {
-		cacheMu.Lock()
-		cacheUsed += img.cachedBytes
-		cacheMu.Unlock()
+	var victims []*cacheEntry
+	if img.RGBA != nil {
+		img.cachedBytes = int64(len(img.RGBA.Pix))
+		img.entry = &cacheEntry{file: wf, idx: idx, bytes: img.cachedBytes}
+		victims = cacheAdmit(img.entry)
 	}
-	wf.evictLocked(idx)
+	wf.mu.Unlock()
+
+	for _, v := range victims {
+		v.file.dropEvicted(v)
+	}
 	return img
 }
 
-// evictLocked 从 LRU 尾部淘汰条目，直到全局字节预算满足。
-// 调用方必须持有 wf.mu。壳条目（cachedBytes==0，仅存元数据）不参与淘汰；
-// protectIdx（刚解码插入的条目）受到保护，预算小于单图时容忍瞬时超额，
-// 避免刚解码的图当轮被逐导致每帧重解码。只淘汰本文件的条目，
-// 其他文件造成的超额留待其自身插入时清理。
-func (wf *File) evictLocked(protectIdx int) {
+// cacheTouch 将条目提升到全局 LRU 头部。调用方持有条目所属 File.mu。
+func cacheTouch(e *cacheEntry) {
+	cacheMu.Lock()
+	if e.elem != nil {
+		cacheLRU.MoveToFront(e.elem)
+	}
+	cacheMu.Unlock()
+}
+
+// cacheAdmit 将新条目入账并从全局 LRU 尾部出队超额条目（可来自任意文件），
+// 返回待清理的条目。刚插入的条目受保护：预算小于单图时容忍瞬时超额，
+// 避免刚解码的图当轮被逐导致每帧重解码。调用方持有 e.file.mu。
+func cacheAdmit(e *cacheEntry) []*cacheEntry {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
+	e.elem = cacheLRU.PushFront(e)
+	cacheUsed += e.bytes
+	var victims []*cacheEntry
 	for cacheLimit > 0 && cacheUsed > cacheLimit {
-		var target *list.Element
-		for el := wf.lruList.Back(); el != nil; el = el.Prev() {
-			i := el.Value.(int)
-			if i == protectIdx {
-				break
-			}
-			if img := wf.Images[i]; img != nil && img.cachedBytes > 0 {
-				target = el
-				break
-			}
-		}
-		if target == nil {
+		back := cacheLRU.Back()
+		if back == nil || back == e.elem {
 			break
 		}
-		i := target.Value.(int)
-		cacheUsed -= wf.Images[i].cachedBytes
-		wf.Images[i] = nil
-		wf.lruList.Remove(target)
-		delete(wf.lruElem, i)
+		v := back.Value.(*cacheEntry)
+		cacheLRU.Remove(back)
+		v.elem = nil
+		cacheUsed -= v.bytes
+		victims = append(victims, v)
 	}
+	return victims
+}
+
+// cacheRemove 将条目从全局 LRU 移除并退还字节。幂等。
+func cacheRemove(e *cacheEntry) {
+	cacheMu.Lock()
+	if e.elem != nil {
+		cacheLRU.Remove(e.elem)
+		e.elem = nil
+		cacheUsed -= e.bytes
+	}
+	cacheMu.Unlock()
+}
+
+// dropEvicted 清除已被全局 LRU 出队的缓存图片；若期间该图已被释放成壳
+// 或替换，则保持不动。不得在持有 cacheMu 时调用。
+func (wf *File) dropEvicted(v *cacheEntry) {
+	wf.mu.Lock()
+	if img := wf.Images[v.idx]; img != nil && img.entry == v {
+		img.entry = nil
+		wf.Images[v.idx] = nil
+	}
+	wf.mu.Unlock()
 }
 
 // ReleasePixels 释放缓存图像的像素数据（调用方已把像素拷入 GPU 纹理后使用），
@@ -288,69 +368,148 @@ func (wf *File) ReleasePixels(idx int) {
 		return
 	}
 	img.RGBA = nil
-	if img.cachedBytes > 0 {
-		cacheMu.Lock()
-		cacheUsed -= img.cachedBytes
-		cacheMu.Unlock()
-		img.cachedBytes = 0
+	img.cachedBytes = 0
+	if e := img.entry; e != nil {
+		img.entry = nil
+		cacheRemove(e)
 	}
 }
 
-func (wf *File) decodeImage(idx int) *Image {
-	if wf.file == nil {
-		log.Logf(log.LevelWarn, "WIL", "image %d: file closed", idx)
-		return &Image{}
+// DropImage 从解码缓存移除一张图片并退还字节预算，但允许之后重新解码。
+// 适用于已上传 GPU 且不需要 CPU 侧像素拾取的特效/装备图层：即使 GPU 纹理
+// 以后被 LRU 淘汰，下次绘制仍可从文件重新解码，不会变成空壳。幂等。
+func (wf *File) DropImage(idx int) {
+	wf.mu.Lock()
+	defer wf.mu.Unlock()
+	if idx < 0 || idx >= wf.Count {
+		return
+	}
+	img := wf.Images[idx]
+	if img == nil {
+		return
+	}
+	if e := img.entry; e != nil {
+		img.entry = nil
+		cacheRemove(e)
+	}
+	wf.Images[idx] = nil
+}
+
+// Info 返回图片尺寸与热点，只读取图片头、不解码像素也不占用解码缓存。
+// 用于地图远景物件裁剪等只需尺寸的场景。ok=false 表示图片为空或尺寸非法。
+func (wf *File) Info(idx int) (ImageInfo, bool) {
+	if idx < 0 || idx >= wf.Count {
+		return ImageInfo{}, false
+	}
+	wf.mu.Lock()
+	if img := wf.Images[idx]; img != nil {
+		wf.mu.Unlock()
+		info := ImageInfo{Width: img.Width, Height: img.Height, HotX: img.HotX, HotY: img.HotY}
+		return info, validDims(img.Width, img.Height)
+	}
+	if wf.headers != nil {
+		if h := wf.headers[idx]; h.state != infoUnknown {
+			wf.mu.Unlock()
+			return h.info(), h.state == infoValid
+		}
+	}
+	file := wf.file
+	wf.mu.Unlock()
+	if file == nil {
+		return ImageInfo{}, false
 	}
 
-	if _, err := wf.file.Seek(int64(wf.offsets[idx]), io.SeekStart); err != nil {
-		log.Logf(log.LevelWarn, "WIL", "image %d: seek offset %d: %v", idx, wf.offsets[idx], err)
-		return &Image{}
+	var buf [8]byte
+	h := imageHeader{state: infoInvalid}
+	if n, err := file.ReadAt(buf[:], int64(wf.offsets[idx])); n == len(buf) || err == nil {
+		h.w = int16(binary.LittleEndian.Uint16(buf[0:]))
+		h.h = int16(binary.LittleEndian.Uint16(buf[2:]))
+		h.hotX = int16(binary.LittleEndian.Uint16(buf[4:]))
+		h.hotY = int16(binary.LittleEndian.Uint16(buf[6:]))
+		if validDims(int(h.w), int(h.h)) {
+			h.state = infoValid
+		}
 	}
 
-	var info struct {
-		Width  int16
-		Height int16
-		HotX   int16
-		HotY   int16
+	wf.mu.Lock()
+	if wf.file != nil {
+		if wf.headers == nil {
+			wf.headers = make([]imageHeader, wf.Count)
+		}
+		wf.headers[idx] = h
 	}
-	if err := binary.Read(wf.file, binary.LittleEndian, &info); err != nil {
-		log.Logf(log.LevelWarn, "WIL", "image %d: read header at offset %d: %v", idx, wf.offsets[idx], err)
-		return &Image{}
-	}
+	wf.mu.Unlock()
+	return h.info(), h.state == infoValid
+}
 
+func (h imageHeader) info() ImageInfo {
+	return ImageInfo{Width: int(h.w), Height: int(h.h), HotX: h.hotX, HotY: h.hotY}
+}
+
+func validDims(w, h int) bool {
+	return w > 0 && h > 0 && w <= 4096 && h <= 4096
+}
+
+// readFullAt 从 off 处读满 buf；读满时忽略伴随的 io.EOF。
+func readFullAt(f *os.File, buf []byte, off int64) error {
+	n, err := f.ReadAt(buf, off)
+	if n == len(buf) {
+		return nil
+	}
+	if err == nil {
+		err = io.ErrUnexpectedEOF
+	}
+	return err
+}
+
+// decodeImage 用 ReadAt 读取并解码一张图片（不依赖共享文件偏移，可并发调用）。
+// 像素按行倒序直接写入目标位置，省去额外的上下翻转。
+func (wf *File) decodeImage(file *os.File, idx int) *Image {
+	off := int64(wf.offsets[idx])
+	headerSize := 8
 	if wf.btVersion == 0 {
-		var bits [4]byte
-		binary.Read(wf.file, binary.LittleEndian, &bits)
+		headerSize = 12 // 额外的 4 字节 bits 字段
 	}
+	var hdr [12]byte
+	if err := readFullAt(file, hdr[:headerSize], off); err != nil {
+		log.Logf(log.LevelWarn, "WIL", "image %d: read header at offset %d: %v", idx, off, err)
+		return &Image{}
+	}
+	w := int(int16(binary.LittleEndian.Uint16(hdr[0:])))
+	h := int(int16(binary.LittleEndian.Uint16(hdr[2:])))
+	hotX := int16(binary.LittleEndian.Uint16(hdr[4:]))
+	hotY := int16(binary.LittleEndian.Uint16(hdr[6:]))
 
-	w, h := int(info.Width), int(info.Height)
-	if w <= 0 || h <= 0 || w > 4096 || h > 4096 {
+	if !validDims(w, h) {
 		log.Logf(log.LevelWarn, "WIL", "image %d: bad dimensions %dx%d", idx, w, h)
-		return &Image{Width: w, Height: h, HotX: info.HotX, HotY: info.HotY}
+		return &Image{Width: w, Height: h, HotX: hotX, HotY: hotY}
 	}
 
 	rgba := image.NewRGBA(image.Rect(0, 0, w, h))
+	pix := rgba.Pix
+	stride := w * 4
+	dataOff := off + int64(headerSize)
 
 	if wf.colorCount > 256 {
 		rowBytes := widthBytes(w, 16)
 		raw := make([]byte, rowBytes*h)
-		if _, err := io.ReadFull(wf.file, raw); err != nil {
+		if err := readFullAt(file, raw, dataOff); err != nil {
 			log.Logf(log.LevelWarn, "WIL", "image %d: read %d bytes failed: %v", idx, len(raw), err)
 			return &Image{}
 		}
 		for y := range h {
-			rowOff := y * rowBytes
+			src := raw[y*rowBytes : y*rowBytes+w*2]
+			dst := pix[(h-1-y)*stride : (h-y)*stride]
 			for x := range w {
-				v := uint16(raw[rowOff+x*2]) | uint16(raw[rowOff+x*2+1])<<8
-				off := (y*w + x) * 4
+				v := uint16(src[x*2]) | uint16(src[x*2+1])<<8
 				if v == 0 {
-					rgba.Pix[off+3] = 0
-				} else {
-					rgba.Pix[off+0] = byte((v >> 11) << 3)
-					rgba.Pix[off+1] = byte(((v >> 5) & 0x3F) << 2)
-					rgba.Pix[off+2] = byte((v & 0x1F) << 3)
-					rgba.Pix[off+3] = 255
+					continue // NewRGBA 已清零，即全透明
 				}
+				d := dst[x*4 : x*4+4 : x*4+4]
+				d[0] = byte((v >> 11) << 3)
+				d[1] = byte(((v >> 5) & 0x3F) << 2)
+				d[2] = byte((v & 0x1F) << 3)
+				d[3] = 255
 			}
 		}
 	} else {
@@ -361,39 +520,29 @@ func (wf *File) decodeImage(idx int) *Image {
 			rowBytes = 1
 		}
 		raw := make([]byte, rowBytes*h)
-		if _, err := io.ReadFull(wf.file, raw); err != nil {
+		if err := readFullAt(file, raw, dataOff); err != nil {
 			log.Logf(log.LevelWarn, "WIL", "image %d: read %d bytes failed: %v", idx, len(raw), err)
 			return &Image{}
 		}
+		// 调色板预先打包成 4 字节，逐像素整块拷贝。
+		var pal [256][4]byte
+		for i, c := range wf.Palette {
+			pal[i] = [4]byte{c.R, c.G, c.B, c.A}
+		}
 		for y := range h {
-			rowOff := y * rowBytes
-			for x := range w {
-				pidx := raw[rowOff+x]
-				off := (y*w + x) * 4
-				c := wf.Palette[pidx]
-				rgba.Pix[off+0] = c.R
-				rgba.Pix[off+1] = c.G
-				rgba.Pix[off+2] = c.B
-				rgba.Pix[off+3] = c.A
+			src := raw[y*rowBytes : y*rowBytes+w]
+			dst := pix[(h-1-y)*stride : (h-y)*stride]
+			for x, p := range src {
+				copy(dst[x*4:x*4+4], pal[p][:])
 			}
 		}
-	}
-
-	stride := w * 4
-	tmp := make([]byte, stride)
-	for r := 0; r < h/2; r++ {
-		top := rgba.Pix[r*stride : (r+1)*stride]
-		bot := rgba.Pix[(h-1-r)*stride : (h-r)*stride]
-		copy(tmp, top)
-		copy(top, bot)
-		copy(bot, tmp)
 	}
 
 	return &Image{
 		Width:  w,
 		Height: h,
-		HotX:   info.HotX,
-		HotY:   info.HotY,
+		HotX:   hotX,
+		HotY:   hotY,
 		RGBA:   rgba,
 	}
 }
@@ -405,20 +554,14 @@ func (wf *File) Close() {
 		wf.file.Close()
 		wf.file = nil
 	}
-	var freed int64
 	for i, img := range wf.Images {
-		if img != nil {
-			freed += img.cachedBytes
+		if img != nil && img.entry != nil {
+			cacheRemove(img.entry)
+			img.entry = nil
 		}
 		wf.Images[i] = nil
 	}
-	wf.lruList.Init()
-	clear(wf.lruElem)
-	if freed > 0 {
-		cacheMu.Lock()
-		cacheUsed -= freed
-		cacheMu.Unlock()
-	}
+	wf.headers = nil
 }
 
 func loadWix(wixPath string, expectedCount int, btVersion int) ([]int32, error) {

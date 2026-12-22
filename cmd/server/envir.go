@@ -109,6 +109,9 @@ type Environment struct {
 	// objIndex 按 ID 索引全部移动对象（AddObject/RemoveObject 维护），
 	// 避免 getObjectByID 等在每条 RM 广播上全图线性扫描。
 	objIndex map[int32]any
+	// players 维护当前地图上的在线玩家集合（AddObject/RemoveObject 维护），
+	// 让 SendRefMsg 等视野广播在无人地图上 O(1) 返回、有人地图直接按距离过滤。
+	players map[int32]*PlayObject
 
 	rawMap *mapformat.MapData
 	Castle *CastleObject // 沙巴克城堡引用（仅城堡地图非nil）
@@ -127,6 +130,7 @@ func NewEnvironment(name string, m *mapformat.MapData) *Environment {
 		Cells:    make([]MapCellInfo, m.Width*m.Height),
 		rawMap:   m,
 		objIndex: make(map[int32]any),
+		players:  make(map[int32]*PlayObject),
 	}
 
 	for y := 0; y < m.Height; y++ {
@@ -302,7 +306,16 @@ func (e *Environment) AddObject(x, y int, objType byte, obj any) bool {
 		Obj:  obj,
 	})
 	if objType == OS_MOVINGOBJECT && base != nil {
+		if e.objIndex == nil {
+			e.objIndex = make(map[int32]any)
+		}
 		e.objIndex[base.ID] = obj
+		if p, ok := obj.(*PlayObject); ok {
+			if e.players == nil {
+				e.players = make(map[int32]*PlayObject)
+			}
+			e.players[p.ID] = p
+		}
 	}
 	return true
 }
@@ -320,6 +333,9 @@ func (e *Environment) RemoveObject(x, y int, objType byte, obj any) bool {
 			cell.ObjList = append(cell.ObjList[:i], cell.ObjList[i+1:]...)
 			if objType == OS_MOVINGOBJECT && target != nil {
 				delete(e.objIndex, target.ID)
+				if _, ok := obj.(*PlayObject); ok {
+					delete(e.players, target.ID)
+				}
 			}
 			return true
 		}
@@ -406,13 +422,32 @@ func (e *Environment) getPlayerByBase(base *BaseObject) *PlayObject {
 	return nil
 }
 
-func (e *Environment) broadcastRefMsg(center *BaseObject, ident int, sourceID int32, param1, param2, param3 int) {
-	objs := e.GetRangeObjects(center.CurrX, center.CurrY, viewRange)
-	for _, obj := range objs {
-		p, ok := obj.(*PlayObject)
-		if !ok || p.Ghost {
+// forEachNearbyPlayer 遍历本地图距 (x, y) 切比雪夫距离 <= radius 的在线非幽灵玩家。
+// 无人地图 O(1) 返回，不扫描地图格子也不分配临时去重 map。
+func (e *Environment) forEachNearbyPlayer(x, y, radius int, fn func(*PlayObject)) {
+	if e == nil || len(e.players) == 0 {
+		return
+	}
+	for _, p := range e.players {
+		if p.Ghost {
 			continue
 		}
+		dx := p.CurrX - x
+		if dx < 0 {
+			dx = -dx
+		}
+		dy := p.CurrY - y
+		if dy < 0 {
+			dy = -dy
+		}
+		if dx <= radius && dy <= radius {
+			fn(p)
+		}
+	}
+}
+
+func (e *Environment) broadcastRefMsg(center *BaseObject, ident int, sourceID int32, param1, param2, param3 int) {
+	e.forEachNearbyPlayer(center.CurrX, center.CurrY, viewRange, func(p *PlayObject) {
 		p.msgMu.Lock()
 		p.msgList = append(p.msgList, SendMessage{
 			Ident:    ident,
@@ -422,7 +457,7 @@ func (e *Environment) broadcastRefMsg(center *BaseObject, ident int, sourceID in
 			SourceID: sourceID,
 		})
 		p.msgMu.Unlock()
-	}
+	})
 }
 
 // broadcastStruckMsg 广播受击消息（Delphi RM_STRUCK，ObjBase.pas:4514-4518）。
@@ -430,12 +465,7 @@ func (e *Environment) broadcastRefMsg(center *BaseObject, ident int, sourceID in
 // （RM_STRUCK_MAG 为 1，进 SM_STRUCK body 的 lTag2）。
 // broadcastRefMsg 无 Dir 字段，受击需要携带命中类型故单列。
 func (e *Environment) broadcastStruckMsg(center *BaseObject, attackerID int32, hp, maxHP, damage, kind int) {
-	objs := e.GetRangeObjects(center.CurrX, center.CurrY, viewRange)
-	for _, obj := range objs {
-		p, ok := obj.(*PlayObject)
-		if !ok || p.Ghost {
-			continue
-		}
+	e.forEachNearbyPlayer(center.CurrX, center.CurrY, viewRange, func(p *PlayObject) {
 		p.msgMu.Lock()
 		p.msgList = append(p.msgList, SendMessage{
 			Ident:    RM_STRUCK,
@@ -447,7 +477,7 @@ func (e *Environment) broadcastStruckMsg(center *BaseObject, attackerID int32, h
 			TargetID: attackerID, // 在命中时记录，避免同一帧内被下一次攻击覆盖。
 		})
 		p.msgMu.Unlock()
-	}
+	})
 }
 
 // broadcastDeathMsg 向附近玩家广播死亡消息。justDied=true 发送
@@ -459,12 +489,7 @@ func (e *Environment) broadcastDeathMsg(center *BaseObject, sourceID int32, x, y
 	if justDied {
 		param3 = 1
 	}
-	objs := e.GetRangeObjects(center.CurrX, center.CurrY, viewRange)
-	for _, obj := range objs {
-		p, ok := obj.(*PlayObject)
-		if !ok || p.Ghost {
-			continue
-		}
+	e.forEachNearbyPlayer(center.CurrX, center.CurrY, viewRange, func(p *PlayObject) {
 		p.msgMu.Lock()
 		p.msgList = append(p.msgList, SendMessage{
 			Ident:    RM_DEATH,
@@ -475,19 +500,14 @@ func (e *Environment) broadcastDeathMsg(center *BaseObject, sourceID int32, x, y
 			SourceID: sourceID,
 		})
 		p.msgMu.Unlock()
-	}
+	})
 }
 
 // broadcastSkeletonMsg 向附近玩家广播尸体骨架化（Delphi RM_SKELETON，
 // ObjBase.pas:17489, :5558-5568）。broadcastRefMsg 无 Dir 字段，
 // 故单独实现（骨架朝向需传给客户端）。
 func (e *Environment) broadcastSkeletonMsg(center *BaseObject, sourceID int32, x, y, dir int) {
-	objs := e.GetRangeObjects(center.CurrX, center.CurrY, viewRange)
-	for _, obj := range objs {
-		p, ok := obj.(*PlayObject)
-		if !ok || p.Ghost {
-			continue
-		}
+	e.forEachNearbyPlayer(center.CurrX, center.CurrY, viewRange, func(p *PlayObject) {
 		p.msgMu.Lock()
 		p.msgList = append(p.msgList, SendMessage{
 			Ident:    RM_SKELETON,
@@ -497,7 +517,7 @@ func (e *Environment) broadcastSkeletonMsg(center *BaseObject, sourceID int32, x
 			SourceID: sourceID,
 		})
 		p.msgMu.Unlock()
-	}
+	})
 }
 
 // broadcastMonsterAttackMsg 广播怪物远程攻击消息（RM_FLYAXE/RM_LIGHTING）。
@@ -505,11 +525,9 @@ func (e *Environment) broadcastSkeletonMsg(center *BaseObject, sourceID int32, x
 // Param1=x, Param2=y, Param3=目标ID, Dir=朝向（ObjBase.pas:6100-6133
 // 的 ProcessMsg 布局：lParam1/lParam2=坐标, wParam=dir, nParam3=目标）。
 func (e *Environment) broadcastMonsterAttackMsg(center *BaseObject, ident int, sourceID int32, x, y, dir int, targetID int32) {
-	objs := e.GetRangeObjects(center.CurrX, center.CurrY, viewRange)
-	for _, obj := range objs {
-		p, ok := obj.(*PlayObject)
-		if !ok || p.Ghost || p.ID == sourceID {
-			continue
+	e.forEachNearbyPlayer(center.CurrX, center.CurrY, viewRange, func(p *PlayObject) {
+		if p.ID == sourceID {
+			return
 		}
 		p.msgMu.Lock()
 		p.msgList = append(p.msgList, SendMessage{
@@ -521,7 +539,7 @@ func (e *Environment) broadcastMonsterAttackMsg(center *BaseObject, ident int, s
 			SourceID: sourceID,
 		})
 		p.msgMu.Unlock()
-	}
+	})
 }
 
 // maxGoldPile 单堆金币上限（Delphi Envir.pas:205-228 合并阈值 2000）。

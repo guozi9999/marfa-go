@@ -152,6 +152,9 @@ type Actor struct {
 	ShowHPUntil       int64 // SMInstanceHealGuage: 血条到期时间（0=常驻，Delphi 2s）
 	HP                int   // m_Abil.HP：SMStruck/SMHealthSpellChanged 同步
 	MaxHP             int   // m_Abil.MaxHP
+	hpLabel           string
+	hpLabelHP         int
+	hpLabelMax        int
 
 	// NPC 特效覆盖层（Delphi TNpcActor: Actor.pas:760-775）
 	NpcUseEffect     bool  // m_boUseEffect
@@ -1268,6 +1271,45 @@ func (a *Actor) GetBodyImage(resources *engine.ResourceManager) *wil.Image {
 }
 
 // bodyImageAtFrame 按指定帧索引查找身体精灵，供当前帧绘制和固定站姿定位共用。
+func (a *Actor) hpLabelText(hp, maxHP int) string {
+	if a.hpLabel == "" || a.hpLabelHP != hp || a.hpLabelMax != maxHP {
+		a.hpLabel = fmt.Sprintf("%d/%d", hp, maxHP)
+		a.hpLabelHP = hp
+		a.hpLabelMax = maxHP
+	}
+	return a.hpLabel
+}
+
+// bodyInfoAtFrame 只读取图片头中的尺寸和热点，不触发像素解码。
+func (a *Actor) bodyInfoAtFrame(resources *engine.ResourceManager, frame int) (wil.ImageInfo, bool) {
+	if resources == nil {
+		return wil.ImageInfo{}, false
+	}
+	switch a.Type {
+	case ActorHuman:
+		if resources.Hum == nil {
+			return wil.ImageInfo{}, false
+		}
+		idx := HumanFrame*a.Dress + frame
+		if info, ok := resources.Hum.Info(idx); ok {
+			return info, true
+		}
+		if a.Dress != 0 {
+			return resources.Hum.Info(frame)
+		}
+	case ActorMonster:
+		if monFile := a.getMonFile(resources); monFile != nil {
+			return monFile.Info(GetMonOffset(a.Appearance) + frame)
+		}
+	case ActorNPC:
+		if resources.Npc == nil || (a.Appearance >= 42 && a.Appearance <= 47) {
+			return wil.ImageInfo{}, false
+		}
+		return resources.Npc.Info(GetNpcOffset(a.Appearance) + frame)
+	}
+	return wil.ImageInfo{}, false
+}
+
 func (a *Actor) bodyImageAtFrame(resources *engine.ResourceManager, frame int) *wil.Image {
 	switch a.Type {
 	case ActorHuman:
@@ -1425,8 +1467,7 @@ func (a *Actor) spriteBounds(hotX, hotY, width, height float64) (left, top, w, h
 
 // drawBody 绘制怪物或 NPC 的身体和随动作叠加的特效。
 func (a *Actor) drawBody(glState *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, proj [16]float32) {
-	img := a.GetBodyImage(resources)
-	if img == nil || img.RGBA == nil {
+	if a.Type == ActorNPC && a.Appearance >= 42 && a.Appearance <= 47 {
 		return
 	}
 	wilFile := getWilFile(resources, a.Type, a.Appearance)
@@ -1434,18 +1475,18 @@ func (a *Actor) drawBody(glState *engine.GLState, resources *engine.ResourceMana
 		return
 	}
 	texIdx := a.getTextureIndex()
-	tex := resources.GetTexture(wilFile, texIdx)
-	if tex == 0 {
+	sp, ok := resources.GetSprite(wilFile, texIdx)
+	if !ok || sp.Tex == 0 {
 		return
 	}
-	left, top, width, height := a.spriteBounds(float64(img.HotX), float64(img.HotY), float64(img.Width), float64(img.Height))
+	left, top, width, height := a.spriteBounds(float64(sp.HotX), float64(sp.HotY), float64(sp.Width), float64(sp.Height))
 	drawX, drawY := screenX+float32(left), screenY+float32(top)
 	w, h := float32(width), float32(height)
 
 	if debugRenderFrame <= 2 {
 		// 统计 alpha 分布
 		transparent, opaqueBlack, opaqueOther := 0, 0, 0
-		if img.RGBA != nil {
+		if img := wilFile.GetImage(texIdx); img != nil && img.RGBA != nil {
 			for y := 0; y < img.Height; y++ {
 				for x := 0; x < img.Width; x++ {
 					off := (y*img.Width + x) * 4
@@ -1461,7 +1502,7 @@ func (a *Actor) drawBody(glState *engine.GLState, resources *engine.ResourceMana
 			}
 		}
 		log.Logf(log.LevelInfo, "Actor", "drawBody type=%d appr=%d texIdx=%d tex=%d pos=(%.0f,%.0f) drawAt=(%.0f,%.0f) size=(%.0f,%.0f) hot=(%d,%d) state=0x%08X alpha=%s transparent=%d opaqueBlack=%d opaqueOther=%d",
-			a.Type, a.Appearance, texIdx, tex, screenX, screenY, drawX, drawY, w, h, img.HotX, img.HotY, a.State,
+			a.Type, a.Appearance, texIdx, sp.Tex, screenX, screenY, drawX, drawY, w, h, sp.HotX, sp.HotY, a.State,
 			fmtAlpha(stateAlpha(a.State)), transparent, opaqueBlack, opaqueOther)
 	}
 
@@ -1478,10 +1519,10 @@ func (a *Actor) drawBody(glState *engine.GLState, resources *engine.ResourceMana
 	}
 	spec := monEffectSpec(a.Race)
 	if a.Type == ActorMonster && !a.Death && a.State&protocol.StateStoneMode != 0 && (spec == nil || !spec.StoneFrames) {
-		glState.DrawQuadGray(tex, drawX, drawY, w, h, stateAlpha(a.State), proj)
+		glState.DrawQuadGray(sp.Tex, drawX, drawY, w, h, stateAlpha(a.State), proj)
 	} else {
 		tr, tg, tb, tinted := getStateTint(a.State)
-		drawTintedQuad(glState, tex, drawX, drawY, w, h, tr, tg, tb, tinted, stateAlpha(a.State), proj)
+		drawTintedQuad(glState, sp.Tex, drawX, drawY, w, h, tr, tg, tb, tinted, stateAlpha(a.State), proj)
 	}
 	if blend {
 		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
@@ -1509,19 +1550,12 @@ func (a *Actor) drawBrokenOverlay(glState *engine.GLState, resources *engine.Res
 		return
 	}
 	idx := GetMonOffset(a.Appearance) + 8 + a.Dir
-	if idx < 0 || idx >= file.Count {
+	sp, ok := resources.GetSprite(file, idx)
+	if !ok || sp.Tex == 0 {
 		return
 	}
-	img := file.GetImage(idx)
-	if img == nil || img.RGBA == nil {
-		return
-	}
-	tex := resources.GetTexture(file, idx)
-	if tex == 0 {
-		return
-	}
-	glState.DrawQuad(tex, screenX+float32(img.HotX), screenY+float32(img.HotY),
-		float32(img.Width), float32(img.Height), proj)
+	glState.DrawQuad(sp.Tex, screenX+float32(sp.HotX), screenY+float32(sp.HotY),
+		float32(sp.Width), float32(sp.Height), proj)
 }
 
 // DrawNpcEffect 绘制 NPC 特效覆盖层（Delphi TNpcActor.DrawEff: Actor.pas:3000-3010）。
@@ -1531,19 +1565,12 @@ func (a *Actor) DrawNpcEffect(glState *engine.GLState, resources *engine.Resourc
 		return
 	}
 	idx := GetNpcOffset(a.Appearance) + a.NpcEffectFrame
-	if idx < 0 || idx >= resources.Npc.Count {
-		return
-	}
-	img := resources.Npc.GetImage(idx)
-	if img == nil || img.RGBA == nil {
-		return
-	}
-	tex := resources.GetTexture(resources.Npc, idx)
-	if tex == 0 {
+	sp, ok := resources.GetSprite(resources.Npc, idx)
+	if !ok || sp.Tex == 0 {
 		return
 	}
 
-	effX, effY := float32(img.HotX), float32(img.HotY)
+	effX, effY := float32(sp.HotX), float32(sp.HotY)
 	switch a.Appearance {
 	case 42:
 		effX += 71
@@ -1569,7 +1596,7 @@ func (a *Actor) DrawNpcEffect(glState *engine.GLState, resources *engine.Resourc
 	drawY := screenY + effY + float32(a.ShiftY)
 
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-	glState.DrawQuad(tex, drawX, drawY, float32(img.Width), float32(img.Height), proj)
+	glState.DrawQuad(sp.Tex, drawX, drawY, float32(sp.Width), float32(sp.Height), proj)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 }
 
@@ -1599,23 +1626,20 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 
 	bodyIdx := HumanFrame*a.Dress + a.CurrentFrame
 	if resources.Hum != nil && bodyIdx >= 0 && bodyIdx < resources.Hum.Count {
-		img := resources.Hum.GetImage(bodyIdx)
-		if img == nil || img.RGBA == nil {
+		sp, ok := resources.GetSprite(resources.Hum, bodyIdx)
+		if !ok && a.Dress != 0 {
 			// Delphi Actor.pas:3704-3705: 取图失败回退 Dress=0
 			bodyIdx = a.CurrentFrame
-			if bodyIdx >= 0 && bodyIdx < resources.Hum.Count {
-				img = resources.Hum.GetImage(bodyIdx)
-			}
+			sp, ok = resources.GetSprite(resources.Hum, bodyIdx)
 		}
-		if img != nil && img.RGBA != nil {
-			tex := resources.GetTexture(resources.Hum, bodyIdx)
-			if tex != 0 {
-				w := float32(img.Width)
-				h := float32(img.Height)
-				bx := screenX + float32(img.HotX)
-				by := screenY + float32(img.HotY)
-				if debugRenderFrame <= 2 {
-					transparent, opaqueBlack, opaqueOther := 0, 0, 0
+		if ok && sp.Tex != 0 {
+			w := float32(sp.Width)
+			h := float32(sp.Height)
+			bx := screenX + float32(sp.HotX)
+			by := screenY + float32(sp.HotY)
+			if debugRenderFrame <= 2 {
+				transparent, opaqueBlack, opaqueOther := 0, 0, 0
+				if img := resources.Hum.GetImage(bodyIdx); img != nil && img.RGBA != nil {
 					for yy := 0; yy < img.Height; yy++ {
 						for xx := 0; xx < img.Width; xx++ {
 							off := (yy*img.Width + xx) * 4
@@ -1629,11 +1653,11 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 							}
 						}
 					}
-					log.Logf(log.LevelInfo, "Actor", "drawHuman bodyIdx=%d tex=%d screenPos=(%.0f,%.0f) drawAt=(%.0f,%.0f) size=(%.0f,%.0f) hot=(%d,%d) blend=%v tint=%v alpha=%s T=%d B=%d O=%d",
-						bodyIdx, tex, screenX, screenY, bx, by, w, h, img.HotX, img.HotY, blend, useTint, fmtAlpha(alpha), transparent, opaqueBlack, opaqueOther)
 				}
-				drawTintedQuad(glState, tex, bx, by, w, h, tintR, tintG, tintB, useTint, alpha, proj)
+				log.Logf(log.LevelInfo, "Actor", "drawHuman bodyIdx=%d tex=%d screenPos=(%.0f,%.0f) drawAt=(%.0f,%.0f) size=(%.0f,%.0f) hot=(%d,%d) blend=%v tint=%v alpha=%s T=%d B=%d O=%d",
+					bodyIdx, sp.Tex, screenX, screenY, bx, by, w, h, sp.HotX, sp.HotY, blend, useTint, fmtAlpha(alpha), transparent, opaqueBlack, opaqueOther)
 			}
+			drawTintedQuad(glState, sp.Tex, bx, by, w, h, tintR, tintG, tintB, useTint, alpha, proj)
 		}
 	}
 
@@ -1652,18 +1676,12 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 	}
 	if a.HairOffset >= 0 && resources.Hair != nil {
 		hairIdx := a.HairOffset + a.CurrentFrame
-		if hairIdx >= 0 && hairIdx < resources.Hair.Count {
-			img := resources.Hair.GetImage(hairIdx)
-			if img != nil && img.RGBA != nil {
-				tex := resources.GetTexture(resources.Hair, hairIdx)
-				if tex != 0 {
-					w := float32(img.Width)
-					h := float32(img.Height)
-					hx := screenX + float32(img.HotX)
-					hy := screenY + float32(img.HotY)
-					drawTintedQuad(glState, tex, hx, hy, w, h, tintR, tintG, tintB, useTint, alpha, proj)
-				}
-			}
+		if sp, ok := resources.GetSprite(resources.Hair, hairIdx); ok && sp.Tex != 0 {
+			w := float32(sp.Width)
+			h := float32(sp.Height)
+			hx := screenX + float32(sp.HotX)
+			hy := screenY + float32(sp.HotY)
+			drawTintedQuad(glState, sp.Tex, hx, hy, w, h, tintR, tintG, tintB, useTint, alpha, proj)
 		}
 	}
 
@@ -1684,15 +1702,11 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 			bubbleBase = 3890 // MAGBUBBLEBASE
 		}
 		frame := bubbleBase + (a.EffectFrame % 3)
-		if frame >= 0 && frame < resources.Magic.Count {
-			if img := resources.Magic.GetImage(frame); img != nil && img.RGBA != nil {
-				if tex := resources.GetTexture(resources.Magic, frame); tex != 0 {
-					gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-					glState.DrawQuad(tex, screenX+float32(img.HotX), screenY+float32(img.HotY),
-						float32(img.Width), float32(img.Height), proj)
-					gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-				}
-			}
+		if sp, ok := resources.GetSprite(resources.Magic, frame); ok && sp.Tex != 0 {
+			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
+			glState.DrawQuad(sp.Tex, screenX+float32(sp.HotX), screenY+float32(sp.HotY),
+				float32(sp.Width), float32(sp.Height), proj)
+			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 		}
 	}
 
@@ -1704,18 +1718,11 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 	}
 	if showSpell && a.EffectNumber > 0 && spellFrame >= 0 {
 		f, base := getEffectBase(resources, a.EffectNumber-1, 0)
-		if f != nil {
-			spellIdx := base + spellFrame
-			if spellIdx >= 0 && spellIdx < f.Count {
-				if img := f.GetImage(spellIdx); img != nil && img.RGBA != nil {
-					if tex := resources.GetTexture(f, spellIdx); tex != 0 {
-						gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-						glState.DrawQuad(tex, screenX+float32(img.HotX), screenY+float32(img.HotY),
-							float32(img.Width), float32(img.Height), proj)
-						gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-					}
-				}
-			}
+		if sp, ok := resources.GetSprite(f, base+spellFrame); ok && sp.Tex != 0 {
+			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
+			glState.DrawQuad(sp.Tex, screenX+float32(sp.HotX), screenY+float32(sp.HotY),
+				float32(sp.Width), float32(sp.Height), proj)
+			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 		}
 	}
 
@@ -1723,15 +1730,11 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 	if a.HitEffectNumber > 0 {
 		if wilFile, base := getEffectBase(resources, a.HitEffectNumber-1, 1); wilFile != nil {
 			hitIdx := base + a.Dir*10 + (a.CurrentFrame - a.StartFrame)
-			if hitIdx >= 0 && hitIdx < wilFile.Count {
-				if img := wilFile.GetImage(hitIdx); img != nil && img.RGBA != nil {
-					if tex := resources.GetTexture(wilFile, hitIdx); tex != 0 {
-						gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-						glState.DrawQuad(tex, screenX+float32(img.HotX), screenY+float32(img.HotY),
-							float32(img.Width), float32(img.Height), proj)
-						gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-					}
-				}
+			if sp, ok := resources.GetSprite(wilFile, hitIdx); ok && sp.Tex != 0 {
+				gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
+				glState.DrawQuad(sp.Tex, screenX+float32(sp.HotX), screenY+float32(sp.HotY),
+					float32(sp.Width), float32(sp.Height), proj)
+				gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 			}
 		}
 	}
@@ -1739,15 +1742,11 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 	// D2 Layer 10: 武器光效
 	if a.WeaponEffect > 0 && resources.Magic != nil {
 		wpEffIdx := 3750 + a.Dir*10 + (a.EffectFrame % 5) // WPEFFECTBASE, MAXWPEFFECTFRAME=5
-		if wpEffIdx >= 0 && wpEffIdx < resources.Magic.Count {
-			if img := resources.Magic.GetImage(wpEffIdx); img != nil && img.RGBA != nil {
-				if tex := resources.GetTexture(resources.Magic, wpEffIdx); tex != 0 {
-					gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-					glState.DrawQuad(tex, screenX+float32(img.HotX), screenY+float32(img.HotY),
-						float32(img.Width), float32(img.Height), proj)
-					gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-				}
-			}
+		if sp, ok := resources.GetSprite(resources.Magic, wpEffIdx); ok && sp.Tex != 0 {
+			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
+			glState.DrawQuad(sp.Tex, screenX+float32(sp.HotX), screenY+float32(sp.HotY),
+				float32(sp.Width), float32(sp.Height), proj)
+			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 		}
 	}
 
@@ -1758,21 +1757,14 @@ func (a *Actor) drawHuman(glState *engine.GLState, resources *engine.ResourceMan
 
 func (a *Actor) drawWeaponLayer(gl *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, tintR, tintG, tintB float32, useTint bool, alpha float32, proj [16]float32) {
 	weaponIdx := HumanFrame*a.Weapon + a.CurrentFrame
-	if resources.Weapon == nil || weaponIdx < 0 || weaponIdx >= resources.Weapon.Count {
+	sp, ok := resources.GetSprite(resources.Weapon, weaponIdx)
+	if !ok || sp.Tex == 0 {
 		return
 	}
-	img := resources.Weapon.GetImage(weaponIdx)
-	if img == nil || img.RGBA == nil {
-		return
-	}
-	tex := resources.GetTexture(resources.Weapon, weaponIdx)
-	if tex == 0 {
-		return
-	}
-	w := float32(img.Width)
-	h := float32(img.Height)
-	wy := screenY + float32(img.HotY)
-	drawTintedQuad(gl, tex, screenX+float32(img.HotX), wy, w, h, tintR, tintG, tintB, useTint, alpha, proj)
+	w := float32(sp.Width)
+	h := float32(sp.Height)
+	wy := screenY + float32(sp.HotY)
+	drawTintedQuad(gl, sp.Tex, screenX+float32(sp.HotX), wy, w, h, tintR, tintG, tintB, useTint, alpha, proj)
 }
 
 func (a *Actor) drawWingLayer(glState *engine.GLState, resources *engine.ResourceManager, screenX, screenY float32, tintR, tintG, tintB float32, useTint bool, alpha float32, proj [16]float32) {
@@ -1795,23 +1787,16 @@ func (a *Actor) drawWingLayer(glState *engine.GLState, resources *engine.Resourc
 		}
 	}
 
-	if wilFile == nil || wingIdx < 0 || wingIdx >= wilFile.Count {
+	sp, ok := resources.GetSprite(wilFile, wingIdx)
+	if !ok || sp.Tex == 0 {
 		return
 	}
-	img := wilFile.GetImage(wingIdx)
-	if img == nil || img.RGBA == nil {
-		return
-	}
-	tex := resources.GetTexture(wilFile, wingIdx)
-	if tex == 0 {
-		return
-	}
-	w := float32(img.Width)
-	h := float32(img.Height)
-	wy := screenY + float32(img.HotY)
+	w := float32(sp.Width)
+	h := float32(sp.Height)
+	wy := screenY + float32(sp.HotY)
 	// Delphi Actor.pas:3767-3880: 翅膀始终使用加法混合（DrawBlend）
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-	drawTintedQuad(glState, tex, screenX+float32(img.HotX), wy, w, h, tintR, tintG, tintB, useTint, alpha, proj)
+	drawTintedQuad(glState, sp.Tex, screenX+float32(sp.HotX), wy, w, h, tintR, tintG, tintB, useTint, alpha, proj)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 }
 

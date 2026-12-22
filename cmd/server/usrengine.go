@@ -28,8 +28,9 @@ type UserEngine struct {
 	monGenPath   string
 	npcConfigDir string
 
-	Monsters []*MonsterObject
-	Npcs     []*NpcObject
+	Monsters    []*MonsterObject
+	monsterByID map[int32]*MonsterObject
+	Npcs        []*NpcObject
 	// shopBuyable 记录所有可购买商店目录中的商品索引（内挂物品分级用）。
 	shopBuyable   map[int]bool
 	MonGenList    []MonGenEntry
@@ -109,10 +110,20 @@ func NewUserEngine(db *storage.Database, mapMgr *MapManager) *UserEngine {
 		PlayObjectList: make(map[int32]*PlayObject),
 		db:             db,
 		mapMgr:         mapMgr,
+		monsterByID:    make(map[int32]*MonsterObject),
 		nextMonsterID:  100000,
 		nextItemID:     200000,
 		Parties:        make(map[int32]*Party),
 	}
+}
+
+// addMonster 将怪物加入轮询列表与 ID 索引。
+func (e *UserEngine) addMonster(mon *MonsterObject) {
+	e.Monsters = append(e.Monsters, mon)
+	if e.monsterByID == nil {
+		e.monsterByID = make(map[int32]*MonsterObject)
+	}
+	e.monsterByID[mon.ID] = mon
 }
 
 // initItemIDs 在载入世界前恢复编号起点，避免新发放物品与旧存档撞号。
@@ -160,9 +171,21 @@ func (e *UserEngine) GetPlayer(id int32) *PlayObject {
 }
 
 func (e *UserEngine) GetMonster(id int32) *MonsterObject {
-	for _, mon := range e.Monsters {
-		if mon.ID == id && !mon.Ghost {
-			return mon
+	if e.monsterByID != nil {
+		if mon, ok := e.monsterByID[id]; ok {
+			if !mon.Ghost {
+				return mon
+			}
+			delete(e.monsterByID, id)
+			return nil
+		}
+	}
+	// 兼容直接向 e.Monsters 追加的单元测试。
+	if len(e.monsterByID) < len(e.Monsters) {
+		for _, mon := range e.Monsters {
+			if mon.ID == id && !mon.Ghost {
+				return mon
+			}
 		}
 	}
 	return nil
@@ -238,11 +261,17 @@ func (e *UserEngine) SaveAllPlayers(db *storage.Database) {
 }
 
 func (e *UserEngine) ProcessNpcs() {
+	var batch []storage.NpcDataRecord
 	for _, npc := range e.Npcs {
 		if npc.IsMerchant && len(npc.RefillConfig) > 0 {
 			npc.RefillGoods(e.ItemDB, e)
 		}
-		npc.SaveData(e.db)
+		if recs := npc.collectDirtyData(); len(recs) > 0 {
+			batch = append(batch, recs...)
+		}
+	}
+	if e.db != nil && len(batch) > 0 {
+		e.db.SaveNpcDataBatch(batch)
 	}
 }
 
