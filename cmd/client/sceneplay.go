@@ -1145,6 +1145,7 @@ func (s *PlayScene) Render(glState *engine.GLState, proj [16]float32) {
 			s.gray.unbind()
 			s.gl.SetViewport(0, 0, fbW, fbH)
 			s.gray.draw(engine.OrthoProj(ScreenWidth, ScreenHeight))
+			s.gl.InvalidateState()
 		} else {
 			s.renderWorld(proj, actors)
 		}
@@ -1248,12 +1249,13 @@ func (s *PlayScene) renderWorld(proj [16]float32, actors []*Actor) {
 		}
 	}
 
-	s.renderFrontWithActors(fStartX, fStartY, fEndX, fEndY, view, proj, actors)
+	groundItems := s.sortedGroundItems()
+	s.renderFrontWithActors(fStartX, fStartY, fEndX, fEndY, view, proj, actors, groundItems)
 	// 晚层特效（爆炸类，Delphi m_EffectList.DrawEff，PlayScn.pas:1328-1335）。
 	s.effects.Render(s.gl, s.resources, proj)
 
 	// 物品闪光/名字画在晚层特效之后（PlayScn.pas:1347-1396）。
-	s.renderGroundItemFlash(fStartX, fStartY, fEndX, fEndY, proj)
+	s.renderGroundItemFlash(fStartX, fStartY, fEndX, fEndY, proj, groundItems)
 
 	for _, ft := range s.floatingTexts {
 		if s.text != nil {
@@ -1262,7 +1264,7 @@ func (s *PlayScene) renderWorld(proj [16]float32, actors []*Actor) {
 	}
 }
 
-func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, view mapViewport, proj [16]float32, actors []*Actor) {
+func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, view mapViewport, proj [16]float32, actors []*Actor, groundItems []*GroundItemInfo) {
 	// 阶段 A：先绘制 48×32 地面层前景物件——它们始终在所有角色后面
 	// （PlayScn.pas:1064-1108）。
 	startX, startY, endX, endY := s.cam.ViewportTiles(0, 0)
@@ -1279,7 +1281,6 @@ func (s *PlayScene) renderFrontWithActors(fStartX, fStartY, fEndX, fEndY int, vi
 
 	// 阶段 B：逐行 Y 排序——大型/混合前景物件、地图事件、
 	// 地面物品和角色按行交错绘制（PlayScn.pas:1124-1249）。
-	groundItems := s.sortedGroundItems()
 	actorIdx := 0
 
 	for y := fStartY; y <= fEndY; y++ {
@@ -1359,8 +1360,8 @@ func (s *PlayScene) drawWorldActor(a *Actor, proj [16]float32) {
 // renderGroundItemFlash 绘制可视范围内地面物品的闪光圈与名称。
 // Delphi 中物品闪光画在 m_EffectList 之后（PlayScn.pas:1347-1396），
 // 故从 renderFrontWithActors 移出，由 Render 在晚层特效之后调用。
-func (s *PlayScene) renderGroundItemFlash(fStartX, fStartY, fEndX, fEndY int, proj [16]float32) {
-	for _, gi := range s.sortedGroundItems() {
+func (s *PlayScene) renderGroundItemFlash(fStartX, fStartY, fEndX, fEndY int, proj [16]float32, groundItems []*GroundItemInfo) {
+	for _, gi := range groundItems {
 		if gi.X < fStartX || gi.X > fEndX || gi.Y < fStartY || gi.Y > fEndY || !s.groundItemVisible(gi) {
 			continue
 		}
@@ -1491,12 +1492,24 @@ func (s *PlayScene) drawActorLabels(proj [16]float32, actors []*Actor) {
 	if s.text != nil {
 		lineHeight = float32(max(14, s.text.LineHeight()))
 	}
+	var viewLeft, viewTop, viewRight, viewBottom float32
+	hasView := s.cam != nil
+	if hasView {
+		const pad = 160
+		viewLeft = float32(s.cam.X) - pad
+		viewTop = float32(s.cam.Y) - pad
+		viewRight = float32(s.cam.X+float64(s.cam.ViewW)/s.cam.Zoom) + pad
+		viewBottom = float32(s.cam.Y+float64(s.cam.ViewH)/s.cam.Zoom) + pad
+	}
 	for _, a := range actors {
 		if s.hideMonsterCorpse(a) {
 			continue
 		}
 		worldX := float32(float64(a.Rx*engine.TileWidth) + a.ShiftX)
 		worldY := float32(float64(a.Ry*engine.TileHeight) + a.ShiftY)
+		if hasView && (worldX < viewLeft || worldX > viewRight || worldY < viewTop || worldY > viewBottom) {
+			continue
+		}
 		if a.Death {
 			s.drawChatBubble(a, worldX, worldY-12, proj)
 			continue
@@ -1513,9 +1526,8 @@ func (s *PlayScene) drawActorLabels(proj [16]float32, actors []*Actor) {
 			if a.MonAction != nil {
 				standFrame = a.MonAction.ActStand.Start
 			}
-			standImage := a.bodyImageAtFrame(s.resources, standFrame)
-			if standImage != nil && standImage.Height > 0 {
-				_, top, _, height := a.spriteBounds(float64(standImage.HotX), float64(standImage.HotY), float64(standImage.Width), float64(standImage.Height))
+			if info, ok := a.bodyInfoAtFrame(s.resources, standFrame); ok && info.Height > 0 {
+				_, top, _, height := a.spriteBounds(float64(info.HotX), float64(info.HotY), float64(info.Width), float64(info.Height))
 				y = min(y, worldY+float32(top)-4)
 				nameY = worldY + float32(top+height/2)
 			}
@@ -1548,7 +1560,7 @@ func (s *PlayScene) drawActorLabels(proj [16]float32, actors []*Actor) {
 			}
 			if s.text != nil {
 				y -= lineHeight
-				label := fmt.Sprintf("%d/%d", hp, maxHP)
+				label := a.hpLabelText(hp, maxHP)
 				x := centerX - float32(s.text.MeasureText(label))/2
 				if a.Type == ActorMonster {
 					s.text.DrawTextOutline(label, x, y-1, 0.78, 0.76, 0.71, 1, 0, 0, 0, 0.9, proj)
@@ -1649,6 +1661,9 @@ func (s *PlayScene) drawFrontSmall(info *mapformat.CellInfo, x, y int, view mapV
 		return
 	}
 	tex = s.uploadMapTexture(s.objectsCaches[int(info.FrontArea)], loader, idx, tex)
+	if tex.id == 0 {
+		return
+	}
 	s.gl.DrawQuad(tex.id, wx, wy, float32(tex.width), float32(tex.height), proj)
 }
 
@@ -1674,6 +1689,9 @@ func (s *PlayScene) drawFrontLarge(info *mapformat.CellInfo, x, y int, view mapV
 		return
 	}
 	tex = s.uploadMapTexture(s.objectsCaches[int(info.FrontArea)], loader, idx, tex)
+	if tex.id == 0 {
+		return
+	}
 	if isBlend {
 		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
 	}
@@ -1714,7 +1732,7 @@ func (s *PlayScene) getObjectsLoader(area int) *wil.File {
 	return f
 }
 
-// readMapTexture 读取并缓存地图图像尺寸和偏移，不上传画面外的前景物件。
+// readMapTexture 只读取并缓存地图图像头中的尺寸和热点，不解码画面外的前景物件像素。
 func readMapTexture(cache map[int]mapTexture, file *wil.File, idx int) mapTexture {
 	if tex, ok := cache[idx]; ok {
 		return tex
@@ -1722,21 +1740,24 @@ func readMapTexture(cache map[int]mapTexture, file *wil.File, idx int) mapTextur
 	if file == nil || idx < 0 || idx >= file.Count {
 		return mapTexture{}
 	}
-	img := file.GetImage(idx)
 	var tex mapTexture
-	if img != nil && img.RGBA != nil {
-		tex = mapTexture{width: img.Width, height: img.Height, hotX: img.HotX, hotY: img.HotY}
+	if info, ok := file.Info(idx); ok {
+		tex = mapTexture{width: info.Width, height: info.Height, hotX: info.HotX, hotY: info.HotY}
 	}
 	cache[idx] = tex
 	return tex
 }
 
-// uploadMapTexture 在首次实际绘制时上传纹理，上传后释放 CPU 像素。
+// uploadMapTexture 在首次实际绘制时解码并上传纹理，上传后立即释放 CPU 像素。
 func (s *PlayScene) uploadMapTexture(cache map[int]mapTexture, file *wil.File, idx int, tex mapTexture) mapTexture {
 	if tex.id != 0 || tex.width == 0 {
 		return tex
 	}
 	img := file.GetImage(idx)
+	if img == nil || img.RGBA == nil {
+		cache[idx] = mapTexture{}
+		return mapTexture{}
+	}
 	tex.id = s.gl.UploadTexture(img.RGBA)
 	cache[idx] = tex
 	file.ReleasePixels(idx)
@@ -2601,10 +2622,12 @@ func (s *PlayScene) findTargetActor(wx, wy float64, liveOnly bool) *Actor {
 	// SortedByY 按 Ry 升序（渲染由后往前）；命中检测反序遍历，
 	// 让绘制在最上层（Y 最大）的 Actor 优先被选中。
 	actors := s.State.Actors.SortedByY()
+	tx := int(math.Floor(wx / engine.TileWidth))
 	ty := int(math.Floor(wy / engine.TileHeight))
 
 	// 像素级 pass：Delphi 仅考虑 CurrY ∈ [ccy-1, ccy+8] 的角色（精灵自立足
-	// 格向上延伸，最高约 8 格，PlayScn.pas:1762）。
+	// 格向上延伸，最高约 8 格，PlayScn.pas:1762），横向同样按 ±8 格预裁剪，
+	// 避免对远离鼠标的角色取图做像素检测。
 	var pixelHits []*Actor
 	for _, a := range slices.Backward(actors) {
 		if my != nil && a.RecogID == my.RecogID {
@@ -2613,7 +2636,7 @@ func (s *PlayScene) findTargetActor(wx, wy float64, liveOnly bool) *Actor {
 		if liveOnly && a.Death {
 			continue
 		}
-		if a.CurrY < ty-1 || a.CurrY > ty+8 {
+		if a.CurrY < ty-1 || a.CurrY > ty+8 || absInt(a.CurrX-tx) > 8 {
 			continue
 		}
 		if s.actorPixelHit(a, wx, wy) {
@@ -2631,6 +2654,9 @@ func (s *PlayScene) findTargetActor(wx, wy float64, liveOnly bool) *Actor {
 			continue
 		}
 		if liveOnly && a.Death {
+			continue
+		}
+		if a.CurrY < ty-2 || a.CurrY > ty+8 || absInt(a.CurrX-tx) > 8 {
 			continue
 		}
 		if s.actorHitTest(a, wx, wy) {

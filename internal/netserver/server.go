@@ -297,7 +297,7 @@ func (s *TCPServer) dispatchPayload(session *Session, payload string) {
 				rawBody = payload[protocol.DefBlockSize:]
 				body = protocol.DecodeString(rawBody)
 			}
-			log.Logf(log.LevelInfo, "Server", "<<< RECV [%d] %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
+			log.Logf(log.LevelTrace, "Server", "<<< RECV [%d] %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
 				session.ID, protocol.MsgName(msg.Ident), msg.Recog, msg.Param, msg.Tag, msg.Series, body)
 			if s.onMessage != nil {
 				s.onMessage(session, msg, body, rawBody)
@@ -311,7 +311,7 @@ func (s *TCPServer) dispatchPayload(session *Session, payload string) {
 		decoded := protocol.DecodeString(payload)
 		if (len(decoded) >= 2 && decoded[0] == '*' && decoded[1] == '*') ||
 			(len(decoded) >= 1 && decoded[0] == '+') {
-			log.Logf(log.LevelInfo, "Server", "<<< RECV [%d] RAW %q", session.ID, decoded)
+			log.Logf(log.LevelTrace, "Server", "<<< RECV [%d] RAW %q", session.ID, decoded)
 			s.onRawMessage(session, decoded)
 		}
 	}
@@ -427,7 +427,7 @@ func (s *TCPServer) Send(sessionID int64, msg protocol.DefaultMessage, body stri
 	if sessionID == 0 { // 会话编号从 1 开始，0 表示没有接收网络消息的客户端。
 		return nil
 	}
-	log.Logf(log.LevelInfo, "Server", ">>> SEND [%d] %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
+	log.Logf(log.LevelTrace, "Server", ">>> SEND [%d] %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
 		sessionID, protocol.MsgName(msg.Ident), msg.Recog, msg.Param, msg.Tag, msg.Series, body)
 
 	s.mu.RLock()
