@@ -314,7 +314,7 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		}
 		point := [2]int{town.x, town.y}
 		towns = append(towns, teleportDestination{
-			title: town.name, mapID: env.Name, point: point, fixed: true, fee: standardTeleportFee, order: i,
+			title: town.name, mapID: env.Name, point: point, fixed: true, fee: activeStandardTeleportFee, order: i,
 		})
 		if _, exists := m.teleportLandings[env]; !exists {
 			m.teleportLandings[env] = point
@@ -439,7 +439,7 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 			continue
 		}
 		hasMonsters := power[env] > 0
-		fee := standardTeleportFee
+		fee := activeStandardTeleportFee
 		if point, city := m.teleportLandings[env]; city {
 			if hasMonsters && !isTop {
 				addMap(env, teleportDestination{title: title, mapID: env.Name, point: point, fixed: true, fee: fee})
@@ -456,7 +456,7 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 				continue
 			}
 			dest.title = deepDungeonTitle(id, dest.title)
-			dest.fee = deepDungeonFee
+			dest.fee = activeDeepDungeonFee
 			dest.power = power[env]
 			if rank, ok := deepDungeonRank[id]; ok {
 				dest.order = rank
@@ -519,8 +519,8 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		menu.SayText = append(menu.SayText, strings.Join(mainLinks[i:min(i+2, len(mainLinks))], "    "))
 	}
 	menu.SayText = append(menu.SayText, "<离开/@exit>")
-	script.addTeleportPages("teleport-towns", "城镇", "main", towns, standardTeleportFee)
-	script.addTeleportPages("teleport-deep-dungeons", "BOSS顶层直达", "main", deepDungeons, deepDungeonFee)
+	script.addTeleportPages("teleport-towns", "城镇", "main", towns, activeStandardTeleportFee)
+	script.addTeleportPages("teleport-deep-dungeons", "BOSS顶层直达", "main", deepDungeons, activeDeepDungeonFee)
 	return script
 }
 

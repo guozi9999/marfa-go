@@ -64,7 +64,9 @@ func newStubControl(t *testing.T, token string) *stubControl {
 		case "/api/gm/actions":
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"connected":true,"players":[],"bots":[]}`))
-		case "/api/reload/gameplay", "/api/reload/spawns":
+		case "/api/reload/gameplay", "/api/reload/spawns", "/api/reload/drops",
+			"/api/reload/monsters", "/api/reload/items", "/api/reload/teleports",
+			"/api/reload/scripts", "/api/reload/all":
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"ok":true}`))
 		default:
@@ -350,5 +352,25 @@ func TestConfigSaveWithoutGameServer(t *testing.T) {
 	persisted, err := gmconfig.LoadGameplayRates(env.configDir)
 	if err != nil || persisted != want {
 		t.Fatalf("离线保存未落盘：%+v %v", persisted, err)
+	}
+}
+
+func TestReloadConfigProxy(t *testing.T) {
+	env := newTestEnvironment(t)
+	cookie := env.sessionCookie(t)
+
+	for _, target := range []string{"drops", "monsters", "items", "teleports", "scripts", "all"} {
+		rec := env.request(http.MethodPost, "/api/reload/"+target, "", cookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/reload/%s 返回 %d: %s", target, rec.Code, rec.Body)
+		}
+		if !env.control.called(http.MethodPost, "/api/reload/"+target) {
+			t.Fatalf("未向游戏服转发 /api/reload/%s", target)
+		}
+	}
+
+	rec := env.request(http.MethodPost, "/api/reload/invalid_target", "", cookie)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("无效重载目标应返回 400，实际返回 %d", rec.Code)
 	}
 }

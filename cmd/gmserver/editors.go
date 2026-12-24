@@ -156,3 +156,20 @@ func (s *app) handleSaveSpawns(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"version": fmt.Sprintf("%x", sha256.Sum256(updated))})
 }
+
+func (s *app) handleReloadConfig(w http.ResponseWriter, r *http.Request) {
+	target := strings.TrimSpace(r.PathValue("target"))
+	switch target {
+	case "all", "drops", "monsters", "items", "teleports", "scripts", "gameplay", "spawns":
+	default:
+		http.Error(w, "不支持的重载项", http.StatusBadRequest)
+		return
+	}
+	resp, err := s.controlRequest(http.MethodPost, "/api/reload/"+target, nil, "")
+	if err != nil {
+		http.Error(w, "无法连接游戏服务端，请先启动游戏服务端", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	copyControlResponse(w, resp)
+}

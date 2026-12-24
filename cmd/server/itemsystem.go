@@ -326,99 +326,107 @@ func (p *PlayObject) HandleEatItem(msg SendMessage, server *netserver.TCPServer)
 		item, def = p.ItemList[bagIdx], drug
 	}
 	used, keepItem := false, false
-	switch def.StdMode {
-	case 0: // 药水（Delphi EatItems, ObjBase.pas:23324）：AC=HP, MAC=MP。
-		// Delphi: NODRUG 地图禁止使用药水（MapFlag.boNODRUG）
-		if p.envir != nil && p.envir.Flag.NoDrug {
-			p.sysMsg(server, "这张地图禁止使用药品")
-			p.sendEatFail(server)
-			return
+	luaHandled := false
+	if p.Engine != nil && p.Engine.Lua != nil {
+		if handled, keep := p.Engine.Lua.OnUseItem(server, p, item, def); handled {
+			luaHandled, used, keepItem = true, true, keep
 		}
-		switch def.Shape {
-		case 1:
-			// 太阳水：即时回复（Delphi IncHealthSpell）
-			if def.AC > 0 {
-				hp := min(int(p.WAbil.HP)+int(def.AC), int(p.WAbil.MaxHP))
-				p.WAbil.HP = uint16(hp)
+	}
+	if !luaHandled {
+		switch def.StdMode {
+		case 0: // 药水（Delphi EatItems, ObjBase.pas:23324）：AC=HP, MAC=MP。
+			// Delphi: NODRUG 地图禁止使用药水（MapFlag.boNODRUG）
+			if p.envir != nil && p.envir.Flag.NoDrug {
+				p.sysMsg(server, "这张地图禁止使用药品")
+				p.sendEatFail(server)
+				return
+			}
+			switch def.Shape {
+			case 1:
+				// 太阳水：即时回复（Delphi IncHealthSpell）
+				if def.AC > 0 {
+					hp := min(int(p.WAbil.HP)+int(def.AC), int(p.WAbil.MaxHP))
+					p.WAbil.HP = uint16(hp)
+					used = true
+				}
+				if def.MAC > 0 {
+					mp := min(int(p.WAbil.MP)+int(def.MAC), int(p.WAbil.MaxMP))
+					p.WAbil.MP = uint16(mp)
+					used = true
+				}
+			case 2:
+				// 解锁药（Delphi ObjBase.pas:23344-23348）：解除 Reserved&2
+				// 与首饰封印（btValue[7]）的禁脱状态。
+				p.UserUnLockDurg = true
 				used = true
-			}
-			if def.MAC > 0 {
-				mp := min(int(p.WAbil.MP)+int(def.MAC), int(p.WAbil.MaxMP))
-				p.WAbil.MP = uint16(mp)
-				used = true
-			}
-		case 2:
-			// 解锁药（Delphi ObjBase.pas:23344-23348）：解除 Reserved&2
-			// 与首饰封印（btValue[7]）的禁脱状态。
-			p.UserUnLockDurg = true
-			used = true
-		default:
-			// 金创药/魔法药：渐进回复（Delphi m_nIncHealth/m_nIncSpell）
-			if def.AC > 0 {
-				p.IncHealth += int(def.AC)
-				used = true
-			}
-			if def.MAC > 0 {
-				p.IncSpell += int(def.MAC)
-				used = true
-			}
-		}
-	case 1: // 食物（Delphi ObjBase.pas:23371-23379）：饥饿度 += DuraMax/10，上限 5000。
-		p.HungerStatus += int(def.DuraMax) / 10
-		if p.HungerStatus > 5000 {
-			p.HungerStatus = 5000
-		}
-		p.sendMyStatus(server)
-		used = true
-	case 2: // 杂项按实际用途结算，传送石仅在传送成功后扣持久。
-		switch def.Name {
-		case "比奇传送石", "盟重回城石", "盟重传送石", "随机传送石":
-			const duraPerUse = 1000
-			if item.Dura < duraPerUse {
-				p.sysMsg(server, "传送石剩余持久不足。")
-				break
-			}
-			// 城镇落点来自 QFunction-0.txt 的 StdModeFunc17 和 StdModeFunc18。
-			switch def.Name {
-			case "比奇传送石":
-				used = p.teleportToMap(server, "0", 327, 272)
-			case "盟重回城石", "盟重传送石":
-				used = p.teleportToMap(server, "3", 330, 330)
 			default:
-				used = p.teleportRandom(server)
+				// 金创药/魔法药：渐进回复（Delphi m_nIncHealth/m_nIncSpell）
+				if def.AC > 0 {
+					p.IncHealth += int(def.AC)
+					used = true
+				}
+				if def.MAC > 0 {
+					p.IncSpell += int(def.MAC)
+					used = true
+				}
 			}
-			if used {
-				item.Dura -= duraPerUse
-				keepItem = item.Dura > 0
+		case 1: // 食物（Delphi ObjBase.pas:23371-23379）：饥饿度 += DuraMax/10，上限 5000。
+			p.HungerStatus += int(def.DuraMax) / 10
+			if p.HungerStatus > 5000 {
+				p.HungerStatus = 5000
 			}
-		case "修复神水":
-			used = p.useSpecialItem(def, server)
-		case "召唤强化卷":
-			used = p.upgradeSummonedPets(server)
-		case "虎卫卷轴":
-			used = p.recallTigerGuard(server)
-		case "太阳水捆药绳", "雪霜捆药绳", "疗伤药捆药绳":
-			used = p.packMedicine(server, def.AniCount, item)
-			if used {
-				bagIdx = p.findBagItem(item.MakeIndex)
-				keepItem = item.Dura > 0
-			}
-		case "包子":
+			p.sendMyStatus(server)
 			used = true
-		default:
-			p.sysMsg(server, "此物品暂无法直接使用。")
-		}
-	case 3: // 特殊消耗品，按 Shape 分发。
-		used = p.useSpecialItem(def, server)
-	case 4: // 技能书（Delphi ReadBook, ObjBase.pas:23443）。
-		used = p.readBook(def, server)
-	case 31: // 打包物品：解包或触发 @StdModeFunc（ObjBase.pas:17394-17413）。
-		if def.Shape == 0 && (def.AniCount == 31 || def.AniCount == 32 || def.AniCount >= 101 && def.AniCount <= 106) {
-			used = p.useExpScroll(def.AniCount, server)
-		} else {
-			used = p.usePackItem(def, bagIdx, server)
-			if used {
-				return // usePackItem 已处理消耗与回包
+		case 2: // 杂项按实际用途结算，传送石仅在传送成功后扣持久。
+			switch def.Name {
+			case "比奇传送石", "盟重回城石", "盟重传送石", "随机传送石":
+				const duraPerUse = 1000
+				if item.Dura < duraPerUse {
+					p.sysMsg(server, "传送石剩余持久不足。")
+					break
+				}
+				// 城镇落点来自 QFunction-0.txt 的 StdModeFunc17 和 StdModeFunc18。
+				switch def.Name {
+				case "比奇传送石":
+					used = p.teleportToMap(server, "0", 327, 272)
+				case "盟重回城石", "盟重传送石":
+					used = p.teleportToMap(server, "3", 330, 330)
+				default:
+					used = p.teleportRandom(server)
+				}
+				if used {
+					item.Dura -= duraPerUse
+					keepItem = item.Dura > 0
+				}
+			case "修复神水":
+				used = p.useSpecialItem(def, server)
+			case "召唤强化卷":
+				used = p.upgradeSummonedPets(server)
+			case "虎卫卷轴":
+				used = p.recallTigerGuard(server)
+			case "太阳水捆药绳", "雪霜捆药绳", "疗伤药捆药绳":
+				used = p.packMedicine(server, def.AniCount, item)
+				if used {
+					bagIdx = p.findBagItem(item.MakeIndex)
+					keepItem = item.Dura > 0
+				}
+			case "包子":
+				used = true
+			default:
+				p.sysMsg(server, "此物品暂无法直接使用。")
+			}
+		case 3: // 特殊消耗品，按 Shape 分发。
+			used = p.useSpecialItem(def, server)
+		case 4: // 技能书（Delphi ReadBook, ObjBase.pas:23443）。
+			used = p.readBook(def, server)
+		case 31: // 打包物品：解包或触发 @StdModeFunc（ObjBase.pas:17394-17413）。
+			if def.Shape == 0 && (def.AniCount == 31 || def.AniCount == 32 || def.AniCount >= 101 && def.AniCount <= 106) {
+				used = p.useExpScroll(def.AniCount, server)
+			} else {
+				used = p.usePackItem(def, bagIdx, server)
+				if used {
+					return // usePackItem 已处理消耗与回包
+				}
 			}
 		}
 	}
@@ -430,7 +438,9 @@ func (p *PlayObject) HandleEatItem(msg SendMessage, server *netserver.TCPServer)
 
 	// 可多次使用的物品保留原实例，让腰带继续引用它。
 	if !keepItem {
-		p.ItemList = slices.Delete(p.ItemList, bagIdx, bagIdx+1)
+		if idx := p.findBagItem(item.MakeIndex); idx >= 0 {
+			p.ItemList = slices.Delete(p.ItemList, idx, idx+1)
+		}
 	}
 	server.Send(p.Session.ID, protocol.MakeDefaultMsg(protocol.SMEatOK, item.MakeIndex, 0, 0, 0), "")
 	if keepItem {

@@ -67,6 +67,7 @@ func (s *app) handler() http.Handler {
 	mux.HandleFunc("POST /api/gameplay", s.handleSaveGameplay)
 	mux.HandleFunc("GET /api/spawns", s.handleGetSpawns)
 	mux.HandleFunc("POST /api/spawns", s.handleSaveSpawns)
+	mux.HandleFunc("POST /api/reload/{target}", s.handleReloadConfig)
 	return sameOrigin(s.authMiddleware(mux))
 }
 

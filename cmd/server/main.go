@@ -133,12 +133,17 @@ func main() {
 
 	dropTablesDir := filepath.Join(*configDir, "monsters", "mon_items")
 	dropTables := LoadDropTables(dropTablesDir)
+	lootBonusCfg := LoadLootBonusConfig(*configDir)
+	if err := LoadTeleportConfig(*configDir); err != nil {
+		log.Logf(log.LevelWarn, "Server", "failed to load teleport config: %v (using defaults)", err)
+	}
 
 	safeZonesPath := filepath.Join(*configDir, "maps", "start_points.jsonc")
 	LoadSafeZones(safeZonesPath)
 
 	monGenPath := filepath.Join(*configDir, "monsters", "mon_gen.jsonc")
 	npcConfigDir := filepath.Join(*configDir, "npcs")
+	scriptsDir := filepath.Join(*configDir, "scripts")
 
 	sessionMgr := NewSessionManager()
 	userEngine := NewUserEngine(db, mapMgr)
@@ -151,8 +156,10 @@ func main() {
 	userEngine.MagicDB = magicDB
 	userEngine.MonsterDB = monsterDB
 	userEngine.DropTables = dropTables
+	userEngine.LootBonus = lootBonusCfg
 	userEngine.monGenPath = monGenPath
 	userEngine.npcConfigDir = npcConfigDir
+	userEngine.scriptsDir = scriptsDir
 	userEngine.AdminList = adminList
 	userEngine.adminListPath = adminListPath
 	userEngine.configDir = *configDir
@@ -160,6 +167,12 @@ func main() {
 	userEngine.monsterDBPath = monsterDBPath
 	userEngine.dropTablesDir = dropTablesDir
 	userEngine.NoticeText = loadNoticeText(*configDir)
+	luaEngine, err := NewLuaEngine(scriptsDir, userEngine)
+	if err != nil {
+		log.Logf(log.LevelWarn, "Server", "failed to load lua scripts: %v", err)
+	}
+	userEngine.AttachLua(luaEngine)
+	defer luaEngine.Close()
 	userEngine.InitWorld(mapMgr)
 	userEngine.LoadGuilds()
 
@@ -1310,6 +1323,9 @@ func handleGameMessage(server *netserver.TCPServer, session *netserver.Session, 
 		player.sendMyStatus(server)
 		player.SendSubAbility(server)
 		player.SendRefMsg(RM_TURN, player.Dir, player.CurrX, player.CurrY, player.Name)
+		if userEngine.Lua != nil {
+			userEngine.Lua.OnPlayerLogin(server, player)
+		}
 	case protocol.CMQueryBagItems:
 		player.SendBagItemsFull(server)
 	default:
@@ -1463,34 +1479,58 @@ func saveCharacterData(db *storage.Database, player *PlayObject) {
 
 // createStartingCharacter 在建角时一次性保存初始金币与背包物品。
 func createStartingCharacter(db *storage.Database, engine *UserEngine, accountID int64, name string, job, sex, hair int) error {
-	const startingGold = 100_000
-	const startingWeapon = "乌木剑"
+	startingGold := 100_000
+	var customItems []string
+	if engine.Config != nil {
+		startingGold = engine.Config.GetStartingGold()
+		customItems = engine.Config.GetStartingItems()
+	}
 	if engine.ItemDB == nil {
 		return fmt.Errorf("新手物品表未加载")
 	}
-	weapon := engine.ItemDB.GetByName(startingWeapon)
-	if weapon == nil {
-		return fmt.Errorf("新手物品表缺少 %s", startingWeapon)
-	}
-	stone := engine.ItemDB.GetByName("盟重回城石")
-	if stone == nil {
-		stone = engine.ItemDB.GetByName("盟重传送石")
-	}
-	if stone == nil {
-		return fmt.Errorf("新手物品表缺少盟重回城石")
-	}
 
-	// 保留原先登录时赠送的两瓶金创药和一瓶魔法药。
 	var bag []savedUserItem
-	for _, idx := range []int{1, 1, 2, weapon.Idx, stone.Idx} {
-		item := engine.ItemDB.CreateUserItem(idx)
-		if item != nil {
-			bag = append(bag, savedUserItem{
-				MakeIndex: engine.allocItemID(),
-				WIndex:    item.WIndex,
-				Dura:      item.Dura,
-				DuraMax:   item.DuraMax,
-			})
+	if len(customItems) > 0 {
+		for _, itemName := range customItems {
+			def := engine.ItemDB.GetByName(strings.TrimSpace(itemName))
+			if def == nil {
+				log.Logf(log.LevelWarn, "Server", "starting item not found in ItemDB: %s", itemName)
+				continue
+			}
+			if item := engine.ItemDB.CreateUserItem(def.Idx); item != nil {
+				bag = append(bag, savedUserItem{
+					MakeIndex: engine.allocItemID(),
+					WIndex:    item.WIndex,
+					Dura:      item.Dura,
+					DuraMax:   item.DuraMax,
+				})
+			}
+		}
+	} else {
+		const startingWeapon = "乌木剑"
+		weapon := engine.ItemDB.GetByName(startingWeapon)
+		if weapon == nil {
+			return fmt.Errorf("新手物品表缺少 %s", startingWeapon)
+		}
+		stone := engine.ItemDB.GetByName("盟重回城石")
+		if stone == nil {
+			stone = engine.ItemDB.GetByName("盟重传送石")
+		}
+		if stone == nil {
+			return fmt.Errorf("新手物品表缺少盟重回城石")
+		}
+
+		// 保留原先登录时赠送的两瓶金创药和一瓶魔法药。
+		for _, idx := range []int{1, 1, 2, weapon.Idx, stone.Idx} {
+			item := engine.ItemDB.CreateUserItem(idx)
+			if item != nil {
+				bag = append(bag, savedUserItem{
+					MakeIndex: engine.allocItemID(),
+					WIndex:    item.WIndex,
+					Dura:      item.Dura,
+					DuraMax:   item.DuraMax,
+				})
+			}
 		}
 	}
 	bagJSON, err := json.Marshal(bag)

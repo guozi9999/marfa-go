@@ -25,8 +25,12 @@ type UserEngine struct {
 
 	MonsterDB    *MonsterDB
 	DropTables   *DropTable
+	LootBonus    *LootBonusConfig
+	Lua          *LuaEngine
+	dropHook     func(e *UserEngine, server *netserver.TCPServer, killer *PlayObject, mon *MonsterObject, drops []plannedDrop) []plannedDrop
 	monGenPath   string
 	npcConfigDir string
+	scriptsDir   string
 
 	Monsters    []*MonsterObject
 	monsterByID map[int32]*MonsterObject
@@ -97,6 +101,33 @@ func (e *UserEngine) SetNoticeText(text string) {
 	e.mu.Lock()
 	e.NoticeText = text
 	e.mu.Unlock()
+}
+
+// BroadcastSysMsg 向全服在线玩家广播系统消息。
+func (e *UserEngine) BroadcastSysMsg(server *netserver.TCPServer, text string) {
+	if e == nil || server == nil || text == "" {
+		return
+	}
+	for _, p := range e.allPlayers() {
+		if p != nil && !p.Ghost && p.Session != nil {
+			p.sysMsg(server, text)
+		}
+	}
+}
+
+// AttachLua 挂载 Lua 脚本引擎并绑定掉落后置钩子。
+func (e *UserEngine) AttachLua(le *LuaEngine) {
+	if e == nil {
+		return
+	}
+	e.Lua = le
+	if le == nil {
+		e.dropHook = nil
+		return
+	}
+	e.dropHook = func(_ *UserEngine, server *netserver.TCPServer, killer *PlayObject, mon *MonsterObject, drops []plannedDrop) []plannedDrop {
+		return le.OnMonsterDrop(server, killer, mon, drops)
+	}
 }
 
 // DenyEntry 封禁条目（Delphi pTDenyIPLogon 等，永久标志决定是否落盘）。
