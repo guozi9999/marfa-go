@@ -201,6 +201,8 @@ Go 服务端 GM 命令表驱动移植自 Delphi `TPlayObject.ProcessUserLineMsg`
 | `@reloadabuse` | 10 | 无 | 重载脏话过滤表（WordFilter.txt；Delphi 原版空壳，Go 实装真重载） |
 | `@reloadminmap` | 5(兜) | 无 | 重载小地图配置（mini_map.jsonc；Delphi 原版空壳，Go 实装真重载） |
 | `@reloadguild` | 10 | `行会名称` | 从数据库重建指定行会（大小写敏感） |
+| `@reloadscripts` ★ | 10 | 无 | 原子热重载 `serverconfig/scripts/*.lua` 后置脚本（报错保留旧虚拟机） |
+| `@reloadall` ★ | 10 | 无 | 一键全量热重载玩法倍率、刷怪、怪物、物品、爆率/小极品、传送与 Lua 脚本 |
 
 ## 十、任务标志
 

@@ -42,6 +42,7 @@ go run ./dev-tool/serverconfig -input asset/server -output serverconfig -v
 - 全部输出为带中文注释的 JSONC；`server.jsonc` 与 `cmd/server/config.go` 的配置结构对齐，原版配置中没有的 Go 专属参数按服务端默认值写入。
 - 源文件按 GBK 读取后转 UTF-8，NPC 脚本保持原格式。
 - 各字段含义见生成文件头部注释及 [doc/技术/技术参考.md](../../doc/技术/技术参考.md) 的 10.3 节。
+- 转换完成后，可在 `serverconfig/gameplay/`（`loot_bonus.jsonc`、`teleports.jsonc`）和 `serverconfig/scripts/*.lua` 中补充扩展玩法配置与 Lua 后置脚本，并通过 GM 面板或 `@ReloadAll` 热重载，详见 [服务端配置与 Lua 脚本指南](../../doc/开发/服务端配置与Lua脚本指南.md)。
 
 ## 依赖与测试
 
