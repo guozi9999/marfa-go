@@ -474,35 +474,113 @@ func (tr *TextRenderer) DrawText(text string, x, y float32, r, g, b, a float32, 
 	}
 }
 
+type placedGlyph struct {
+	tex    uint32
+	dx, dy float32
+	w, h   float32
+}
+
+// layoutGlyphs 在一次遍历中解析文本字形和位置，供描边/粗体多趟绘制复用，
+// 避免每趟重复加锁查缓存。短文本复用栈上缓冲零堆分配。
+func (tr *TextRenderer) layoutGlyphs(text string, x, y float32, dst []placedGlyph) (out []placedGlyph, basePenX, basePenY int, inv float32) {
+	s := tr.scale
+	basePenX = int(math.Round(float64(x) * s))
+	basePenY = int(math.Round(float64(y) * s))
+	inv = float32(1 / s)
+	penX := basePenX
+	out = dst[:0]
+	for _, ch := range text {
+		glyph := tr.getGlyph(ch)
+		if glyph.tex != 0 {
+			out = append(out, placedGlyph{
+				tex: glyph.tex,
+				dx:  float32(penX+glyph.pbx) * inv,
+				dy:  float32(basePenY+(tr.ascentPhys-glyph.pby)) * inv,
+				w:   float32(glyph.pw) * inv,
+				h:   float32(glyph.ph) * inv,
+			})
+		}
+		penX += glyph.padv
+	}
+	return out, basePenX, basePenY, inv
+}
+
+func (tr *TextRenderer) pixelOffset(coord, delta float32, basePen int, inv float32) float32 {
+	return float32(int(math.Round(float64(coord+delta)*tr.scale))-basePen) * inv
+}
+
 // DrawTextOutline 在主色后面渲染 1px 描边（颜色为 or, og, ob, oa）的文本。
 // 对应 Delphi 用于 NPC 对话和提示的 BoldTextOut。
+// 先逐字形连画 4 个描边偏移（同字形纹理只绑定一次），再统一画主体色确保不被相邻描边盖住。
 func (tr *TextRenderer) DrawTextOutline(text string, x, y float32, r, g, b, a float32, or, og, ob, oa float32, proj [16]float32) {
-	tr.DrawText(text, x-1, y, or, og, ob, oa, proj)
-	tr.DrawText(text, x+1, y, or, og, ob, oa, proj)
-	tr.DrawText(text, x, y-1, or, og, ob, oa, proj)
-	tr.DrawText(text, x, y+1, or, og, ob, oa, proj)
-	tr.DrawText(text, x, y, r, g, b, a, proj)
+	var stackBuf [64]placedGlyph
+	placed, basePenX, basePenY, inv := tr.layoutGlyphs(text, x, y, stackBuf[:])
+	if len(placed) == 0 {
+		return
+	}
+	oxL := tr.pixelOffset(x, -1, basePenX, inv)
+	oxR := tr.pixelOffset(x, 1, basePenX, inv)
+	oyU := tr.pixelOffset(y, -1, basePenY, inv)
+	oyD := tr.pixelOffset(y, 1, basePenY, inv)
+
+	for i := range placed {
+		pg := &placed[i]
+		tr.gl.DrawQuadTint(pg.tex, pg.dx+oxL, pg.dy, pg.w, pg.h, or, og, ob, oa, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx+oxR, pg.dy, pg.w, pg.h, or, og, ob, oa, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx, pg.dy+oyU, pg.w, pg.h, or, og, ob, oa, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx, pg.dy+oyD, pg.w, pg.h, or, og, ob, oa, proj)
+	}
+	for i := range placed {
+		pg := &placed[i]
+		tr.gl.DrawQuadTint(pg.tex, pg.dx, pg.dy, pg.w, pg.h, r, g, b, a, proj)
+	}
 }
 
 // DrawTextBold 通过水平偏移 1px 绘制两次来渲染伪粗体文本。
 // 近似 Delphi 的 fsBold 样式。
 func (tr *TextRenderer) DrawTextBold(text string, x, y float32, r, g, b, a float32, proj [16]float32) {
-	tr.DrawText(text, x, y, r, g, b, a, proj)
-	tr.DrawText(text, x+1, y, r, g, b, a, proj)
+	var stackBuf [64]placedGlyph
+	placed, basePenX, _, inv := tr.layoutGlyphs(text, x, y, stackBuf[:])
+	if len(placed) == 0 {
+		return
+	}
+	ox1 := tr.pixelOffset(x, 1, basePenX, inv)
+	for i := range placed {
+		pg := &placed[i]
+		tr.gl.DrawQuadTint(pg.tex, pg.dx, pg.dy, pg.w, pg.h, r, g, b, a, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx+ox1, pg.dy, pg.w, pg.h, r, g, b, a, proj)
+	}
 }
 
 // DrawTextBoldOutline 渲染带 1px 描边的伪粗体文本。
 // 对应 Delphi 中带 fsBold 样式的 BoldTextOut（FState.pas:2274-2279）。
 func (tr *TextRenderer) DrawTextBoldOutline(text string, x, y float32, r, g, b, a float32, or, og, ob, oa float32, proj [16]float32) {
-	tr.DrawText(text, x-1, y, or, og, ob, oa, proj)
-	tr.DrawText(text, x+1, y, or, og, ob, oa, proj)
-	tr.DrawText(text, x+2, y, or, og, ob, oa, proj)
-	tr.DrawText(text, x, y-1, or, og, ob, oa, proj)
-	tr.DrawText(text, x+1, y-1, or, og, ob, oa, proj)
-	tr.DrawText(text, x, y+1, or, og, ob, oa, proj)
-	tr.DrawText(text, x+1, y+1, or, og, ob, oa, proj)
-	tr.DrawText(text, x, y, r, g, b, a, proj)
-	tr.DrawText(text, x+1, y, r, g, b, a, proj)
+	var stackBuf [64]placedGlyph
+	placed, basePenX, basePenY, inv := tr.layoutGlyphs(text, x, y, stackBuf[:])
+	if len(placed) == 0 {
+		return
+	}
+	oxL := tr.pixelOffset(x, -1, basePenX, inv)
+	ox1 := tr.pixelOffset(x, 1, basePenX, inv)
+	ox2 := tr.pixelOffset(x, 2, basePenX, inv)
+	oyU := tr.pixelOffset(y, -1, basePenY, inv)
+	oyD := tr.pixelOffset(y, 1, basePenY, inv)
+
+	for i := range placed {
+		pg := &placed[i]
+		tr.gl.DrawQuadTint(pg.tex, pg.dx+oxL, pg.dy, pg.w, pg.h, or, og, ob, oa, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx+ox1, pg.dy, pg.w, pg.h, or, og, ob, oa, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx+ox2, pg.dy, pg.w, pg.h, or, og, ob, oa, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx, pg.dy+oyU, pg.w, pg.h, or, og, ob, oa, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx+ox1, pg.dy+oyU, pg.w, pg.h, or, og, ob, oa, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx, pg.dy+oyD, pg.w, pg.h, or, og, ob, oa, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx+ox1, pg.dy+oyD, pg.w, pg.h, or, og, ob, oa, proj)
+	}
+	for i := range placed {
+		pg := &placed[i]
+		tr.gl.DrawQuadTint(pg.tex, pg.dx, pg.dy, pg.w, pg.h, r, g, b, a, proj)
+		tr.gl.DrawQuadTint(pg.tex, pg.dx+ox1, pg.dy, pg.w, pg.h, r, g, b, a, proj)
+	}
 }
 
 // MeasureText 返回文本的像素宽度。

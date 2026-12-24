@@ -23,6 +23,22 @@ type GLState struct {
 	ViewX, ViewY, ViewW, ViewH int32
 
 	scissorStack [][4]int32
+
+	// 渲染状态缓存：跳过连续绘制四边形时的重复 OpenGL/CGO 调用。
+	stateValid  bool
+	activeTex0  bool
+	boundProg   uint32
+	boundVAO    uint32
+	boundTex    uint32
+	hasProj     bool
+	lastProj    [16]float32
+	hasUV       bool
+	lastUVScale [2]float32
+	lastUVOff   [2]float32
+	hasUseTex   bool
+	lastUseTex  int32
+	hasColor    bool
+	lastColor   [4]float32
 }
 
 // NewGLState 初始化 OpenGL 资源。
@@ -81,13 +97,31 @@ func NewGLState() (*GLState, error) {
 	}, nil
 }
 
+// InvalidateState 清空缓存的 OpenGL 绑定状态；外部代码直接切换 shader/VAO/纹理后调用。
+func (s *GLState) InvalidateState() {
+	s.stateValid = false
+	s.activeTex0 = false
+	s.boundProg = 0
+	s.boundVAO = 0
+	s.boundTex = 0
+	s.hasProj = false
+	s.hasUV = false
+	s.hasUseTex = false
+	s.hasColor = false
+}
+
 var uploadCount int
 
 // UploadTexture 将 *image.RGBA 上传为 OpenGL 纹理。
 func (s *GLState) UploadTexture(img *image.RGBA) uint32 {
 	var tex uint32
 	gl.GenTextures(1, &tex)
+	if !s.activeTex0 {
+		gl.ActiveTexture(gl.TEXTURE0)
+		s.activeTex0 = true
+	}
 	gl.BindTexture(gl.TEXTURE_2D, tex)
+	s.boundTex = tex
 	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
 	w := int32(img.Bounds().Dx())
 	h := int32(img.Bounds().Dy())
@@ -126,6 +160,9 @@ func (s *GLState) UploadTexture(img *image.RGBA) uint32 {
 // DeleteTexture 删除一个 OpenGL 纹理。
 func (s *GLState) DeleteTexture(id uint32) {
 	if id != 0 {
+		if s.boundTex == id {
+			s.boundTex = 0
+		}
 		gl.DeleteTextures(1, &id)
 	}
 }
@@ -134,6 +171,7 @@ func (s *GLState) DeleteTexture(id uint32) {
 func (s *GLState) SetViewport(x, y, w, h int32) {
 	s.ViewX, s.ViewY, s.ViewW, s.ViewH = x, y, w, h
 	gl.Viewport(x, y, w, h)
+	s.InvalidateState()
 }
 
 // PushScissor 启用一个裁剪矩形。坐标相对于当前视口自上而下。
@@ -161,18 +199,39 @@ func (s *GLState) PopScissor() {
 }
 
 func (s *GLState) bindTexture(texID uint32) {
-	gl.ActiveTexture(gl.TEXTURE0)
-	if texID != 0 {
-		gl.BindTexture(gl.TEXTURE_2D, texID)
-	} else {
-		gl.BindTexture(gl.TEXTURE_2D, s.WhiteTex)
+	target := texID
+	if target == 0 {
+		target = s.WhiteTex
+	}
+	if !s.activeTex0 {
+		gl.ActiveTexture(gl.TEXTURE0)
+		s.activeTex0 = true
+	}
+	if !s.stateValid || s.boundTex != target {
+		gl.BindTexture(gl.TEXTURE_2D, target)
+		s.boundTex = target
 	}
 }
 
 func (s *GLState) setModel(x, y, w, h float32, proj [16]float32) {
-	gl.UseProgram(s.TextureShader.ID)
-	gl.BindVertexArray(s.VAO)
-	gl.UniformMatrix4fv(s.TextureShader.ProjLoc, 1, false, &proj[0])
+	if !s.stateValid || s.boundProg != s.TextureShader.ID {
+		gl.UseProgram(s.TextureShader.ID)
+		s.boundProg = s.TextureShader.ID
+		s.hasProj = false
+		s.hasUV = false
+		s.hasUseTex = false
+		s.hasColor = false
+	}
+	if !s.stateValid || s.boundVAO != s.VAO {
+		gl.BindVertexArray(s.VAO)
+		s.boundVAO = s.VAO
+	}
+	s.stateValid = true
+	if !s.hasProj || s.lastProj != proj {
+		gl.UniformMatrix4fv(s.TextureShader.ProjLoc, 1, false, &proj[0])
+		s.lastProj = proj
+		s.hasProj = true
+	}
 	model := [16]float32{
 		w, 0, 0, 0,
 		0, h, 0, 0,
@@ -182,13 +241,33 @@ func (s *GLState) setModel(x, y, w, h float32, proj [16]float32) {
 	gl.UniformMatrix4fv(s.TextureShader.ModelLoc, 1, false, &model[0])
 }
 
+func (s *GLState) setQuadParams(uvSX, uvSY, uvOX, uvOY float32, useTex int32, r, g, b, a float32) {
+	uvScale := [2]float32{uvSX, uvSY}
+	uvOff := [2]float32{uvOX, uvOY}
+	if !s.hasUV || s.lastUVScale != uvScale || s.lastUVOff != uvOff {
+		gl.Uniform2f(s.TextureShader.UVScaleLoc, uvSX, uvSY)
+		gl.Uniform2f(s.TextureShader.UVOffLoc, uvOX, uvOY)
+		s.lastUVScale = uvScale
+		s.lastUVOff = uvOff
+		s.hasUV = true
+	}
+	if !s.hasUseTex || s.lastUseTex != useTex {
+		gl.Uniform1i(s.TextureShader.UseTexLoc, useTex)
+		s.lastUseTex = useTex
+		s.hasUseTex = true
+	}
+	col := [4]float32{r, g, b, a}
+	if !s.hasColor || s.lastColor != col {
+		gl.Uniform4f(s.TextureShader.ColorLoc, r, g, b, a)
+		s.lastColor = col
+		s.hasColor = true
+	}
+}
+
 // DrawQuad 在 (x, y) 处绘制尺寸为 (w, h) 的带纹理四边形。
 func (s *GLState) DrawQuad(texID uint32, x, y, w, h float32, proj [16]float32) {
 	s.setModel(x, y, w, h, proj)
-	gl.Uniform2f(s.TextureShader.UVScaleLoc, 1, 1)
-	gl.Uniform2f(s.TextureShader.UVOffLoc, 0, 0)
-	gl.Uniform1i(s.TextureShader.UseTexLoc, 1)
-	gl.Uniform4f(s.TextureShader.ColorLoc, 1, 1, 1, 1)
+	s.setQuadParams(1, 1, 0, 0, 1, 1, 1, 1, 1)
 	s.bindTexture(texID)
 	gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
@@ -206,10 +285,7 @@ func (s *GLState) DrawQuadGray(texID uint32, x, y, w, h, a float32, proj [16]flo
 // drawTextureQuad 以指定采样模式绘制整张纹理。
 func (s *GLState) drawTextureQuad(texID uint32, x, y, w, h float32, r, g, b, a float32, textureMode int32, proj [16]float32) {
 	s.setModel(x, y, w, h, proj)
-	gl.Uniform2f(s.TextureShader.UVScaleLoc, 1, 1)
-	gl.Uniform2f(s.TextureShader.UVOffLoc, 0, 0)
-	gl.Uniform1i(s.TextureShader.UseTexLoc, textureMode)
-	gl.Uniform4f(s.TextureShader.ColorLoc, r, g, b, a)
+	s.setQuadParams(1, 1, 0, 0, textureMode, r, g, b, a)
 	s.bindTexture(texID)
 	gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
@@ -222,10 +298,7 @@ func (s *GLState) DrawQuadSub(texID uint32, texW, texH float32, sx, sy, sw, sh, 
 		return
 	}
 	s.setModel(x, y, w, h, proj)
-	gl.Uniform2f(s.TextureShader.UVScaleLoc, sw/texW, sh/texH)
-	gl.Uniform2f(s.TextureShader.UVOffLoc, sx/texW, sy/texH)
-	gl.Uniform1i(s.TextureShader.UseTexLoc, 1)
-	gl.Uniform4f(s.TextureShader.ColorLoc, r, g, b, a)
+	s.setQuadParams(sw/texW, sh/texH, sx/texW, sy/texH, 1, r, g, b, a)
 	s.bindTexture(texID)
 	gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
@@ -233,10 +306,7 @@ func (s *GLState) DrawQuadSub(texID uint32, texW, texH float32, sx, sy, sw, sh, 
 // DrawQuadColor 绘制一个纯色四边形（无纹理）。
 func (s *GLState) DrawQuadColor(x, y, w, h float32, r, g, b, a float32, proj [16]float32) {
 	s.setModel(x, y, w, h, proj)
-	gl.Uniform2f(s.TextureShader.UVScaleLoc, 1, 1)
-	gl.Uniform2f(s.TextureShader.UVOffLoc, 0, 0)
-	gl.Uniform1i(s.TextureShader.UseTexLoc, 0)
-	gl.Uniform4f(s.TextureShader.ColorLoc, r, g, b, a)
+	s.setQuadParams(1, 1, 0, 0, 0, r, g, b, a)
 	s.bindTexture(s.WhiteTex)
 	gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
@@ -246,10 +316,7 @@ func (s *GLState) DrawQuadColor(x, y, w, h float32, r, g, b, a float32, proj [16
 func (s *GLState) DrawQuadAdditive(texID uint32, x, y, w, h float32, proj [16]float32) {
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
 	s.setModel(x, y, w, h, proj)
-	gl.Uniform2f(s.TextureShader.UVScaleLoc, 1, 1)
-	gl.Uniform2f(s.TextureShader.UVOffLoc, 0, 0)
-	gl.Uniform1i(s.TextureShader.UseTexLoc, 1)
-	gl.Uniform4f(s.TextureShader.ColorLoc, 1, 1, 1, 1)
+	s.setQuadParams(1, 1, 0, 0, 1, 1, 1, 1, 1)
 	s.bindTexture(texID)
 	gl.DrawArrays(gl.TRIANGLES, 0, 6)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)

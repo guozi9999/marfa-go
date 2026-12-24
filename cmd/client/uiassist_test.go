@@ -76,14 +76,22 @@ func TestAssistItemVisibility(t *testing.T) {
 	}
 }
 
-// TestAssistItemTiers 验证等级边界、跨页批量操作和搜索范围。
+// TestAssistItemTiers 验证 7 分组切换、跨页批量操作和搜索范围。
 func TestAssistItemTiers(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
 	s.State.MySelf = NewActor(1, 3, 3, 0)
-	for i, level := range []byte{1, 2, 3, 4, 5, 20, 21, 35, 36, 0} {
-		s.State.ItemDefs[i] = &ClientItemDef{Name: string(rune('A' + i)), NeedLevel: level}
+	// 6 种药品（触发跨页：每页 5 项）
+	for i := range 6 {
+		s.State.ItemDefs[i] = &ClientItemDef{Name: string(rune('A' + i)), StdMode: 0, AC: uint16((i + 1) * 10)}
 	}
-	s.State.ItemDefs[10] = &ClientItemDef{Name: "戒指", Need: 2, NeedLevel: 10}
+	// 消耗 2 件、技能 1 件、材料 1 件（外加地面金币共 2 件）、商店装 2 件、极品装 1 件
+	s.State.ItemDefs[10] = &ClientItemDef{Name: "随机传送卷", StdMode: 3, Price: 500}
+	s.State.ItemDefs[11] = &ClientItemDef{Name: "护身符", StdMode: 25, Price: 200}
+	s.State.ItemDefs[12] = &ClientItemDef{Name: "火球术", StdMode: 4, NeedLevel: 7}
+	s.State.ItemDefs[13] = &ClientItemDef{Name: "黑铁矿石", StdMode: 43, Price: 1000}
+	s.State.ItemDefs[14] = &ClientItemDef{Name: "木剑", StdMode: 5, NeedLevel: 1, Price: 50, ShopBuyable: true}
+	s.State.ItemDefs[15] = &ClientItemDef{Name: "重盔甲(男)", StdMode: 10, NeedLevel: 22, Price: 12000, ShopBuyable: true}
+	s.State.ItemDefs[16] = &ClientItemDef{Name: "麻痹戒指", StdMode: 22, NeedLevel: 16, Price: 20000}
 	s.AddGroundItem(1, 3, 3, 0, "金币")
 	s.assistItems.rules = map[string]assistItemRule{"A": {HuntPickup: true, Priority: true}}
 	s.OnKey(combatAssistKey, 1)
@@ -92,57 +100,175 @@ func TestAssistItemTiers(t *testing.T) {
 		s.ui.RouteMouseDown(x, y, 0)
 		s.ui.RouteMouseUp(x, y, 0)
 	}
-	click(78, 45)
-	click(95, 265)
+	click(78, 45)  // 切到物品页
+	click(90, 265) // 点击「药品」分组标签
 	items := &s.assistItems
-	if items.tier != itemBasic || len(items.names) != 6 {
-		t.Fatalf("初级列表=%v", items.names)
+	if items.tier != itemMedicine || len(items.names) != 6 {
+		t.Fatalf("药品列表=%v", items.names)
 	}
-	click(390, 295)
+	click(390, 295) // 点击「隐藏本组」
 	if len(items.rules) != 6 || !items.rules["F"].Hidden || !items.rules["A"].Hidden {
 		t.Fatalf("跨页隐藏结果=%v", items.rules)
 	}
 	items.query = "a"
 	s.refreshAssistItems()
-	click(310, 295)
+	click(310, 295) // 点击「显示结果」
 	if items.rules["A"] != (assistItemRule{HuntPickup: true, Priority: true}) || !items.rules["F"].Hidden {
 		t.Fatalf("搜索后批量显示结果=%v", items.rules)
 	}
 	items.query = ""
-	for tier, count := range map[assistItemTier]int{itemAll: 12, itemMiddle: 2, itemHigh: 1, itemAttribute: 1, itemOther: 2} {
+	// 点击「商店装」与「极品装」验证标签热区坐标
+	click(315, 265)
+	if items.tier != itemShopEquip || len(items.names) != 2 {
+		t.Fatalf("商店装列表=%v", items.names)
+	}
+	click(385, 265)
+	if items.tier != itemRareEquip || len(items.names) != 1 || items.names[0] != "麻痹戒指" {
+		t.Fatalf("极品装列表=%v", items.names)
+	}
+	for tier, count := range map[assistItemTier]int{
+		itemAll:        14,
+		itemMedicine:   6,
+		itemConsumable: 2,
+		itemSkillBook:  1,
+		itemMaterial:   2,
+		itemShopEquip:  2,
+		itemRareEquip:  1,
+	} {
 		items.tier = tier
 		s.refreshAssistItems()
 		if len(items.names) != count {
-			t.Errorf("分类%d的列表=%v", tier, items.names)
+			t.Errorf("分类%d的列表=%v，期望 %d 项", tier, items.names, count)
 		}
 	}
 }
 
-// TestAssistTierShopAvailability 验证基础装备按商店可购买性分级：
-// 商店买得到的统一初级，买不到的非装备按等级/价值归中高级。
+// TestAssistTierShopAvailability 验证「用途 + 装备商店可购买性」7 分组归类规则。
 func TestAssistTierShopAvailability(t *testing.T) {
 	cases := []struct {
 		def  ClientItemDef
 		want assistItemTier
 	}{
-		{ClientItemDef{Name: "木剑", StdMode: 5, NeedLevel: 1, Price: 50, ShopBuyable: true}, itemBasic},
-		{ClientItemDef{Name: "重盔甲(男)", StdMode: 10, NeedLevel: 22, Price: 12000, ShopBuyable: true}, itemBasic},
-		{ClientItemDef{Name: "凤天魔甲(男)", StdMode: 10, NeedLevel: 48, Price: 40000, ShopBuyable: true}, itemBasic},
-		{ClientItemDef{Name: "白色虎齿项链", StdMode: 19, Need: 3, NeedLevel: 11, Price: 3000, ShopBuyable: true}, itemBasic},
-		{ClientItemDef{Name: "麻痹戒指", StdMode: 22, NeedLevel: 16, Price: 20000}, itemHigh},
-		{ClientItemDef{Name: "复活戒指", StdMode: 22, NeedLevel: 16, Price: 20000}, itemHigh},
-		{ClientItemDef{Name: "传送戒指", StdMode: 22, NeedLevel: 12, Price: 50000}, itemHigh},
-		{ClientItemDef{Name: "祈祷戒指", StdMode: 22, NeedLevel: 15, Price: 10000}, itemMiddle},
-		{ClientItemDef{Name: "天龙神型夺命剑", StdMode: 5, NeedLevel: 20, Price: 100000}, itemHigh},
-		{ClientItemDef{Name: "圣战戒指", StdMode: 22, Need: 1, NeedLevel: 40, Price: 35000}, itemHigh},
-		{ClientItemDef{Name: "生命项链", StdMode: 20, Need: 2, NeedLevel: 25, Price: 10000}, itemMiddle},
-		{ClientItemDef{Name: "非商店低级装备", StdMode: 5, NeedLevel: 1, Price: 100}, itemMiddle},
+		// 商店装：所有可穿戴部位且商店可购买
+		{ClientItemDef{Name: "木剑", StdMode: 5, NeedLevel: 1, Price: 50, ShopBuyable: true}, itemShopEquip},
+		{ClientItemDef{Name: "重盔甲(男)", StdMode: 10, NeedLevel: 22, Price: 12000, ShopBuyable: true}, itemShopEquip},
+		{ClientItemDef{Name: "白色虎齿项链", StdMode: 19, Need: 3, NeedLevel: 11, Price: 3000, ShopBuyable: true}, itemShopEquip},
+		{ClientItemDef{Name: "蜡烛", StdMode: 30, Price: 50, ShopBuyable: true}, itemShopEquip},
+		{ClientItemDef{Name: "布鞋", StdMode: 62, Price: 500, ShopBuyable: true}, itemShopEquip},
+		{ClientItemDef{Name: "皮制腰带", StdMode: 64, Price: 500, ShopBuyable: true}, itemShopEquip},
+		// 极品装：所有可穿戴部位且商店不可购买
+		{ClientItemDef{Name: "麻痹戒指", StdMode: 22, NeedLevel: 16, Price: 20000}, itemRareEquip},
+		{ClientItemDef{Name: "天龙神型夺命剑", StdMode: 5, NeedLevel: 20, Price: 100000}, itemRareEquip},
+		{ClientItemDef{Name: "圣战戒指", StdMode: 22, Need: 1, NeedLevel: 40, Price: 35000}, itemRareEquip},
+		{ClientItemDef{Name: "生命项链", StdMode: 20, Need: 2, NeedLevel: 25, Price: 10000}, itemRareEquip},
+		{ClientItemDef{Name: "荣誉勋章43号", StdMode: 30, Price: 50000}, itemRareEquip},
+		{ClientItemDef{Name: "避魂靴", StdMode: 52, Price: 8000}, itemRareEquip},
+		{ClientItemDef{Name: "钢铁腰带", StdMode: 54, Price: 8000}, itemRareEquip},
+		{ClientItemDef{Name: "魔血石(大)", StdMode: 53, Price: 30000}, itemRareEquip},
+		{ClientItemDef{Name: "护身宝石", StdMode: 51, Price: 30000}, itemRareEquip},
+		// 药品：红蓝药、瞬回药、解包药包及三种脚本药包
+		{ClientItemDef{Name: "金创药(小量)", StdMode: 0, AC: 20}, itemMedicine},
+		{ClientItemDef{Name: "强效太阳水", StdMode: 0, Shape: 1, AC: 50, MAC: 50}, itemMedicine},
+		{ClientItemDef{Name: "超级金创药", StdMode: 31, Shape: 1}, itemMedicine},
+		{ClientItemDef{Name: "强效太阳水包", StdMode: 31, Shape: 111, AniCount: 3}, itemMedicine},
+		{ClientItemDef{Name: "万年雪霜包", StdMode: 31, Shape: 112, AniCount: 3}, itemMedicine},
+		// 消耗：解锁药、食物、捆药绳、卷轴、毒符、卷轴包、经验卷、药粉包
+		{ClientItemDef{Name: "解锁药", StdMode: 0, Shape: 2}, itemConsumable},
+		{ClientItemDef{Name: "鸡肉", StdMode: 1}, itemConsumable},
+		{ClientItemDef{Name: "太阳水捆药绳", StdMode: 2, AniCount: 14}, itemConsumable},
+		{ClientItemDef{Name: "随机传送卷", StdMode: 3}, itemConsumable},
+		{ClientItemDef{Name: "护身符", StdMode: 25}, itemConsumable},
+		{ClientItemDef{Name: "随机传送卷包", StdMode: 31, Shape: 5}, itemConsumable},
+		{ClientItemDef{Name: "经验卷轴", StdMode: 31, AniCount: 101}, itemConsumable},
+		{ClientItemDef{Name: "灰色药粉包", StdMode: 31, Shape: 9}, itemConsumable},
+		// 技能：技能书
+		{ClientItemDef{Name: "烈火剑法", StdMode: 4, NeedLevel: 35}, itemSkillBook},
+		// 材料：金币、肉、药材、矿石及未归类杂物
+		{ClientItemDef{Name: "金币", StdMode: 0}, itemMaterial},
+		{ClientItemDef{Name: "鹿肉", StdMode: 40}, itemMaterial},
+		{ClientItemDef{Name: "食人树叶", StdMode: 42}, itemMaterial},
+		{ClientItemDef{Name: "黑铁矿石", StdMode: 43}, itemMaterial},
+		{ClientItemDef{Name: "任务信件", StdMode: 49}, itemMaterial},
 	}
 	for _, tc := range cases {
 		if got := tc.def.assistTier(); got != tc.want {
 			t.Errorf("%s 分组 = %d，期望 %d", tc.def.Name, got, tc.want)
 		}
 	}
+}
+
+// TestAssistItemSorting 验证分组内按部位/子类、等级与价值智能排序。
+func TestAssistItemSorting(t *testing.T) {
+	checkOrder := func(t *testing.T, label string, tier assistItemTier, defs []*ClientItemDef, want []string) {
+		t.Helper()
+		s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+		for i, def := range defs {
+			s.State.ItemDefs[i+1] = def
+		}
+		s.assistItems.tier = tier
+		s.refreshAssistItems()
+		if len(s.assistItems.names) != len(want) {
+			t.Fatalf("%s 数量 = %v，期望 %v", label, s.assistItems.names, want)
+		}
+		for i := range want {
+			if s.assistItems.names[i] != want[i] {
+				t.Fatalf("%s 顺序 = %v，期望 %v", label, s.assistItems.names, want)
+			}
+		}
+	}
+
+	// 「全部」按 极品装 -> 商店装 -> 药品 -> 消耗 -> 技能 -> 材料
+	checkOrder(t, "全部分组", itemAll, []*ClientItemDef{
+		{Name: "金币"},
+		{Name: "烈火剑法", StdMode: 4, NeedLevel: 35},
+		{Name: "随机传送卷", StdMode: 3},
+		{Name: "金创药(小量)", StdMode: 0, AC: 20},
+		{Name: "木剑", StdMode: 5, ShopBuyable: true},
+		{Name: "裁决之杖", StdMode: 5, Price: 50000},
+	}, []string{"裁决之杖", "木剑", "金创药(小量)", "随机传送卷", "烈火剑法", "金币"})
+
+	// 「极品装」按部位聚拢，同部位按价格降序、属性降序
+	checkOrder(t, "极品装排序", itemRareEquip, []*ClientItemDef{
+		{Name: "避魂靴", StdMode: 52, Price: 10000},
+		{Name: "炼狱", StdMode: 5, Price: 30000, DCMax: 25},
+		{Name: "屠龙", StdMode: 5, Price: 100000, DCMax: 35},
+		{Name: "圣战宝甲", StdMode: 11, Price: 80000},
+		{Name: "麻痹戒指", StdMode: 22, Price: 50000},
+		{Name: "钢铁腰带", StdMode: 54, Price: 12000},
+	}, []string{"屠龙", "炼狱", "圣战宝甲", "麻痹戒指", "钢铁腰带", "避魂靴"})
+
+	// 「商店装」按部位聚拢，同部位按佩戴等级升序（属性需求排等级需求后）、价格升序
+	checkOrder(t, "商店装排序", itemShopEquip, []*ClientItemDef{
+		{Name: "重盔甲(男)", StdMode: 10, NeedLevel: 22, Price: 12000, ShopBuyable: true},
+		{Name: "降魔", StdMode: 5, NeedLevel: 20, Price: 8000, ShopBuyable: true},
+		{Name: "木剑", StdMode: 5, NeedLevel: 1, Price: 50, ShopBuyable: true},
+		{Name: "命运之刃", StdMode: 5, Need: 1, NeedLevel: 15, Price: 20000, ShopBuyable: true},
+	}, []string{"木剑", "降魔", "命运之刃", "重盔甲(男)"})
+
+	// 「药品」按 瞬回 -> 药包 -> 红药(回复量降序) -> 蓝药(回复量降序)
+	checkOrder(t, "药品排序", itemMedicine, []*ClientItemDef{
+		{Name: "魔法药(小量)", StdMode: 0, MAC: 20},
+		{Name: "金创药(小量)", StdMode: 0, AC: 20},
+		{Name: "强效金创药", StdMode: 0, AC: 90},
+		{Name: "超级金创药", StdMode: 31, Shape: 1, Price: 3000},
+		{Name: "万年雪霜", StdMode: 0, Shape: 1, AC: 100, MAC: 100},
+	}, []string{"万年雪霜", "超级金创药", "强效金创药", "金创药(小量)", "魔法药(小量)"})
+
+	// 「技能」按学习等级升序
+	checkOrder(t, "技能排序", itemSkillBook, []*ClientItemDef{
+		{Name: "烈火剑法", StdMode: 4, NeedLevel: 35},
+		{Name: "基本剑术", StdMode: 4, NeedLevel: 7},
+		{Name: "半月弯刀", StdMode: 4, NeedLevel: 28},
+	}, []string{"基本剑术", "半月弯刀", "烈火剑法"})
+
+	// 「材料」按 金币 -> 矿石 -> 药材 -> 肉 -> 杂物
+	checkOrder(t, "材料排序", itemMaterial, []*ClientItemDef{
+		{Name: "任务信件", StdMode: 49},
+		{Name: "鹿肉", StdMode: 40},
+		{Name: "食人树叶", StdMode: 42},
+		{Name: "黑铁矿石", StdMode: 43},
+		{Name: "金币"},
+	}, []string{"金币", "黑铁矿石", "食人树叶", "鹿肉", "任务信件"})
 }
 
 // TestParseShopBuyable 验证服务端下发的商店商品索引会标记到物品定义。

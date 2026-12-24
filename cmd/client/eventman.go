@@ -116,26 +116,21 @@ func (em *EventManager) renderEvent(glState *engine.GLState, resources *engine.R
 		idx = holyCurtainBase + ev.Frame%10
 	}
 	if resources.Magic != nil {
-		if idx >= 0 && idx < resources.Magic.Count {
-			img := resources.Magic.GetImage(idx)
-			if img != nil && img.RGBA != nil {
-				if tex := resources.GetTexture(resources.Magic, idx); tex != 0 {
-					w := float32(img.Width)
-					h := float32(img.Height)
-					gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-					if ev.EType == protocol.ETFire {
-						// 以格心为缩放基准，保留各帧热点，避免裁剪高度变化带动火焰根部跳动。
-						const heightScale = 0.65
-						x := px - engine.TileWidth/2 + float32(img.HotX)
-						y := py + (float32(img.HotY)-engine.TileHeight/2)*heightScale
-						glState.DrawQuadTint(tex, x, y, w, h*heightScale, 1, 1, 1, 0.72, proj)
-					} else {
-						glState.DrawQuad(tex, px-w/2, py-h/2, w, h, proj)
-					}
-					gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-					return
-				}
+		if sp, ok := resources.GetSprite(resources.Magic, idx); ok && sp.Tex != 0 {
+			w := float32(sp.Width)
+			h := float32(sp.Height)
+			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
+			if ev.EType == protocol.ETFire {
+				// 以格心为缩放基准，保留各帧热点，避免裁剪高度变化带动火焰根部跳动。
+				const heightScale = 0.65
+				x := px - engine.TileWidth/2 + float32(sp.HotX)
+				y := py + (float32(sp.HotY)-engine.TileHeight/2)*heightScale
+				glState.DrawQuadTint(sp.Tex, x, y, w, h*heightScale, 1, 1, 1, 0.72, proj)
+			} else {
+				glState.DrawQuad(sp.Tex, px-w/2, py-h/2, w, h, proj)
 			}
+			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+			return
 		}
 	}
 

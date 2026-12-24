@@ -266,26 +266,21 @@ func (o *BaseObject) SendRefMsg(ident, param1, param2, param3 int, msg string) {
 	if o.envir == nil {
 		return
 	}
-	objs := o.envir.GetRangeObjects(o.CurrX, o.CurrY, o.ViewRange)
-	sent := make(map[int32]bool)
-	for _, obj := range objs {
-		if p, ok := obj.(*PlayObject); ok {
-			if p.ID == o.ID || p.Ghost || sent[p.ID] {
-				continue
-			}
-			sent[p.ID] = true
-			p.msgMu.Lock()
-			p.msgList = append(p.msgList, SendMessage{
-				Ident:    ident,
-				Param1:   param1,
-				Param2:   param2,
-				Param3:   param3,
-				SourceID: o.ID,
-				Msg:      msg,
-			})
-			p.msgMu.Unlock()
+	o.envir.forEachNearbyPlayer(o.CurrX, o.CurrY, o.ViewRange, func(p *PlayObject) {
+		if p.ID == o.ID {
+			return
 		}
-	}
+		p.msgMu.Lock()
+		p.msgList = append(p.msgList, SendMessage{
+			Ident:    ident,
+			Param1:   param1,
+			Param2:   param2,
+			Param3:   param3,
+			SourceID: o.ID,
+			Msg:      msg,
+		})
+		p.msgMu.Unlock()
+	})
 }
 
 // MakeOpenHealth 开启头顶血条显示（Delphi ObjBase.pas:3606-3612）。

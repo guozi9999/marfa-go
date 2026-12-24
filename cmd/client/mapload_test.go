@@ -2,14 +2,18 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/guozi9999/marfago/internal/engine"
 	"github.com/guozi9999/marfago/internal/mapformat"
 	"github.com/guozi9999/marfago/internal/protocol"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // 测试先收到的切图后外观消息和等待期间收到的新消息依序应用。
@@ -153,4 +157,66 @@ func TestPumpReturnsToLoginOnMissingMap(t *testing.T) {
 	default:
 		t.Fatal("缺图后连接未关闭")
 	}
+}
+
+// 验证地图前景裁剪读取尺寸和热点时不触发像素解码，避免走动时离屏物件挤爆缓存。
+func TestReadMapTextureHeaderOnly(t *testing.T) {
+	dir := t.TempDir()
+	wilPath := writeSyntheticWil(t, dir, "Objects.wil", 120, 200, -10, -180)
+	f, err := wil.Load(wilPath)
+	if err != nil {
+		t.Fatalf("wil.Load: %v", err)
+	}
+	defer f.Close()
+
+	cache := make(map[int]mapTexture)
+	tex := readMapTexture(cache, f, 0)
+	if tex.width != 120 || tex.height != 200 || tex.hotX != -10 || tex.hotY != -180 {
+		t.Fatalf("readMapTexture = %+v, want 120x200 hot=(-10,-180)", tex)
+	}
+	if tex.id != 0 {
+		t.Fatalf("readMapTexture should not upload texture, got id=%d", tex.id)
+	}
+	if f.Images[0] != nil {
+		t.Fatal("readMapTexture must not decode pixel data into WIL cache")
+	}
+}
+
+func writeSyntheticWil(t *testing.T, dir, name string, w, h, hotX, hotY int16) string {
+	t.Helper()
+	var buf bytes.Buffer
+	write := func(v any) { binary.Write(&buf, binary.LittleEndian, v) }
+	buf.WriteString("WMAGC")
+	buf.Write(make([]byte, 36))
+	write(int32(1))
+	write(int32(256))
+	write(int32(0))
+	write(int32(1)) // btVersion=0
+	pal := make([]byte, 256*4)
+	pal[4], pal[5], pal[6] = 0x33, 0x22, 0x11
+	buf.Write(pal)
+	offset := int32(buf.Len())
+	write(w)
+	write(h)
+	write(hotX)
+	write(hotY)
+	write(uint32(0))
+	rowBytes := (((int(w) * 8) + 31) / 32) * 4
+	buf.Write(bytes.Repeat([]byte{1}, rowBytes*int(h)))
+
+	wilPath := filepath.Join(dir, name)
+	if err := os.WriteFile(wilPath, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var wix bytes.Buffer
+	wix.WriteString("WIMAG")
+	wix.Write(make([]byte, 36))
+	binary.Write(&wix, binary.LittleEndian, int32(1))
+	binary.Write(&wix, binary.LittleEndian, int32(1))
+	binary.Write(&wix, binary.LittleEndian, offset)
+	wixPath := wilPath[:len(wilPath)-4] + ".wix"
+	if err := os.WriteFile(wixPath, wix.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return wilPath
 }

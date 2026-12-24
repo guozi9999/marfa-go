@@ -529,24 +529,19 @@ func (em *EffectManager) drawEffect(eff *MagicEffect, glState *engine.GLState, r
 		return
 	}
 
-	img := wilFile.GetImage(idx)
-	if img == nil || img.RGBA == nil {
+	sp, ok := resources.GetSprite(wilFile, idx)
+	if !ok || sp.Tex == 0 {
 		return
 	}
 
-	tex := resources.GetTexture(wilFile, idx)
-	if tex == 0 {
-		return
-	}
-
-	w := float32(img.Width)
-	h := float32(img.Height)
+	w := float32(sp.Width)
+	h := float32(sp.Height)
 	drawX := float32(eff.X) - w/2
 	drawY := float32(eff.Y) - h/2
 	if eff.Type == EffIce {
 		// Delphi TThuderEffect 使用图片热点定位，雷电图并非按画布中心对齐。
-		drawX = float32(eff.X) + float32(img.HotX) - float32(engine.TileWidth)/2
-		drawY = float32(eff.Y) + float32(img.HotY) - float32(engine.TileHeight)/2
+		drawX = float32(eff.X) + float32(sp.HotX) - float32(engine.TileWidth)/2
+		drawY = float32(eff.Y) + float32(sp.HotY) - float32(engine.TileHeight)/2
 	}
 	if eff.Hotspot {
 		drawX = float32(eff.X)
@@ -554,26 +549,26 @@ func (em *EffectManager) drawEffect(eff *MagicEffect, glState *engine.GLState, r
 	}
 	if eff.Type == EffSpaceMove {
 		// Delphi TMapEffect / TCharEffect 以格点为原点，直接叠加 WIL 热点。
-		drawX = float32(eff.X) + float32(img.HotX)
-		drawY = float32(eff.Y) + float32(img.HotY)
+		drawX = float32(eff.X) + float32(sp.HotX)
+		drawY = float32(eff.Y) + float32(sp.HotY)
 		if actor := eff.Target; actor != nil {
-			drawX = float32(float64(actor.Rx*engine.TileWidth)+actor.ShiftX) + float32(img.HotX)
-			drawY = float32(float64(actor.Ry*engine.TileHeight)+actor.ShiftY) + float32(img.HotY)
+			drawX = float32(float64(actor.Rx*engine.TileWidth)+actor.ShiftX) + float32(sp.HotX)
+			drawY = float32(float64(actor.Ry*engine.TileHeight)+actor.ShiftY) + float32(sp.HotY)
 		}
 	}
 
 	switch eff.Type {
 	case EffFlyAxe, EffFlyArrow, EffFlyBug:
 		if !eff.Exploding {
-			glState.DrawQuad(tex, drawX, drawY, w, h, proj)
+			glState.DrawQuad(sp.Tex, drawX, drawY, w, h, proj)
 		} else {
 			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-			glState.DrawQuad(tex, drawX, drawY, w, h, proj)
+			glState.DrawQuad(sp.Tex, drawX, drawY, w, h, proj)
 			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 		}
 	default:
 		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE)
-		glState.DrawQuad(tex, drawX, drawY, w, h, proj)
+		glState.DrawQuad(sp.Tex, drawX, drawY, w, h, proj)
 		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 	}
 }

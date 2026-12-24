@@ -111,6 +111,12 @@ func resetCacheState(t *testing.T) {
 	cacheMu.Lock()
 	cacheLimit = DefaultCacheLimit
 	cacheUsed = 0
+	for el := cacheLRU.Front(); el != nil; {
+		next := el.Next()
+		el.Value.(*cacheEntry).elem = nil
+		cacheLRU.Remove(el)
+		el = next
+	}
 	cacheMu.Unlock()
 }
 
@@ -322,6 +328,97 @@ func TestCloseRefundsBytes(t *testing.T) {
 	}
 	if usedBytes() != 0 {
 		t.Fatalf("sentinel after Close changed cacheUsed to %d", usedBytes())
+	}
+}
+
+// TestCrossFileEvictionNoThrash 复现卡顿根因：地图物件文件占满共享预算后，
+// 人物/技能文件每插入一张新图都只能淘汰自己的条目，导致同屏精灵逐帧
+// 互相挤出、每帧重新解码。全局 LRU 应优先淘汰其他文件中最久未用的图。
+func TestCrossFileEvictionNoThrash(t *testing.T) {
+	resetCacheState(t)
+	// 每张 5x5 = 100 字节，预算容纳 4 张。
+	setLimit(t, 400)
+	objects := loadTest(t, 0, []testImg{{5, 5}, {5, 5}, {5, 5}, {5, 5}})
+	hum := loadTest(t, 0, []testImg{{5, 5}, {5, 5}})
+
+	// 地图物件先占满预算。
+	for i := range 4 {
+		objects.GetImage(i)
+	}
+	// 人物两帧交替绘制若干帧：首次解码后应稳定命中缓存。
+	first := [2]*Image{hum.GetImage(0), hum.GetImage(1)}
+	for frame := range 10 {
+		for i := range 2 {
+			if got := hum.GetImage(i); got != first[i] {
+				t.Fatalf("frame %d: hum image %d was re-decoded (cache thrash)", frame, i)
+			}
+		}
+	}
+	if got := usedBytes(); got > 400 {
+		t.Fatalf("cacheUsed = %d, want <= 400", got)
+	}
+	// 被挤出的是地图物件里最久未用的两张。
+	if objects.Images[0] != nil || objects.Images[1] != nil {
+		t.Fatal("oldest object images should have been evicted")
+	}
+	if objects.Images[2] == nil || objects.Images[3] == nil {
+		t.Fatal("recent object images should remain cached")
+	}
+}
+
+// TestInfoDoesNotDecodePixels 验证只读图头取尺寸，不解码像素、不占预算。
+func TestInfoDoesNotDecodePixels(t *testing.T) {
+	resetCacheState(t)
+	for _, bt := range []int{0, 1} {
+		before := usedBytes()
+		f := loadTest(t, bt, []testImg{{w: 7, h: 3}, {w: 0, h: 0}})
+		info, ok := f.Info(0)
+		if !ok || info.Width != 7 || info.Height != 3 {
+			t.Fatalf("btVersion %d: Info = %+v ok=%v, want 7x3", bt, info, ok)
+		}
+		if f.Images[0] != nil {
+			t.Fatalf("btVersion %d: Info must not decode pixels", bt)
+		}
+		if got := usedBytes(); got != before {
+			t.Fatalf("btVersion %d: cacheUsed = %d, want %d", bt, got, before)
+		}
+		if _, ok := f.Info(1); ok {
+			t.Fatalf("btVersion %d: empty image should report ok=false", bt)
+		}
+		if _, ok := f.Info(5); ok {
+			t.Fatalf("btVersion %d: out-of-range index should report ok=false", bt)
+		}
+		// 已解码图片与 Info 结果一致。
+		img := f.GetImage(0)
+		if info2, _ := f.Info(0); info2.Width != img.Width || info2.Height != img.Height {
+			t.Fatalf("btVersion %d: Info mismatch with decoded image", bt)
+		}
+	}
+}
+
+func TestDropImageAllowsRedecode(t *testing.T) {
+	resetCacheState(t)
+	f := loadTest(t, 0, []testImg{{w: 6, h: 6}})
+	first := f.GetImage(0)
+	if first == nil || first.RGBA == nil {
+		t.Fatal("initial decode failed")
+	}
+	if usedBytes() == 0 {
+		t.Fatal("cacheUsed should be > 0 after decode")
+	}
+	f.DropImage(0)
+	if usedBytes() != 0 {
+		t.Fatalf("after DropImage, cacheUsed = %d, want 0", usedBytes())
+	}
+	if f.Images[0] != nil {
+		t.Fatal("DropImage should clear Images[0]")
+	}
+	// 幂等
+	f.DropImage(0)
+	// 再次获取时应可重新解码出完整像素（区别于 ReleasePixels 留壳）
+	second := f.GetImage(0)
+	if second == nil || second.RGBA == nil || second.Width != 6 || second.Height != 6 {
+		t.Fatalf("GetImage after DropImage failed to re-decode: %+v", second)
 	}
 }
 

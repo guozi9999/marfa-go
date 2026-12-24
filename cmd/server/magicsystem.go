@@ -984,7 +984,7 @@ func (p *PlayObject) summonPet(magID, x, y int) {
 	pet.PlayerMasterID = p.ID
 	p.SlaveIDs = append(p.SlaveIDs, pet.ID)
 	p.envir.AddObject(x, y, OS_MOVINGOBJECT, pet)
-	p.Engine.Monsters = append(p.Engine.Monsters, pet)
+	p.Engine.addMonster(pet)
 	pet.SendRefMsg(RM_TURN, pet.Dir, x, y, petName)
 }
 

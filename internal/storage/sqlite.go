@@ -38,7 +38,7 @@ func Open(path string) (*Database, error) {
 		return nil, fmt.Errorf("create directory: %w", err)
 	}
 
-	db, err := sql.Open("sqlite3", path+"?_journal_mode=WAL")
+	db, err := sql.Open("sqlite3", path+"?_journal_mode=WAL&_synchronous=NORMAL&_busy_timeout=5000")
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -577,12 +577,19 @@ func (d *Database) MaxItemMakeIndex() (int32, error) {
 }
 
 func (d *Database) SaveCharacterItems(charID int64, bagJSON, equipJSON []byte) error {
-	_, err := d.db.Exec(`INSERT OR REPLACE INTO character_items (character_id, slot_type, slot_index, item_data) VALUES (?, 0, 0, ?)`, charID, bagJSON)
+	tx, err := d.db.Begin()
 	if err != nil {
 		return err
 	}
-	_, err = d.db.Exec(`INSERT OR REPLACE INTO character_items (character_id, slot_type, slot_index, item_data) VALUES (?, 1, 0, ?)`, charID, equipJSON)
-	return err
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO character_items (character_id, slot_type, slot_index, item_data) VALUES (?, 0, 0, ?)`, charID, bagJSON); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO character_items (character_id, slot_type, slot_index, item_data) VALUES (?, 1, 0, ?)`, charID, equipJSON); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *Database) LoadCharacterItems(charID int64) (bagJSON, equipJSON []byte, err error) {
@@ -782,11 +789,42 @@ func (d *Database) LoadAllNpcUpgrades() (map[int32][]UpgradeRecord, error) {
 	return result, rows.Err()
 }
 
+// NpcDataRecord 是一条待批量落盘的 NPC 持久化记录。
+type NpcDataRecord struct {
+	NpcKey   string
+	DataType string
+	JSONData []byte
+}
+
 // SaveNpcData 保存 NPC 数据（商品库存/价格），以 JSON blob 存储。
 func (d *Database) SaveNpcData(npcKey, dataType string, jsonData []byte) error {
 	_, err := d.db.Exec(`INSERT OR REPLACE INTO npc_data (npc_key, data_type, json_data) VALUES (?, ?, ?)`,
 		npcKey, dataType, jsonData)
 	return err
+}
+
+// SaveNpcDataBatch 在单个事务内批量保存多条 NPC 数据，避免定时存盘逐条提交阻塞主循环。
+func (d *Database) SaveNpcDataBatch(records []NpcDataRecord) error {
+	if len(records) == 0 {
+		return nil
+	}
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT OR REPLACE INTO npc_data (npc_key, data_type, json_data) VALUES (?, ?, ?)`)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	defer stmt.Close()
+	for _, r := range records {
+		if _, err := stmt.Exec(r.NpcKey, r.DataType, r.JSONData); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // LoadNpcData 加载 NPC 数据。

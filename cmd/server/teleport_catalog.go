@@ -21,42 +21,64 @@ var townTeleports = []struct {
 	{"盟重土城", "3", 339, 333},
 	{"沙巴克城", "3", 657, 304},
 	{"封魔谷", "4", 240, 201},
+	{"白日门", "11", 181, 322},
 	{"苍月岛", "5", 141, 335},
 	{"魔龙城", "6", 124, 156},
-	{"白日门", "11", 181, 322},
 	{"南蛮城", "nanm", 175, 175},
 }
 
 const (
 	standardTeleportFee = 2000
-	deepDungeonFee      = 250000
+	deepDungeonFee      = 200000
 )
 
-// deepDungeonTitles 标明各洞穴的最高层或最终首领房，编号以地图路线为准。
-var deepDungeonTitles = map[string]string{
-	"d003":        "兽人古墓三层",
-	"d012":        "洞穴二层",
-	"d024":        "沃玛寺庙三层",
-	"d404":        "比奇废矿·矿区B二层",
-	"d422":        "毒蛇山谷矿区深处",
-	"d515":        "祖玛教主之家",
-	"d606":        "蜈蚣洞·死亡棺材",
-	"d717":        "石墓七层",
-	"d10062":      "赤月峡谷·赤月魔穴",
-	"d2013":       "封魔殿",
-	"d2052":       "尸魔洞三层",
-	"d2067":       "骨魔洞五层",
-	"d2079":       "牛魔寺庙大厅",
-	"d2083":       "雷炎洞穴·火龙殿",
-	"fox03":       "狐月神殿",
-	"h010":        "幻境十层",
-	"hsdk3":       "血红洞窟·邪恶之心",
-	"d00x_bq3":    "比奇郊外洞穴三层",
-	"d200x_fm3":   "封魔蛇窟三层",
-	"d205x_bone3": "苍月骨魔支洞三层",
-	"q015":        "天地迷宫·生死之间",
-	"ygfx3":       "南蛮·古代城市遗迹",
+// deepDungeonEntry 定义“BOSS顶层直达”中的地图编号与中文展示名，切片顺序即展示顺序（从弱到强）。
+type deepDungeonEntry struct {
+	id, title string
 }
+
+var deepDungeonOrder = []deepDungeonEntry{
+	{"d003", "兽人古墓三层"},
+	{"d012", "洞穴二层"},
+	{"d00x_bq3", "比奇郊外洞穴三层"},
+	{"d404", "比奇废矿·矿区B二层"},
+	{"d422", "毒蛇山谷矿区深处"},
+	{"d024", "沃玛寺庙三层"},
+	{"d606", "蜈蚣洞·死亡棺材"},
+	{"d717", "石墓七层"},
+	{"d200x_fm3", "封魔蛇窟三层"},
+	{"q015", "天地迷宫·生死之间"},
+	{"d2052", "尸魔洞三层"},
+	{"d2067", "骨魔洞五层"},
+	{"d205x_bone3", "苍月骨魔支洞三层"},
+	{"d515", "祖玛教主之家"},
+	{"d10062", "赤月峡谷·赤月魔穴"},
+	{"d2079", "牛魔寺庙大厅"},
+	{"d2013", "封魔殿"},
+	{"h010", "幻境十层"},
+	{"fox03", "狐月神殿"},
+	{"hsdk3", "血红洞窟·邪恶之心"},
+	{"d2083", "雷炎洞穴·火龙殿"},
+	{"ygfx3", "南蛮·古代城市遗迹"},
+}
+
+// deepDungeonTitles 标明各洞穴的最高层或最终首领房，编号以地图路线为准。
+var deepDungeonTitles = func() map[string]string {
+	m := make(map[string]string, len(deepDungeonOrder))
+	for _, entry := range deepDungeonOrder {
+		m[entry.id] = entry.title
+	}
+	return m
+}()
+
+// deepDungeonRank 记录 BOSS 顶层的展示顺序，未配置者按兜底顺序排在末尾。
+var deepDungeonRank = func() map[string]int {
+	m := make(map[string]int, len(deepDungeonOrder))
+	for i, entry := range deepDungeonOrder {
+		m[entry.id] = i
+	}
+	return m
+}()
 
 // teleportNoDirectMaps 不提供传送员直达：迷宫、已由城镇覆盖的重复入口、魔龙郊野中间图和备用图。
 var teleportNoDirectMaps = map[string]bool{
@@ -70,13 +92,13 @@ var teleportNoDirectMaps = map[string]bool{
 	// 魔龙郊野链中间地图，仅保留城镇魔龙城与首领图魔龙血域
 	"61": true, "611": true, "612": true, "613": true, "62": true, "621": true, "622": true,
 	"63": true, "631": true, "632": true, "64": true, "65": true,
-	// 山谷秘道备用地图
-	"d10053": true, "d10054": true,
+	// 山谷秘道备用地图与未命名活动备用图
+	"d10053": true, "d10054": true, "em100": true,
 	// 开发测试地图：任务占位图与守卫/召唤演武场
 	"q011": true, "d5x_guard": true, "d5x_summon": true,
 }
 
-// deepDungeonTitle 返回顶层在“洞穴最高层”中的显示名，缺省沿用地图标题。
+// deepDungeonTitle 返回顶层在“BOSS顶层直达”中的显示名，缺省沿用地图标题。
 func deepDungeonTitle(id, fallback string) string {
 	if title := deepDungeonTitles[strings.ToLower(id)]; title != "" {
 		return title
@@ -172,30 +194,83 @@ func addTownTeleporters(defs []NpcDef) []NpcDef {
 	return defs
 }
 
-// teleportDestination 保存中文名称、地图、费用和可选的定点落点。
+// teleportDestination 保存中文名称、地图、费用、排序权重和可选的定点落点。
 type teleportDestination struct {
 	title, mapID string
 	point        [2]int
 	fixed        bool
 	fee          int
+	order        int
+	power        int
 }
 
-// teleportMapRegions 按最强单怪的生命值与攻击力乘积分档，零分留给无怪场景；
-// 每个分组使用统一传送费。
+// teleportMapRegions 按传奇经典成长阶段与玩法划分区域，每组统一阶梯收费且与 BOSS 顶层价格不倒挂。
+// 未在显式清单中的自定义地图按 minPower 兜底归入初级/中期/高阶，无怪地图归入其他场景。
 var teleportMapRegions = []struct {
 	key, title string
 	minPower   int
 	fee        int
 }{
-	{"basic", "初级区域", 1, 2000},
-	{"middle", "中级区域", 5000, 20000},
-	{"high", "高级区域", 15000, 100000},
-	{"danger", "险恶区域", 40000, 250000},
-	{"nightmare", "噩梦区域", 100000, 500000},
-	{"legend", "传说区域", 300000, 1000000},
-	{"holy", "圣战区域", 2000000, 2000000},
+	{"basic", "初级练级", 1, 2000},
+	{"middle", "中期打宝", 20000, 20000},
+	{"high", "高阶秘境", 120000, 100000},
+	{"ancient", "远古洞窟", 0, 0},
+	{"trial", "职业试炼", 0, 0},
 	{"other", "其他场景", 0, 2000},
-	{"trial", "试炼地图", 0, 0},
+}
+
+// teleportRegionPreset 定义经典地图与扩展地图的固定分组和组内推荐顺序（由浅入深），
+// 避免单个精英怪把新手图（如沃玛森林、毒蛇矿区）拉进高价区域。
+var teleportRegionPresets = map[string][]string{
+	"basic": {
+		"d001", "d011", "d00x_bq1", "d401", "d421", "q004",
+		"1", "d022", "d601", "d711", "m001", "d2000", "dygw",
+	},
+	"middle": {
+		"d501", "d2001", "m100", "d200x_fm1",
+		"d2051", "d2061", "d205x_bone1", "d2071",
+		"12", "d10012", "h001", "q012", "h201", "h202", "h203",
+	},
+	"high": {
+		"d2081", "d208x_guard", "fox01", "hsdk1",
+		"h204", "h106", "66", "hero1", "ygfx1",
+	},
+	"ancient": {
+		"d00x_ancient", "d7x_ancient", "d205x_ancient", "d02x_ancient", "d5x_ancient",
+	},
+	"trial": {
+		"d5x_trialw1", "d5x_trialw2", "d5x_trialm1", "d5x_trialm2", "d5x_trialt1", "d5x_trialt2",
+	},
+}
+
+type teleportPresetPos struct {
+	regionKey string
+	order     int
+}
+
+var teleportPresetIndex = func() map[string]teleportPresetPos {
+	m := make(map[string]teleportPresetPos)
+	for key, ids := range teleportRegionPresets {
+		for i, id := range ids {
+			m[strings.ToLower(id)] = teleportPresetPos{regionKey: key, order: i}
+		}
+	}
+	return m
+}()
+
+const teleportFallbackOrder = 1 << 20
+
+// sortTeleportDestinations 按预设成长顺序排列，未配置预设者排在末尾并按怪物强度升序。
+func sortTeleportDestinations(dests []teleportDestination) {
+	sort.Slice(dests, func(i, j int) bool {
+		if dests[i].order != dests[j].order {
+			return dests[i].order < dests[j].order
+		}
+		if dests[i].power != dests[j].power {
+			return dests[i].power < dests[j].power
+		}
+		return strings.ToLower(dests[i].mapID) < strings.ToLower(dests[j].mapID)
+	})
 }
 
 // buildTeleportCatalog 为整个世界生成一份脚本。城镇以实际 NPC 站位为中心，
@@ -210,6 +285,10 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 	m.teleportLandings = make(map[*Environment][2]int)
 	var towns, deepDungeons []teleportDestination
 	regions := make([][]teleportDestination, len(teleportMapRegions))
+	regionIndexByKey := make(map[string]int, len(teleportMapRegions))
+	for i, region := range teleportMapRegions {
+		regionIndexByKey[region.key] = i
+	}
 	power := make(map[*Environment]int)
 	// 分组强度单独排除守卫和练功师，传送费按分组统一；只有非战斗单位的地图不进入目录。
 	for _, spawn := range spawns {
@@ -228,13 +307,15 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 			}
 		}
 	}
-	for _, town := range townTeleports {
+	for i, town := range townTeleports {
 		env := m.FindMap(town.mapID)
 		if env == nil {
 			continue
 		}
 		point := [2]int{town.x, town.y}
-		towns = append(towns, teleportDestination{town.name, env.Name, point, true, activeStandardTeleportFee})
+		towns = append(towns, teleportDestination{
+			title: town.name, mapID: env.Name, point: point, fixed: true, fee: activeStandardTeleportFee, order: i,
+		})
 		if _, exists := m.teleportLandings[env]; !exists {
 			m.teleportLandings[env] = point
 		}
@@ -253,33 +334,36 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		}
 	}
 
-	trialIndex, otherIndex := -1, -1
-	for i, region := range teleportMapRegions {
-		switch region.key {
-		case "trial":
-			trialIndex = i
-		case "other":
-			otherIndex = i
-		}
-	}
-	// 取满足门槛的最高档，无战斗怪物的地图单独收纳；收费统一为分组费用。
+	trialIndex := regionIndexByKey["trial"]
+	ancientIndex := regionIndexByKey["ancient"]
+	otherIndex := regionIndexByKey["other"]
+	// 优先采用经典阶段预设；未列出的地图按前后缀和刷怪强度兜底分组，收费与分组对齐。
 	addMap := func(env *Environment, dest teleportDestination) {
-		if strings.HasPrefix(strings.ToLower(env.Name), "d5x_trial") {
-			dest.fee = 0
-			regions[trialIndex] = append(regions[trialIndex], dest)
-			return
-		}
+		id := strings.ToLower(env.Name)
+		dest.power = power[env]
+		dest.order = teleportFallbackOrder
 		i := otherIndex
-		for j, region := range teleportMapRegions {
-			if region.key == "trial" || region.key == "other" {
-				continue
+		if preset, ok := teleportPresetIndex[id]; ok {
+			i = regionIndexByKey[preset.regionKey]
+			dest.order = preset.order
+		} else if strings.HasPrefix(id, "d5x_trial") {
+			i = trialIndex
+		} else if strings.HasSuffix(id, "_ancient") {
+			i = ancientIndex
+		} else {
+			for j, region := range teleportMapRegions {
+				if region.minPower <= 0 {
+					continue
+				}
+				if power[env] < region.minPower {
+					break
+				}
+				i = j
 			}
-			if power[env] < region.minPower {
-				break
-			}
-			i = j
 		}
-		if dest.fee > 0 {
+		if teleportMapRegions[i].fee == 0 {
+			dest.fee = 0
+		} else if dest.fee > 0 {
 			dest.fee = teleportMapRegions[i].fee
 		}
 		regions[i] = append(regions[i], dest)
@@ -341,22 +425,29 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 				if deepDungeonTitles[id] == "" {
 					continue
 				}
-				deepDungeons = append(deepDungeons, teleportDestination{deepDungeonTitle(id, title), env.Name, point, true, 0})
+				rank, ok := deepDungeonRank[id]
+				if !ok {
+					rank = teleportFallbackOrder
+				}
+				deepDungeons = append(deepDungeons, teleportDestination{
+					title: deepDungeonTitle(id, title), mapID: env.Name, point: point, fixed: true, fee: 0,
+					order: rank, power: power[env],
+				})
 				continue
 			}
-			addMap(env, teleportDestination{title, env.Name, point, true, 0})
+			addMap(env, teleportDestination{title: title, mapID: env.Name, point: point, fixed: true, fee: 0})
 			continue
 		}
 		hasMonsters := power[env] > 0
 		fee := activeStandardTeleportFee
 		if point, city := m.teleportLandings[env]; city {
 			if hasMonsters && !isTop {
-				addMap(env, teleportDestination{title, env.Name, point, true, fee})
+				addMap(env, teleportDestination{title: title, mapID: env.Name, point: point, fixed: true, fee: fee})
 			}
 			continue
 		}
 		route, hasEntrance := entrances[env]
-		dest := teleportDestination{title, env.Name, [2]int{route.DstX, route.DstY}, hasEntrance, fee}
+		dest := teleportDestination{title: title, mapID: env.Name, point: [2]int{route.DstX, route.DstY}, fixed: hasEntrance, fee: fee}
 		if hasEntrance {
 			m.teleportLandings[env] = dest.point
 		}
@@ -366,6 +457,12 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 			}
 			dest.title = deepDungeonTitle(id, dest.title)
 			dest.fee = activeDeepDungeonFee
+			dest.power = power[env]
+			if rank, ok := deepDungeonRank[id]; ok {
+				dest.order = rank
+			} else {
+				dest.order = teleportFallbackOrder
+			}
 			if id == "fox03" {
 				// 狐月墓石脚本的进殿点不在地图路线表里。
 				dest.point, dest.fixed = [2]int{43, 55}, true
@@ -379,14 +476,20 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		addMap(env, dest)
 	}
 
+	sortTeleportDestinations(deepDungeons)
+
 	menu := &ScriptSection{}
 	script.Labels["main-1"] = []*ScriptSection{menu}
-	var regionLinks []string
+	// 首页按玩家常用顺序双列展示：城镇传送、各经典阶段区域、BOSS 顶层直达，最后兜底其他场景。
+	var mainLinks []string
+	mainLinks = append(mainLinks, "<城镇传送/@teleport-towns>")
+	var otherLink string
 	for i, region := range teleportMapRegions {
 		destinations := regions[i]
 		if len(destinations) == 0 {
 			continue
 		}
+		sortTeleportDestinations(destinations)
 		// 同一区域内的同名地图显示分区号。
 		totals := make(map[string]int)
 		for _, dest := range destinations {
@@ -400,51 +503,113 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 			}
 		}
 		key := "teleport-dangerous-maps-" + region.key
-		regionLinks = append(regionLinks, fmt.Sprintf("<%s/@%s>", region.title, key))
+		link := fmt.Sprintf("<%s/@%s>", region.title, key)
+		if region.key == "other" {
+			otherLink = link
+		} else {
+			mainLinks = append(mainLinks, link)
+		}
 		script.addTeleportPages(key, region.title, "main", destinations, region.fee)
 	}
-	for i := 0; i < len(regionLinks); i += 2 {
-		menu.SayText = append(menu.SayText, strings.Join(regionLinks[i:min(i+2, len(regionLinks))], "    "))
+	mainLinks = append(mainLinks, "<BOSS顶层直达/@teleport-deep-dungeons>")
+	if otherLink != "" {
+		mainLinks = append(mainLinks, otherLink)
 	}
-	menu.SayText = append(menu.SayText, "<洞穴最高层直达/@teleport-deep-dungeons>", "<城镇传送/@teleport-towns>", "<离开/@exit>")
+	for i := 0; i < len(mainLinks); i += 2 {
+		menu.SayText = append(menu.SayText, strings.Join(mainLinks[i:min(i+2, len(mainLinks))], "    "))
+	}
+	menu.SayText = append(menu.SayText, "<离开/@exit>")
 	script.addTeleportPages("teleport-towns", "城镇", "main", towns, activeStandardTeleportFee)
-	script.addTeleportPages("teleport-deep-dungeons", "洞穴最高层", "main", deepDungeons, activeDeepDungeonFee)
+	script.addTeleportPages("teleport-deep-dungeons", "BOSS顶层直达", "main", deepDungeons, activeDeepDungeonFee)
 	return script
 }
 
-// addTeleportPages 控制每页条数，并在页标题展示分组统一收费。
+const (
+	teleportMaxLineWidth = 336 // 客户端 NPC 对话框正文可用宽 356px，预留安全余量防止折断链接
+	teleportMaxPerRow    = 3   // 每行最多展示 3 个地图
+	teleportMaxRowsPage  = 6   // 1 行标题 + 最多 6 行地图 + 1 行导航 = 8 行，一屏完整展示
+	teleportRowSep       = "   "
+)
+
+// teleportTextWidth 估算客户端 12px 宋体下的逻辑显示宽度（ASCII 约 6px，全角/中文约 12px）。
+func teleportTextWidth(s string) int {
+	w := 0
+	for _, r := range s {
+		if r < 128 {
+			w += 6
+		} else {
+			w += 12
+		}
+	}
+	return w
+}
+
+// addTeleportPages 按对话框宽度将每行排布 2～3 个地图，按行分页使每页一屏展示，
+// 页标题展示分组统一收费，收费组内的免费扩展地图单独标明免费。
 func (s *NpcScript) addTeleportPages(key, title, parent string, destinations []teleportDestination, fee int) {
-	const pageSize = 10
-	pageLabel := func(start int) string {
-		if start == 0 {
+	type rowItem struct {
+		dest    teleportDestination
+		caption string
+		index   int
+	}
+	sepWidth := teleportTextWidth(teleportRowSep)
+	var rows [][]rowItem
+	var cur []rowItem
+	curWidth := 0
+	for i, dest := range destinations {
+		caption := dest.title
+		if fee > 0 && dest.fee == 0 {
+			caption += "（免费）"
+		}
+		itemWidth := teleportTextWidth(caption)
+		if len(cur) > 0 && (len(cur) >= teleportMaxPerRow || curWidth+sepWidth+itemWidth > teleportMaxLineWidth) {
+			rows = append(rows, cur)
+			cur, curWidth = nil, 0
+		}
+		if len(cur) > 0 {
+			curWidth += sepWidth
+		}
+		cur = append(cur, rowItem{dest: dest, caption: caption, index: i})
+		curWidth += itemWidth
+	}
+	if len(cur) > 0 {
+		rows = append(rows, cur)
+	}
+
+	pageLabel := func(startRow int) string {
+		if startRow == 0 {
 			return key
 		}
-		return fmt.Sprintf("%s-page-%d", key, start)
+		return fmt.Sprintf("%s-page-%d", key, startRow)
 	}
-	for start := 0; start < len(destinations) || start == 0; start += pageSize {
-		page := pageLabel(start)
-		header := fmt.Sprintf("%s（第 %d 页，每次 %d 金币）", title, start/pageSize+1, fee)
+	for startRow := 0; startRow < len(rows) || startRow == 0; startRow += teleportMaxRowsPage {
+		page := pageLabel(startRow)
+		header := fmt.Sprintf("%s（第 %d 页，每次 %d 金币）", title, startRow/teleportMaxRowsPage+1, fee)
 		if fee == 0 {
-			header = fmt.Sprintf("%s（第 %d 页，免费）", title, start/pageSize+1)
+			header = fmt.Sprintf("%s（第 %d 页，免费）", title, startRow/teleportMaxRowsPage+1)
 		}
 		menu := &ScriptSection{SayText: []string{header}}
 		s.Labels[page] = []*ScriptSection{menu}
-		end := min(start+pageSize, len(destinations))
-		for i, dest := range destinations[start:end] {
-			label := fmt.Sprintf("%s-dest-%d", key, start+i)
-			menu.SayText = append(menu.SayText, fmt.Sprintf("<%s/@%s>", dest.title, label))
-			action := fmt.Sprintf("MAPMOVE %s AUTO %d", dest.mapID, dest.fee)
-			if dest.fixed {
-				action = fmt.Sprintf("MAPMOVE %s %d %d %d", dest.mapID, dest.point[0], dest.point[1], dest.fee)
+		endRow := min(startRow+teleportMaxRowsPage, len(rows))
+		for _, row := range rows[startRow:endRow] {
+			links := make([]string, 0, len(row))
+			for _, item := range row {
+				label := fmt.Sprintf("%s-dest-%d", key, item.index)
+				links = append(links, fmt.Sprintf("<%s/@%s>", item.caption, label))
+				action := fmt.Sprintf("MAPMOVE %s AUTO %d", item.dest.mapID, item.dest.fee)
+				if item.dest.fixed {
+					action = fmt.Sprintf("MAPMOVE %s %d %d %d", item.dest.mapID, item.dest.point[0], item.dest.point[1], item.dest.fee)
+				}
+				s.Labels[label] = []*ScriptSection{{Actions: []string{action}}}
 			}
-			s.Labels[label] = []*ScriptSection{{Actions: []string{action}}}
+			menu.SayText = append(menu.SayText, strings.Join(links, teleportRowSep))
 		}
 		var nav []string
-		if start > 0 {
-			nav = append(nav, fmt.Sprintf("<上一页/@%s>", pageLabel(start-pageSize)))
+		if startRow > 0 {
+			nav = append(nav, fmt.Sprintf("<上一页/@%s>", pageLabel(startRow-teleportMaxRowsPage)))
 		}
-		if end < len(destinations) {
-			nav = append(nav, fmt.Sprintf("<下一页/@%s>", pageLabel(end)))
+		if endRow < len(rows) {
+			nav = append(nav, fmt.Sprintf("<下一页/@%s>", pageLabel(endRow)))
 		}
 		nav = append(nav, fmt.Sprintf("<返回/@%s>", parent))
 		menu.SayText = append(menu.SayText, strings.Join(nav, "    "))

@@ -148,7 +148,7 @@ func main() {
 	dataDir := flag.String("data", "asset/client/Data", "client data directory path")
 	mapDir := flag.String("maps", "asset/client/Map", "map directory path")
 	serverAddr := flag.String("server", "localhost:7000", "server address")
-	logLevel := flag.String("loglevel", "debug", "log level: trace/debug/info/warn/error")
+	logLevel := flag.String("loglevel", "info", "log level: trace/debug/info/warn/error")
 	flag.Parse()
 
 	log.SetLevel(log.ParseLevel(*logLevel))
@@ -447,7 +447,25 @@ func main() {
 		sceneMgr.OnChar(char)
 	})
 
+	// 高回报率鼠标在一帧 PollEvents 内可能触发十余次光标回调；合并为每帧最多执行一次
+	// 场景悬停拾取，点击前先刷新以确保命中状态与当前指针一致。
+	var pendingCursor bool
+	var pendingCursorX, pendingCursorY float64
+	flushPendingCursor := func() {
+		if !pendingCursor {
+			return
+		}
+		pendingCursor = false
+		x, y := pendingCursorX, pendingCursorY
+		dbgConsole.SetMouse(x, y)
+		if dbgConsole.Visible {
+			dbgConsole.OnMouseMoveSelect(x, y)
+		}
+		sceneMgr.OnMouseMove(x, y)
+	}
+
 	glfwWindow.SetMouseButtonCallback(func(w *glfw.Window, button glfw.MouseButton, action glfw.Action, mods glfw.ModifierKey) {
+		flushPendingCursor()
 		switch action {
 		case glfw.Press:
 			wx, wy := w.GetCursorPos()
@@ -474,13 +492,9 @@ func main() {
 	})
 
 	glfwWindow.SetCursorPosCallback(func(w *glfw.Window, xpos, ypos float64) {
-		x := xpos * float64(ScreenWidth) / float64(winW)
-		y := ypos * float64(ScreenHeight) / float64(winH)
-		dbgConsole.SetMouse(x, y)
-		if dbgConsole.Visible {
-			dbgConsole.OnMouseMoveSelect(x, y)
-		}
-		sceneMgr.OnMouseMove(x, y)
+		pendingCursorX = xpos * float64(ScreenWidth) / float64(winW)
+		pendingCursorY = ypos * float64(ScreenHeight) / float64(winH)
+		pendingCursor = true
 	})
 
 	glfwWindow.SetScrollCallback(func(w *glfw.Window, xoff, yoff float64) {
@@ -507,6 +521,7 @@ func main() {
 		if handler != nil {
 			handler.Pump()
 		}
+		flushPendingCursor()
 		imeRefresh()
 		sceneMgr.Update(dt)
 		globalFade.tick()
@@ -580,6 +595,8 @@ type NetHandler struct {
 	code            byte
 	done            chan struct{}
 	readDone        chan struct{}
+	writeCh         chan []byte
+	writeMu         sync.Mutex // writeCh 未启用（单测直连）时的兜底写锁
 	reconnect       <-chan reconnectResult
 	cancelReconnect context.CancelFunc
 
@@ -635,9 +652,10 @@ func (h *NetHandler) Pump() {
 			h.mapLoad, h.mapReady = nil, mapLoadResult{}
 			h.conn = result.conn
 			h.done, h.readDone = make(chan struct{}), make(chan struct{})
+			h.writeCh = make(chan []byte, 256)
 			h.errCh = make(chan error, 1)
 			h.code, h.reconnecting = 1, true
-			go h.ReadLoop()
+			h.startIO()
 			h.Send(protocol.MakeDefaultMsg(protocol.CMProtocol, clientVersion, 0, 0, 0), "")
 			h.SendLogin(h.loginID, h.password)
 		default:
@@ -749,6 +767,53 @@ func (h *NetHandler) Close() {
 	log.Logf(log.LevelInfo, "Client", "NetHandler.Close: connection closed")
 }
 
+// startIO 启动当前连接的读写协程，将网络写入与渲染主线程解耦。
+func (h *NetHandler) startIO() {
+	go h.writeLoop(h.conn, h.writeCh, h.done)
+	go h.ReadLoop()
+}
+
+// writeLoop 顺序将出站帧与心跳回显写入 TCP 连接，避免阻塞游戏渲染主线程。
+func (h *NetHandler) writeLoop(conn net.Conn, ch <-chan []byte, done <-chan struct{}) {
+	for {
+		select {
+		case <-done:
+			return
+		case data := <-ch:
+			if _, err := conn.Write(data); err != nil {
+				select {
+				case <-done:
+					return
+				default:
+					h.signalError(fmt.Errorf("write: %w", err))
+					return
+				}
+			}
+		}
+	}
+}
+
+// writeFrame 将一帧数据提交到异步写队列；单元测试未启动 writeLoop 时回退为加锁直写。
+func (h *NetHandler) writeFrame(data []byte) error {
+	if h.writeCh != nil {
+		select {
+		case <-h.done:
+			return net.ErrClosed
+		case h.writeCh <- data:
+			return nil
+		default:
+			return fmt.Errorf("client send queue full")
+		}
+	}
+	if h.conn == nil {
+		return net.ErrClosed
+	}
+	h.writeMu.Lock()
+	_, err := h.conn.Write(data)
+	h.writeMu.Unlock()
+	return err
+}
+
 // Send 编码并发送消息到服务器。
 func (h *NetHandler) Send(msg protocol.DefaultMessage, body string) error {
 	log.Logf(log.LevelTrace, "Client", ">>> send %s Recog=%d Param=%d Tag=%d Series=%d body=%q",
@@ -758,8 +823,7 @@ func (h *NetHandler) Send(msg protocol.DefaultMessage, body string) error {
 		encoded += protocol.EncodeString(body)
 	}
 	frame := protocol.FormatClientFrame(encoded, &h.code)
-	_, err := h.conn.Write([]byte(frame))
-	return err
+	return h.writeFrame([]byte(frame))
 }
 
 // SendEncoded 发送带有已编码 body 的消息。用于由多个独立 EncodeBuffer
@@ -769,8 +833,7 @@ func (h *NetHandler) SendEncoded(msg protocol.DefaultMessage, encodedBody string
 		protocol.MsgName(msg.Ident), msg.Recog, msg.Param, msg.Tag, msg.Series, len(encodedBody))
 	encoded := protocol.EncodeMessage(msg) + encodedBody
 	frame := protocol.FormatClientFrame(encoded, &h.code)
-	_, err := h.conn.Write([]byte(frame))
-	return err
+	return h.writeFrame([]byte(frame))
 }
 
 // SendChgPw 发送密码修改请求: id + #9 + passwd + #9 + newpasswd
@@ -792,8 +855,7 @@ func (h *NetHandler) SendRawString(s string) error {
 	log.Logf(log.LevelTrace, "Client", ">>> send RAW %q", s)
 	encoded := protocol.EncodeString(s)
 	frame := protocol.FormatClientFrame(encoded, &h.code)
-	_, err := h.conn.Write([]byte(frame))
-	return err
+	return h.writeFrame([]byte(frame))
 }
 
 // SendLogin 发送登录凭据。
@@ -904,8 +966,8 @@ func (h *NetHandler) ReadLoop() {
 
 		if n > 0 {
 			payloads, overflow := scanner.Feed(buf[:n], false, func() {
-				// Delphi 协议：剥离 '*' 并回显
-				h.conn.Write([]byte{'*'})
+				// Delphi 协议：剥离 '*' 并回显，走统一写队列避免与主线程并发写。
+				h.writeFrame([]byte{'*'})
 			})
 			if overflow {
 				log.Logf(log.LevelError, "Client", "receive buffer overflow, disconnecting")
@@ -2853,6 +2915,7 @@ func connectToServer(addr string, loginScene *LoginScene, playScene *PlayScene, 
 		sceneMgr:       sceneMgr,
 		done:           make(chan struct{}),
 		readDone:       make(chan struct{}),
+		writeCh:        make(chan []byte, 256),
 		errCh:          make(chan error, 1),
 	}
 
@@ -3153,7 +3216,7 @@ func connectToServer(addr string, loginScene *LoginScene, playScene *PlayScene, 
 		handler.Send(msg, "")
 	})
 
-	go handler.ReadLoop()
+	handler.startIO()
 	return handler, nil
 }
 

@@ -36,13 +36,11 @@ func (s *PlayScene) renderWorldMap(proj [16]float32) {
 	var tex uint32
 	file, idx := s.resources.Mmap, s.State.MinimapIndex
 	if file != nil && idx >= 0 {
-		img := file.GetImage(idx)
-		// WIL 底图按每格 1.5×1 像素绘制，允许边缘的取整和留白。
-		if img != nil && absInt(img.Width*2-m.Width*3) <= 4 && absInt(img.Height-m.Height) <= 2 {
-			tex = s.resources.GetTexture(file, idx)
-			if tex != 0 {
-				width, height = float32(img.Width), float32(img.Height)
-			}
+		if sp, ok := s.resources.GetSprite(file, idx); ok && sp.Tex != 0 &&
+			absInt(sp.Width*2-m.Width*3) <= 4 && absInt(sp.Height-m.Height) <= 2 {
+			// WIL 底图按每格 1.5×1 像素绘制，允许边缘的取整和留白。
+			tex = sp.Tex
+			width, height = float32(sp.Width), float32(sp.Height)
 		}
 	}
 	markerTileW, markerTileH := float32(1.5), float32(1)

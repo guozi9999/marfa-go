@@ -1324,6 +1324,7 @@ func (s *NpcScript) execOneAction(act string, p *PlayObject, npc *NpcObject, ser
 			for _, mon := range p.Engine.Monsters {
 				if mon.MapName == p.MapName && abs(mon.CurrX-p.CurrX) <= 10 && abs(mon.CurrY-p.CurrY) <= 10 {
 					mon.Ghost = true
+					delete(p.Engine.monsterByID, mon.ID)
 					p.envir.RemoveObject(mon.CurrX, mon.CurrY, OS_MOVINGOBJECT, mon)
 				} else {
 					remaining = append(remaining, mon)

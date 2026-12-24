@@ -59,7 +59,9 @@ func loadNoticeText(configDir string) string {
 func main() {
 	configDir := flag.String("config", "serverconfig", "Path to serverconfig directory")
 	mapDir := flag.String("maps", "asset/server/Map", "Path to map directory")
+	logLevel := flag.String("loglevel", "info", "log level: trace/debug/info/warn/error")
 	flag.Parse()
+	log.SetLevel(log.ParseLevel(*logLevel))
 
 	// 从 serverconfig 目录加载配置
 	config, err := LoadConfig(*configDir)

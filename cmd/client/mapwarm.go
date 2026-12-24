@@ -44,8 +44,8 @@ func warmMapView(m *mapformat.MapData, resources *engine.ResourceManager, cam en
 		tex, ok := seen[ref]
 		if !ok {
 			if ref.file != nil {
-				if img := ref.file.GetImage(ref.idx); img != nil {
-					tex = mapTexture{width: img.Width, height: img.Height, hotX: img.HotX, hotY: img.HotY}
+				if info, ok := ref.file.Info(ref.idx); ok {
+					tex = mapTexture{width: info.Width, height: info.Height, hotX: info.HotX, hotY: info.HotY}
 				}
 			}
 			seen[ref] = tex
@@ -57,6 +57,10 @@ func warmMapView(m *mapformat.MapData, resources *engine.ResourceManager, cam en
 			wx, wy = largeFrontPosition(wx, wy, tex, blend)
 		}
 		if view.intersects(wx, wy, tex) {
+			// 仅预解码真正落在视口内、随后会被 uploadMapView 上传并释放像素的图像。
+			if ref.file != nil {
+				ref.file.GetImage(ref.idx)
+			}
 			uploads = append(uploads, ref)
 			// 同一帧只上传一次，同图像后续出现的位置无需再检查。
 			seen[ref] = mapTexture{}
