@@ -70,10 +70,7 @@ func createDropItem(itemDB *ItemDB, name string, nextItemID *int32, cfg *ServerC
 					}
 				}
 				// 命中时只生成属性或技能之一，符纸和毒粉属于消耗品。
-				chance := cfg.GetAddValueChance()
-				if chance > 0 && isMonsterDropEquipment(def) && rand.Intn(chance) == 0 {
-					ui.LootBonus = rollLootBonus(def, itemDB.lootSkillBonuses)
-				}
+				applyLootBonusToItem(ui, def, itemDB, cfg, nil)
 				ui.MakeIndex = *nextItemID
 			}
 		}
@@ -81,22 +78,67 @@ func createDropItem(itemDB *ItemDB, name string, nextItemID *int32, cfg *ServerC
 	return looks, ui
 }
 
+func applyLootBonusToItem(ui *protocol.UserItem, def *ItemDef, itemDB *ItemDB, cfg *ServerConfig, bonusCfg *LootBonusConfig) {
+	if ui == nil || def == nil || !bonusCfg.isEnabled() {
+		return
+	}
+	chance := bonusCfg.effectiveChance(cfg)
+	if chance > 0 && isMonsterDropEquipment(def) && rand.Intn(chance) == 0 {
+		skillW, statW := bonusCfg.weights()
+		ui.LootBonus = rollLootBonusWeighted(def, itemDB.lootSkillBonuses, skillW, statW)
+	}
+}
+
 // isMonsterDropEquipment 识别可穿戴的掉落装备，排除符纸和毒粉。
 func isMonsterDropEquipment(def *ItemDef) bool {
 	return def != nil && def.StdMode != 25 && getEquipSlot(def.StdMode) >= 0
 }
 
-// monsterDropWeight 返回 1/N 判定的命中格数，装备应用配置倍率，最高为必掉。
+// monsterDropWeight 返回 Num/Chance 判定的命中格数，装备（或显式开启 ScaleWithRate）应用配置倍率，最高为必掉。
 func monsterDropWeight(entry DropEntry, itemDB *ItemDB, multiplier int) int {
-	if entry.Gold == 0 && itemDB != nil && isMonsterDropEquipment(itemDB.GetByName(entry.ItemName)) {
-		return min(multiplier, entry.Chance)
+	if entry.Chance <= 0 {
+		return 0
 	}
-	return min(1, entry.Chance)
+	num := entry.Num
+	if num <= 0 {
+		num = 1
+	}
+	mult := 1
+	scale := false
+	if entry.ScaleWithRate != nil {
+		scale = *entry.ScaleWithRate
+	} else if entry.Gold == 0 && itemDB != nil && isMonsterDropEquipment(itemDB.GetByName(entry.ItemName)) {
+		scale = true
+	}
+	if scale && multiplier > 1 {
+		mult = multiplier
+	}
+	return min(num*mult, entry.Chance)
+}
+
+func poolDropWeight(pool DropPool, multiplier int) int {
+	if pool.Chance <= 0 {
+		return 0
+	}
+	num := pool.Num
+	if num <= 0 {
+		num = 1
+	}
+	mult := 1
+	if pool.ScaleWithRate != nil && *pool.ScaleWithRate && multiplier > 1 {
+		mult = multiplier
+	}
+	return min(num*mult, pool.Chance)
 }
 
 // rollLootBonus 先等概率选择属性或技能，再从对应候选项抽取。
 func rollLootBonus(def *ItemDef, skills []byte) byte {
-	if len(skills) > 0 && rand.Intn(2) == 0 {
+	return rollLootBonusWeighted(def, skills, 1, 1)
+}
+
+func rollLootBonusWeighted(def *ItemDef, skills []byte, skillWeight, statWeight int) byte {
+	totalWeight := skillWeight + statWeight
+	if len(skills) > 0 && skillWeight > 0 && (totalWeight <= 0 || rand.Intn(totalWeight) < skillWeight) {
 		var eligible [protocol.LootBonusSkillCount]byte
 		count := 0
 		for _, code := range skills {
@@ -114,14 +156,148 @@ func rollLootBonus(def *ItemDef, skills []byte) byte {
 	return byte(protocol.LootBonusStatFirst + rand.Intn(protocol.LootBonusStatRolls))
 }
 
+// plannedDrop 是实际落地前的待生成掉落项，便于掉落池与 Lua 钩子统一增删修改。
+type plannedDrop struct {
+	ItemName  string
+	Gold      int
+	Broadcast bool
+}
+
+func rollWeightedPoolItem(entries []DropPoolItem) (DropPoolItem, bool) {
+	total := 0
+	for _, e := range entries {
+		if e.Weight > 0 {
+			total += e.Weight
+		}
+	}
+	if total <= 0 {
+		return DropPoolItem{}, false
+	}
+	pick := rand.Intn(total)
+	acc := 0
+	for _, e := range entries {
+		if e.Weight <= 0 {
+			continue
+		}
+		acc += e.Weight
+		if pick < acc {
+			return e, true
+		}
+	}
+	return entries[len(entries)-1], true
+}
+
+func resolveDropAmount(minVal, maxVal int) int {
+	if maxVal <= 0 {
+		maxVal = minVal
+	}
+	if minVal <= 0 {
+		minVal = maxVal
+	}
+	if minVal <= 0 {
+		return 1
+	}
+	if maxVal > minVal {
+		return minVal + rand.Intn(maxVal-minVal+1)
+	}
+	return minVal
+}
+
 func (m *MonsterObject) DropLoot(envir *Environment, nextItemID *int32, server *netserver.TCPServer, itemDB *ItemDB, cfg *ServerConfig) {
 	m.DropLootWithTable(envir, nextItemID, server, nil, itemDB, cfg)
 }
 
 func (m *MonsterObject) DropLootWithTable(envir *Environment, nextItemID *int32, server *netserver.TCPServer, dt *DropTable, itemDB *ItemDB, cfg *ServerConfig) {
+	m.dropLootInternal(nil, envir, nextItemID, server, dt, itemDB, cfg)
+}
+
+// DropLootForEngine 走完整引擎掉落管线（支持小极品配置、单怪倍率、掉落池、全服公告与 Lua 钩子）。
+func (m *MonsterObject) DropLootForEngine(e *UserEngine, server *netserver.TCPServer) {
+	if e == nil || m.envir == nil {
+		return
+	}
+	m.dropLootInternal(e, m.envir, &e.nextItemID, server, e.DropTables, e.ItemDB, e.Config)
+}
+
+func (m *MonsterObject) dropLootInternal(e *UserEngine, envir *Environment, nextItemID *int32, server *netserver.TCPServer, dt *DropTable, itemDB *ItemDB, cfg *ServerConfig) {
 	now := time.Now().UnixMilli()
 	ownerID := m.LastHiterID
+	var killer *PlayObject
+	if e != nil && ownerID != 0 {
+		killer = e.GetPlayer(ownerID)
+	}
+	var bonusCfg *LootBonusConfig
+	if e != nil {
+		bonusCfg = e.LootBonus
+	}
+
+	multiplier := 1
+	if cfg != nil {
+		multiplier = max(1, cfg.getGameplayRates().DropMultiplier)
+	}
+	if m.DropMultiplier > 1 {
+		multiplier *= m.DropMultiplier
+	}
+
+	var plan []plannedDrop
+	if dt != nil {
+		drops := dt.GetDrops(m.Name)
+		for _, entry := range drops {
+			if entry.Chance > 0 && rand.Intn(entry.Chance) < monsterDropWeight(entry, itemDB, multiplier) {
+				if entry.Gold > 0 {
+					minGold := entry.Gold
+					if entry.MinCount > 0 && entry.MinCount < minGold {
+						minGold = entry.MinCount
+					}
+					gold := resolveDropAmount(minGold, max(entry.Count, entry.Gold))
+					plan = append(plan, plannedDrop{ItemName: "金币", Gold: gold, Broadcast: entry.Broadcast})
+				} else {
+					cnt := resolveDropAmount(entry.MinCount, entry.Count)
+					for range cnt {
+						plan = append(plan, plannedDrop{ItemName: entry.ItemName, Broadcast: entry.Broadcast})
+					}
+				}
+			}
+		}
+		for _, pool := range dt.GetPools(m.Name) {
+			if pool.Chance <= 0 || len(pool.Entries) == 0 {
+				continue
+			}
+			if rand.Intn(pool.Chance) < poolDropWeight(pool, multiplier) {
+				rolls := max(1, pool.Rolls)
+				for range rolls {
+					picked, ok := rollWeightedPoolItem(pool.Entries)
+					if !ok {
+						continue
+					}
+					bcast := pool.Broadcast || picked.Broadcast
+					if picked.Gold > 0 || picked.ItemName == "金币" {
+						gold := resolveDropAmount(max(picked.MinCount, picked.Gold), max(picked.Count, picked.Gold))
+						plan = append(plan, plannedDrop{ItemName: "金币", Gold: gold, Broadcast: bcast})
+					} else {
+						cnt := resolveDropAmount(picked.MinCount, picked.Count)
+						for range cnt {
+							plan = append(plan, plannedDrop{ItemName: picked.ItemName, Broadcast: bcast})
+						}
+					}
+				}
+			}
+		}
+	} else {
+		if rand.Intn(100) < cfg.GetFallbackGoldRate() {
+			plan = append(plan, plannedDrop{ItemName: "金币", Gold: 10 + rand.Intn(41)})
+		}
+		if rand.Intn(100) < cfg.GetFallbackItemRate() {
+			plan = append(plan, plannedDrop{ItemName: "金创药(小量)"})
+		}
+	}
+
+	if e != nil && e.dropHook != nil {
+		plan = e.dropHook(e, server, killer, m, plan)
+	}
+
 	var dropped []*GroundItem
+	var broadcastNames []string
 
 	addGold := func(totalGold int) {
 		// 分堆（Delphi: ScatterGolds, ObjBase.pas:20655）
@@ -148,9 +324,9 @@ func (m *MonsterObject) DropLootWithTable(envir *Environment, nextItemID *int32,
 		}
 	}
 
-	addItem := func(name string) {
+	addItem := func(name string, broadcast bool) {
 		x, y := getDropPosition(envir, m.CurrX, m.CurrY, 3)
-		looks, ui := createDropItem(itemDB, name, nextItemID, cfg, true)
+		looks, ui := createDropItemWithBonus(itemDB, name, nextItemID, cfg, bonusCfg, true)
 		gi := &GroundItem{
 			ID:        *nextItemID,
 			Name:      name,
@@ -166,43 +342,72 @@ func (m *MonsterObject) DropLootWithTable(envir *Environment, nextItemID *int32,
 		// 每格满 5 件时拒绝落地（Delphi 同样丢弃该物品）。
 		if envir.AddGroundItem(gi) != nil {
 			dropped = append(dropped, gi)
+			if broadcast {
+				broadcastNames = append(broadcastNames, name)
+			}
 		}
 	}
 
-	if dt != nil {
-		drops := dt.GetDrops(m.Name)
-		multiplier := cfg.getGameplayRates().DropMultiplier
-		for _, entry := range drops {
-			if entry.Chance > 0 && rand.Intn(entry.Chance) < monsterDropWeight(entry, itemDB, multiplier) {
-				if entry.Gold > 0 {
-					gold := entry.Gold
-					if entry.Count > entry.Gold {
-						gold = entry.Gold + rand.Intn(entry.Count-entry.Gold+1)
-					}
-					addGold(gold)
-				} else {
-					addItem(entry.ItemName)
+	for _, p := range plan {
+		if p.Gold > 0 {
+			addGold(p.Gold)
+		} else if p.ItemName != "" {
+			addItem(p.ItemName, p.Broadcast)
+		}
+	}
+
+	if server != nil {
+		for _, item := range dropped {
+			resp := protocol.MakeDefaultMsg(protocol.SMItemShow, item.ID, uint16(item.X), uint16(item.Y), uint16(item.Looks))
+			objs := envir.GetRangeObjects(item.X, item.Y, viewRange)
+			for _, obj := range objs {
+				p, ok := obj.(*PlayObject)
+				if !ok || p.Ghost {
+					continue
 				}
+				server.Send(p.Session.ID, resp, encodeGroundItemName(item))
 			}
 		}
-	} else {
-		if rand.Intn(100) < cfg.GetFallbackGoldRate() {
-			addGold(10 + rand.Intn(41))
-		}
-		if rand.Intn(100) < cfg.GetFallbackItemRate() {
-			addItem("金创药(小量)")
+		if e != nil && len(broadcastNames) > 0 {
+			killerName := "勇士"
+			if killer != nil {
+				killerName = killer.Name
+			}
+			for _, itemName := range broadcastNames {
+				e.BroadcastSysMsg(server, "[掉落播报] "+killerName+" 击杀 "+m.Name+" 爆出了 "+itemName+"！")
+			}
 		}
 	}
+}
 
-	for _, item := range dropped {
-		resp := protocol.MakeDefaultMsg(protocol.SMItemShow, item.ID, uint16(item.X), uint16(item.Y), uint16(item.Looks))
-		objs := envir.GetRangeObjects(item.X, item.Y, viewRange)
-		for _, obj := range objs {
-			p, ok := obj.(*PlayObject)
-			if !ok || p.Ghost {
-				continue
+func createDropItemWithBonus(itemDB *ItemDB, name string, nextItemID *int32, cfg *ServerConfig, bonusCfg *LootBonusConfig, onGround bool) (int, *protocol.UserItem) {
+	if bonusCfg == nil {
+		return createDropItem(itemDB, name, nextItemID, cfg, onGround)
+	}
+	looks := 0
+	var ui *protocol.UserItem
+	if itemDB != nil {
+		if def := itemDB.GetByName(name); def != nil {
+			looks = int(def.Looks)
+			if (def.StdMode == 43 || def.StdMode == 45) && def.Shape > 0 {
+				looks += rand.Intn(int(def.Shape))
 			}
-			server.Send(p.Session.ID, resp, encodeGroundItemName(item))
+			ui = itemDB.CreateUserItem(def.Idx)
+			if ui != nil {
+				if ui.DuraMax > 0 {
+					ui.Dura = uint16(int(ui.DuraMax) * (cfg.GetEquipDuraMin() + rand.Intn(cfg.GetEquipDuraRand())) / 100)
+				}
+				if onGround && def.StdMode == 40 {
+					if int(ui.Dura) > 2000 {
+						ui.Dura -= 2000
+					} else {
+						ui.Dura = 0
+					}
+				}
+				applyLootBonusToItem(ui, def, itemDB, cfg, bonusCfg)
+				ui.MakeIndex = *nextItemID
+			}
 		}
 	}
+	return looks, ui
 }

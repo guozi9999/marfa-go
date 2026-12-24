@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -588,7 +589,16 @@ func (e *UserEngine) processMonster(m *MonsterObject, server *netserver.TCPServe
 			if m.Animal {
 				e.rollCorpseItems(m)
 			} else if m.envir != nil {
-				m.DropLootWithTable(m.envir, &e.nextItemID, server, e.DropTables, e.ItemDB, e.Config)
+				m.DropLootForEngine(e, server)
+			}
+			if m.AnnounceKill != "" && server != nil {
+				killerName := "勇士"
+				if m.LastHiterID != 0 {
+					if killer := e.GetPlayer(m.LastHiterID); killer != nil {
+						killerName = killer.Name
+					}
+				}
+				e.BroadcastSysMsg(server, formatMonsterAnnounce(m.AnnounceKill, m, killerName))
 			}
 			// Delphi TZilKinZombi: 死亡分裂
 			if m.AIBehavior == AISplit && m.envir != nil {
@@ -719,8 +729,34 @@ func (e *UserEngine) SpawnMonster(entry *MonGenEntry, server *netserver.TCPServe
 	e.Monsters = append(e.Monsters, mon)
 	entry.LiveList = append(entry.LiveList, mon)
 
+	if def.AnnounceSpawn != "" && server != nil {
+		e.BroadcastSysMsg(server, formatMonsterAnnounce(def.AnnounceSpawn, mon, ""))
+	}
+
 	// log.Logf(log.LevelInfo, "MonGen", "spawned %s (id=%d) at %s(%d,%d)", mon.Name, mon.ID, mon.MapName, x, y)
 	return mon
+}
+
+func formatMonsterAnnounce(tmpl string, mon *MonsterObject, killer string) string {
+	mapName := mon.MapName
+	if mon.envir != nil && mon.envir.DisplayName != "" {
+		mapName = mon.envir.DisplayName
+	}
+	if strings.EqualFold(strings.TrimSpace(tmpl), "true") {
+		if killer != "" {
+			return "[全服公告] " + killer + " 击杀了 " + mon.Name + "（" + mapName + "）！"
+		}
+		return "[全服公告] " + mon.Name + " 已降临在 " + mapName + "！"
+	}
+	r := strings.NewReplacer(
+		"{name}", mon.Name,
+		"{map}", mapName,
+		"{mapId}", mon.MapName,
+		"{x}", strconv.Itoa(mon.CurrX),
+		"{y}", strconv.Itoa(mon.CurrY),
+		"{killer}", killer,
+	)
+	return r.Replace(tmpl)
 }
 
 // initMonsterFromDef — Delphi MonInitialize (UsrEngn.pas:2578)：
@@ -766,6 +802,9 @@ func (e *UserEngine) initMonsterFromDef(mon *MonsterObject, def *MonsterDef, now
 	mon.CoolEye = def.CoolEye
 	mon.MagID = def.MagID
 	mon.slaveName = def.Slave
+	mon.Script = strings.TrimSpace(def.Script)
+	mon.DropMultiplier = def.DropMultiplier
+	mon.AnnounceKill = strings.TrimSpace(def.AnnounceKill)
 	if def.WalkStep > 0 {
 		mon.WalkStep = def.WalkStep
 	} else {
@@ -834,6 +873,11 @@ func (e *UserEngine) initMonsterFromDef(mon *MonsterObject, def *MonsterDef, now
 	case 100: // TWhiteSkeleton — 升级骷髅初始等级
 		mon.petLevel = 1
 		mon.petMaxXP = 100
+	}
+
+	// 可选：通过 monster_db.jsonc 的 ai 字段覆盖默认 Race AI 行为。
+	if ai, ok := ParseAIBehaviorName(def.AI); ok {
+		mon.AIBehavior = ai
 	}
 }
 

@@ -234,7 +234,7 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 			continue
 		}
 		point := [2]int{town.x, town.y}
-		towns = append(towns, teleportDestination{town.name, env.Name, point, true, standardTeleportFee})
+		towns = append(towns, teleportDestination{town.name, env.Name, point, true, activeStandardTeleportFee})
 		if _, exists := m.teleportLandings[env]; !exists {
 			m.teleportLandings[env] = point
 		}
@@ -348,7 +348,7 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 			continue
 		}
 		hasMonsters := power[env] > 0
-		fee := standardTeleportFee
+		fee := activeStandardTeleportFee
 		if point, city := m.teleportLandings[env]; city {
 			if hasMonsters && !isTop {
 				addMap(env, teleportDestination{title, env.Name, point, true, fee})
@@ -365,7 +365,7 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 				continue
 			}
 			dest.title = deepDungeonTitle(id, dest.title)
-			dest.fee = deepDungeonFee
+			dest.fee = activeDeepDungeonFee
 			if id == "fox03" {
 				// 狐月墓石脚本的进殿点不在地图路线表里。
 				dest.point, dest.fixed = [2]int{43, 55}, true
@@ -407,8 +407,8 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		menu.SayText = append(menu.SayText, strings.Join(regionLinks[i:min(i+2, len(regionLinks))], "    "))
 	}
 	menu.SayText = append(menu.SayText, "<洞穴最高层直达/@teleport-deep-dungeons>", "<城镇传送/@teleport-towns>", "<离开/@exit>")
-	script.addTeleportPages("teleport-towns", "城镇", "main", towns, standardTeleportFee)
-	script.addTeleportPages("teleport-deep-dungeons", "洞穴最高层", "main", deepDungeons, deepDungeonFee)
+	script.addTeleportPages("teleport-towns", "城镇", "main", towns, activeStandardTeleportFee)
+	script.addTeleportPages("teleport-deep-dungeons", "洞穴最高层", "main", deepDungeons, activeDeepDungeonFee)
 	return script
 }
 

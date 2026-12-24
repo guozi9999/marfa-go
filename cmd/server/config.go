@@ -92,31 +92,33 @@ type ServerConfig struct {
 		MaxBagSlots     int `json:"maxBagSlots"`
 		MaxStorageSlots int `json:"maxStorageSlots"`
 		// 金币上限（Delphi nHumanMaxGold=10,000,000，M2Share.pas:1763）。
-		MaxGold            int   `json:"maxGold"`
-		MaxTradeItems      int   `json:"maxTradeItems"`
-		MaxFriends         int   `json:"maxFriends"`
-		MaxApprentices     int   `json:"maxApprentices"`
-		MaxSlaves          int   `json:"maxSlaves"`
-		MaxSlaveLevel      int   `json:"maxSlaveLevel"`
-		BonusPerLevel      int   `json:"bonusPerLevel"`
-		ViewRange          int   `json:"viewRange"`
-		VisionInterval     int64 `json:"visionInterval"`
-		VisionRand         int64 `json:"visionRand"`
-		DeathSkeletonDelay int64 `json:"deathSkeletonDelay"`
-		AutoReviveDelay    int64 `json:"autoReviveDelay"`
-		ReviveHPRatio      int   `json:"reviveHPRatio"`
-		HPRegenInterval    int64 `json:"hpRegenInterval"`
-		MPRegenInterval    int64 `json:"mpRegenInterval"`
-		HPRegenRatio       int   `json:"hpRegenRatio"`
-		MPRegenRatio       int   `json:"mpRegenRatio"`
-		DropEquipRate      int   `json:"dropEquipRate"`
-		DropEquipRateRed   int   `json:"dropEquipRateRed"`
-		DropBagRate        int   `json:"dropBagRate"`
-		ExpPenaltyRatio    int   `json:"expPenaltyRatio"`
-		NPCInteractDist    int   `json:"npcInteractDist"`
-		SpeedDecayInterval int64 `json:"speedDecayInterval"`
-		BonusHPPerPoint    int   `json:"bonusHPPerPoint"`
-		BonusMPPerPoint    int   `json:"bonusMPPerPoint"`
+		MaxGold            int      `json:"maxGold"`
+		MaxTradeItems      int      `json:"maxTradeItems"`
+		MaxFriends         int      `json:"maxFriends"`
+		MaxApprentices     int      `json:"maxApprentices"`
+		MaxSlaves          int      `json:"maxSlaves"`
+		MaxSlaveLevel      int      `json:"maxSlaveLevel"`
+		BonusPerLevel      int      `json:"bonusPerLevel"`
+		ViewRange          int      `json:"viewRange"`
+		VisionInterval     int64    `json:"visionInterval"`
+		VisionRand         int64    `json:"visionRand"`
+		DeathSkeletonDelay int64    `json:"deathSkeletonDelay"`
+		AutoReviveDelay    int64    `json:"autoReviveDelay"`
+		ReviveHPRatio      int      `json:"reviveHPRatio"`
+		HPRegenInterval    int64    `json:"hpRegenInterval"`
+		MPRegenInterval    int64    `json:"mpRegenInterval"`
+		HPRegenRatio       int      `json:"hpRegenRatio"`
+		MPRegenRatio       int      `json:"mpRegenRatio"`
+		DropEquipRate      int      `json:"dropEquipRate"`
+		DropEquipRateRed   int      `json:"dropEquipRateRed"`
+		DropBagRate        int      `json:"dropBagRate"`
+		ExpPenaltyRatio    int      `json:"expPenaltyRatio"`
+		NPCInteractDist    int      `json:"npcInteractDist"`
+		SpeedDecayInterval int64    `json:"speedDecayInterval"`
+		BonusHPPerPoint    int      `json:"bonusHPPerPoint"`
+		BonusMPPerPoint    int      `json:"bonusMPPerPoint"`
+		StartingGold       *int     `json:"startingGold,omitempty"`
+		StartingItems      []string `json:"startingItems,omitempty"`
 	} `json:"player"`
 	Combat struct {
 		FireHitWindow     int64 `json:"fireHitWindow"`
@@ -676,6 +678,22 @@ func (c *ServerConfig) GetMaxGold() int {
 		return c.Player.MaxGold
 	}
 	return 10000000 // Delphi nHumanMaxGold（M2Share.pas:1763）
+}
+
+// GetStartingGold 返回新建角色初始金币（默认 100000，可在 server.jsonc 的 player.startingGold 覆盖）。
+func (c *ServerConfig) GetStartingGold() int {
+	if c != nil && c.Player.StartingGold != nil && *c.Player.StartingGold >= 0 {
+		return *c.Player.StartingGold
+	}
+	return 100_000
+}
+
+// GetStartingItems 返回新建角色自定义初始物品名称列表（为空时使用内置默认新手包裹）。
+func (c *ServerConfig) GetStartingItems() []string {
+	if c == nil || len(c.Player.StartingItems) == 0 {
+		return nil
+	}
+	return c.Player.StartingItems
 }
 
 func (c *ServerConfig) GetMaxTradeItems() int {

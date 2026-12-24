@@ -109,6 +109,36 @@ func newAdminControl(configDir, token string, jobs chan<- adminJob) http.Handler
 			return reloadSpawnTable(engine, configDir)
 		})
 	})
+	mux.HandleFunc("POST /api/reload/drops", func(w http.ResponseWriter, r *http.Request) {
+		runAdminTask(w, r, jobs, func(engine *UserEngine, _ *netserver.TCPServer) error {
+			return reloadDropConfigs(engine, configDir)
+		})
+	})
+	mux.HandleFunc("POST /api/reload/monsters", func(w http.ResponseWriter, r *http.Request) {
+		runAdminTask(w, r, jobs, func(engine *UserEngine, _ *netserver.TCPServer) error {
+			return reloadMonsterDB(engine, configDir)
+		})
+	})
+	mux.HandleFunc("POST /api/reload/items", func(w http.ResponseWriter, r *http.Request) {
+		runAdminTask(w, r, jobs, func(engine *UserEngine, _ *netserver.TCPServer) error {
+			return reloadItemDB(engine, configDir)
+		})
+	})
+	mux.HandleFunc("POST /api/reload/teleports", func(w http.ResponseWriter, r *http.Request) {
+		runAdminTask(w, r, jobs, func(engine *UserEngine, _ *netserver.TCPServer) error {
+			return reloadTeleports(engine, configDir)
+		})
+	})
+	mux.HandleFunc("POST /api/reload/scripts", func(w http.ResponseWriter, r *http.Request) {
+		runAdminTask(w, r, jobs, func(engine *UserEngine, _ *netserver.TCPServer) error {
+			return reloadLuaScripts(engine, configDir)
+		})
+	})
+	mux.HandleFunc("POST /api/reload/all", func(w http.ResponseWriter, r *http.Request) {
+		runAdminTask(w, r, jobs, func(engine *UserEngine, server *netserver.TCPServer) error {
+			return reloadAllConfigs(engine, server, configDir)
+		})
+	})
 	return requireAdminToken(token, mux)
 }
 
@@ -152,6 +182,133 @@ func reloadSpawnTable(engine *UserEngine, configDir string) error {
 		return fmt.Errorf("刷新表格式无效")
 	}
 	engine.applySpawnTable(table)
+	return nil
+}
+
+// reloadDropConfigs 重载怪物爆率表与小极品配置。
+func reloadDropConfigs(engine *UserEngine, configDir string) error {
+	dir := engine.dropTablesDir
+	if dir == "" {
+		dir = filepath.Join(configDir, "monsters", "mon_items")
+	}
+	tables := LoadDropTables(dir)
+	bonus := LoadLootBonusConfig(configDir)
+	engine.mu.Lock()
+	engine.DropTables = tables
+	engine.LootBonus = bonus
+	engine.mu.Unlock()
+	return nil
+}
+
+// reloadMonsterDB 重载怪物定义表（monster_db.jsonc）。
+func reloadMonsterDB(engine *UserEngine, configDir string) error {
+	path := engine.monsterDBPath
+	if path == "" {
+		path = filepath.Join(configDir, "monsters", "monster_db.jsonc")
+	}
+	db, err := LoadMonsterDB(path)
+	if err != nil {
+		return fmt.Errorf("读取怪物配置失败：%w", err)
+	}
+	engine.mu.Lock()
+	engine.MonsterDB = db
+	engine.mu.Unlock()
+	return nil
+}
+
+// reloadItemDB 重载物品定义表、解包表、禁脱表与小极品技能候选表。
+func reloadItemDB(engine *UserEngine, configDir string) error {
+	path := engine.itemDBPath
+	if path == "" {
+		path = filepath.Join(configDir, "items", "std_items.jsonc")
+	}
+	db, err := LoadItemDB(path)
+	if err != nil {
+		return fmt.Errorf("读取物品配置失败：%w", err)
+	}
+	db.LoadUnbindList(filepath.Join(configDir, "items", "unbind_list.jsonc"))
+	db.LoadDisableTakeOffList(filepath.Join(configDir, "items", "disable_takeoff_list.jsonc"))
+	if engine.MagicDB != nil {
+		db.loadLootSkills(engine.MagicDB)
+	}
+	engine.mu.Lock()
+	engine.ItemDB = db
+	for _, p := range engine.PlayObjectList {
+		if p != nil {
+			p.ItemDB = db
+		}
+	}
+	engine.mu.Unlock()
+	return nil
+}
+
+// reloadTeleports 重载传送员目录配置并刷新在线传送员 NPC 菜单。
+func reloadTeleports(engine *UserEngine, configDir string) error {
+	if err := LoadTeleportConfig(configDir); err != nil {
+		return fmt.Errorf("读取传送配置失败：%w", err)
+	}
+	if engine.mapMgr != nil {
+		script := engine.mapMgr.buildTeleportCatalog(engine.MonGenList, engine.MonsterDB)
+		engine.mu.RLock()
+		for _, npc := range engine.Npcs {
+			if npc != nil && (npc.teleportScript != nil || npc.Name == "传送员") {
+				npc.teleportScript = script
+			}
+		}
+		engine.mu.RUnlock()
+	}
+	return nil
+}
+
+// reloadLuaScripts 原子热重载 scripts/*.lua 后置脚本。
+func reloadLuaScripts(engine *UserEngine, configDir string) error {
+	dir := engine.scriptsDir
+	if dir == "" {
+		dir = filepath.Join(configDir, "scripts")
+	}
+	if engine.Lua == nil {
+		le, err := NewLuaEngine(dir, engine)
+		if err != nil {
+			return fmt.Errorf("加载 Lua 脚本失败：%w", err)
+		}
+		engine.AttachLua(le)
+		return nil
+	}
+	if _, err := engine.Lua.Reload(); err != nil {
+		return fmt.Errorf("重载 Lua 脚本失败：%w", err)
+	}
+	return nil
+}
+
+// reloadAllConfigs 依次热重载全部可配置数据与 Lua 脚本。
+func reloadAllConfigs(engine *UserEngine, server *netserver.TCPServer, configDir string) error {
+	if err := reloadGameplayRates(engine, server, configDir); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(configDir, gmconfig.SpawnFile)); err == nil {
+		if err := reloadSpawnTable(engine, configDir); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "monsters", "monster_db.jsonc")); err == nil || engine.monsterDBPath != "" {
+		if err := reloadMonsterDB(engine, configDir); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "items", "std_items.jsonc")); err == nil || engine.itemDBPath != "" {
+		if err := reloadItemDB(engine, configDir); err != nil {
+			return err
+		}
+	}
+	if err := reloadDropConfigs(engine, configDir); err != nil {
+		return err
+	}
+	if err := reloadTeleports(engine, configDir); err != nil {
+		return err
+	}
+	if err := reloadLuaScripts(engine, configDir); err != nil {
+		return err
+	}
 	return nil
 }
 

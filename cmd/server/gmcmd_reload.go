@@ -30,6 +30,8 @@ func init() {
 	registerGMCommand(&gmCmdDef{key: "ReloadItemDB", name: "ReloadItemDB", permMin: 5, permFail: permFailFallback, handler: (*PlayObject).cmdReloadItemDB})
 	registerGMCommand(&gmCmdDef{key: "ReloadMonsterDB", name: "ReloadMonsterDB", permMin: 5, permFail: permFailFallback, handler: (*PlayObject).cmdReloadMonsterDB})
 	registerGMCommand(&gmCmdDef{key: "ReLoadMinMap", name: "ReLoadMinMap", permMin: 5, permFail: permFailFallback, handler: (*PlayObject).cmdReloadMinMap})
+	registerGMCommand(&gmCmdDef{key: "ReloadScripts", name: "ReloadScripts", permMin: 10, handler: (*PlayObject).cmdReloadScripts})
+	registerGMCommand(&gmCmdDef{key: "ReloadAll", name: "ReloadAll", permMin: 10, handler: (*PlayObject).cmdReloadAll})
 }
 
 // cmdReloadGuild 从存档重载行会（Delphi CmdReloadGuild，
@@ -200,5 +202,29 @@ func (p *PlayObject) cmdReloadMonsterDB(server *netserver.TCPServer, params []st
 func (p *PlayObject) cmdReloadMinMap(server *netserver.TCPServer, params []string) bool {
 	p.MapMgr.InitMiniMaps(p.Engine.configDir)
 	p.sysMsgGreen(server, "小地图配置重新加载完成。")
+	return true
+}
+
+// cmdReloadScripts 热重载 serverconfig/scripts/*.lua 后置脚本。
+func (p *PlayObject) cmdReloadScripts(server *netserver.TCPServer, params []string) bool {
+	if err := reloadLuaScripts(p.Engine, p.Engine.configDir); err != nil {
+		p.sysMsg(server, fmt.Sprintf("Lua 脚本热重载失败：%v", err))
+		return true
+	}
+	count := 0
+	if p.Engine.Lua != nil {
+		count = len(p.Engine.Lua.LoadedFiles())
+	}
+	p.sysMsgGreen(server, fmt.Sprintf("Lua 脚本热重载完成，共加载 %d 个脚本。", count))
+	return true
+}
+
+// cmdReloadAll 一键热重载玩法倍率、怪物、物品、爆率、传送与 Lua 脚本。
+func (p *PlayObject) cmdReloadAll(server *netserver.TCPServer, params []string) bool {
+	if err := reloadAllConfigs(p.Engine, server, p.Engine.configDir); err != nil {
+		p.sysMsg(server, fmt.Sprintf("配置全量重载失败：%v", err))
+		return true
+	}
+	p.sysMsgGreen(server, "全部配置与 Lua 脚本热重载完成。")
 	return true
 }

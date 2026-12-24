@@ -7,30 +7,35 @@ import (
 )
 
 type MonsterDef struct {
-	Name      string `json:"name"`
-	Race      int    `json:"race"`
-	RaceImg   int    `json:"raceImg"`
-	Appr      int    `json:"appr"`
-	Lvl       int    `json:"lvl"`
-	Undead    int    `json:"undead"`
-	Exp       int    `json:"exp"`
-	HP        int    `json:"hp"`
-	AC        int    `json:"ac"`
-	MAC       int    `json:"mac"`
-	DC        int    `json:"dc"`
-	DCMax     int    `json:"dcMax"`
-	MC        int    `json:"mc"`
-	SC        int    `json:"sc"`
-	Speed     int    `json:"speed"`
-	Hit       int    `json:"hit"`
-	ViewRange int    `json:"viewRange"`
-	CoolEye   int    `json:"coolEye"`
-	WalkSpeed int    `json:"walkSpeed"`
-	AttackSpd int    `json:"attackSpd"`
-	WalkStep  int    `json:"walkStep"`
-	WalkWait  int    `json:"walkWait"`
-	Slave     string `json:"slave"`
-	MagID     int    `json:"magId"`
+	Name           string `json:"name"`
+	Race           int    `json:"race"`
+	RaceImg        int    `json:"raceImg"`
+	Appr           int    `json:"appr"`
+	Lvl            int    `json:"lvl"`
+	Undead         int    `json:"undead"`
+	Exp            int    `json:"exp"`
+	HP             int    `json:"hp"`
+	AC             int    `json:"ac"`
+	MAC            int    `json:"mac"`
+	DC             int    `json:"dc"`
+	DCMax          int    `json:"dcMax"`
+	MC             int    `json:"mc"`
+	SC             int    `json:"sc"`
+	Speed          int    `json:"speed"`
+	Hit            int    `json:"hit"`
+	ViewRange      int    `json:"viewRange"`
+	CoolEye        int    `json:"coolEye"`
+	WalkSpeed      int    `json:"walkSpeed"`
+	AttackSpd      int    `json:"attackSpd"`
+	WalkStep       int    `json:"walkStep"`
+	WalkWait       int    `json:"walkWait"`
+	Slave          string `json:"slave"`
+	MagID          int    `json:"magId"`
+	AI             string `json:"ai,omitempty"`             // 可选：用可读 AI 名称覆盖 Race 默认行为
+	Script         string `json:"script,omitempty"`         // 可选：专属 Lua AI 回调函数名
+	DropMultiplier int    `json:"dropMultiplier,omitempty"` // 可选：单怪独立爆率倍率（<=0 按 1 处理）
+	AnnounceSpawn  string `json:"announceSpawn,omitempty"`  // 可选：刷新全服公告（支持 {name}/{map}/{x}/{y}）
+	AnnounceKill   string `json:"announceKill,omitempty"`   // 可选：击杀全服公告（支持 {killer}/{name}/{map}）
 }
 
 type MonsterDB struct {

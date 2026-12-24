@@ -4,6 +4,7 @@ package main
 
 import (
 	"math/rand"
+	"strings"
 
 	"github.com/guozi9999/marfago/internal/log"
 	"github.com/guozi9999/marfago/internal/netserver"
@@ -150,6 +151,62 @@ type MonsterObject struct {
 	// 城门/城墙静态建筑（race 110/111）：伤害转发城堡系统、
 	// 死亡不掉落、尸体常驻不 ghost（Delphi TCastleDoor/TWallStructure）。
 	IsStructure bool
+
+	// 配置化扩展字段（来自 monster_db.jsonc）
+	Script         string
+	DropMultiplier int
+	AnnounceKill   string
+}
+
+var aiBehaviorByName = map[string]int{
+	"melee":            AIMelee,
+	"ranged":           AIRanged,
+	"flee":             AIFlee,
+	"area":             AIArea,
+	"summoner":         AISummoner,
+	"burrow":           AIBurrow,
+	"explode":          AIExplode,
+	"teleport":         AITeleport,
+	"magic":            AIMagicCast,
+	"magiccast":        AIMagicCast,
+	"clone":            AIClone,
+	"poison":           AIPoison,
+	"guard":            AIGuard,
+	"passive":          AIPassive,
+	"dualaxe":          AIDualAxe,
+	"split":            AISplit,
+	"stone":            AIStone,
+	"leech":            AILeech,
+	"critical":         AICritical,
+	"fireball":         AIFireball,
+	"spit":             AISpit,
+	"hive":             AISpawnHive,
+	"spawnhive":        AISpawnHive,
+	"centiking":        AICentiKing,
+	"cowking":          AICowKing,
+	"pulse":            AIPulse,
+	"lightning":        AILightning,
+	"fireaura":         AIFireAura,
+	"transform":        AITransform,
+	"skeleton":         AILevelingSkeleton,
+	"levelingskeleton": AILevelingSkeleton,
+	"boneking":         AIBoneKing,
+	"greenpoison":      AIGreenPoison,
+	"redpoison":        AIRedPoison,
+	"khazard":          AIKhazard,
+	"frosttiger":       AIFrostTiger,
+	"trainer":          AITrainer,
+	"soccerball":       AISoccerBall,
+}
+
+// ParseAIBehaviorName 将配置文件中的可读 AI 名称解析为内部 AI 编号。
+func ParseAIBehaviorName(name string) (int, bool) {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" {
+		return 0, false
+	}
+	v, ok := aiBehaviorByName[key]
+	return v, ok
 }
 
 func getAIBehavior(race byte) int {
@@ -483,6 +540,10 @@ func (o *MonsterObject) Run(server *netserver.TCPServer, now int64, userEngine *
 		dx := abs(target.CurrX - o.CurrX)
 		dy := abs(target.CurrY - o.CurrY)
 		dist := max(dy, dx)
+
+		if userEngine != nil && userEngine.Lua != nil && userEngine.Lua.OnMonsterAI(server, o, target, dist, now) {
+			return
+		}
 
 		switch o.AIBehavior {
 		case AIMelee:

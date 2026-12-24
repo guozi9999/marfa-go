@@ -90,6 +90,19 @@
       </form>
     </section>
   </div>
+  <section class="panel" aria-labelledby="reloadTitle" style="margin-top: 16px;">
+    <div class="toolbar">
+      <h2 id="reloadTitle">配置与 Lua 脚本热重载</h2>
+      <div class="tools" id="reloadButtons">
+        <button type="button" class="primary" data-reload="all">重载全部</button>
+        <button type="button" data-reload="drops">重载爆率</button>
+        <button type="button" data-reload="monsters">重载怪物</button>
+        <button type="button" data-reload="items">重载物品</button>
+        <button type="button" data-reload="teleports">重载传送</button>
+        <button type="button" data-reload="scripts">重载 Lua 脚本</button>
+      </div>
+    </div>
+  </section>
   <p id="status" role="status" aria-live="polite"></p>
 </main>
 <script>
@@ -130,6 +143,9 @@
     byId('target').textContent = target ? target.name + ' · ' + target.level + ' 级' : '请先选择在线角色';
     byId('actionFields').disabled = busy || !connected || !target;
     byId('refresh').disabled = busy;
+    for (const btn of document.querySelectorAll('#reloadButtons button')) {
+      btn.disabled = busy || !connected;
+    }
   }
 
   function updateFields() {
@@ -193,6 +209,26 @@
       render();
     }
   });
+
+  for (const btn of document.querySelectorAll('#reloadButtons button')) {
+    btn.addEventListener('click', async () => {
+      if (busy) return;
+      const target = btn.dataset.reload;
+      const label = btn.textContent;
+      busy = true;
+      render();
+      try {
+        const response = await fetch('/api/reload/' + target, {method: 'POST'});
+        if (!response.ok) throw new Error((await response.text()).trim());
+        status(label + ' 已生效。');
+      } catch (error) {
+        status(label + ' 失败：' + error.message, true);
+      } finally {
+        busy = false;
+        render();
+      }
+    });
+  }
 
   action.addEventListener('change', updateFields);
   byId('query').addEventListener('input', render);

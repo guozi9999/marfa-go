@@ -1993,6 +1993,12 @@ func (p *PlayObject) awardExp(server *netserver.TCPServer, mon *MonsterObject) {
 	if exp <= 0 {
 		exp = p.Engine.Config.GetFallbackExp()
 	}
+	if p.Engine != nil && p.Engine.Lua != nil {
+		exp = p.Engine.Lua.OnMonsterKill(server, p, mon, exp)
+		if exp <= 0 {
+			return
+		}
+	}
 
 	// Delphi: 经验倍率 (ObjBase.pas:1828-1842)
 	if rate := p.KillMonExpRate; rate > 0 && rate != 100 &&
@@ -2075,6 +2081,9 @@ func (p *PlayObject) addExp(server *netserver.TCPServer, exp int) {
 	p.sendHealthSpell(server)
 	if leveledUp {
 		p.sendWeightChanged(server)
+		if p.Engine != nil && p.Engine.Lua != nil {
+			p.Engine.Lua.OnPlayerLevelUp(server, p, oldLevel, p.WAbil.Level)
+		}
 	}
 }
 
