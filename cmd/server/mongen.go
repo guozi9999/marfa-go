@@ -408,24 +408,35 @@ func (e *UserEngine) monGenEntries(table spawnTable) []MonGenEntry {
 	return entries
 }
 
-// applySpawnTable 按原表行恢复存量和刷新时钟。增加数量的点立即进入补怪调度。
+// applySpawnTable 按刷怪点签名恢复存量和刷新时钟，支持在线新增、修改位置与删除刷怪点。
+// 新增或数量增加的点立即进入补怪调度。
 func (e *UserEngine) applySpawnTable(table spawnTable) {
+	type spawnKey struct {
+		mapName, monName string
+		x, y, rng        int
+	}
 	entries := e.monGenEntries(table)
-	previous := make(map[int]MonGenEntry, len(e.MonGenList))
+	previous := make(map[spawnKey][]MonGenEntry, len(e.MonGenList))
 	for _, entry := range e.MonGenList {
 		if entry.configRow == 0 {
 			entries = append(entries, entry)
 		} else {
-			previous[entry.configRow] = entry
+			key := spawnKey{entry.MapName, entry.MonName, entry.X, entry.Y, entry.Range}
+			previous[key] = append(previous[key], entry)
 		}
 	}
 	for i := range entries {
 		entry := &entries[i]
-		old, exists := previous[entry.configRow]
-		if !exists || entry.MapName != old.MapName || entry.MonName != old.MonName ||
-			entry.X != old.X || entry.Y != old.Y || entry.Range != old.Range {
+		if entry.configRow == 0 {
 			continue
 		}
+		key := spawnKey{entry.MapName, entry.MonName, entry.X, entry.Y, entry.Range}
+		queue := previous[key]
+		if len(queue) == 0 {
+			continue
+		}
+		old := queue[0]
+		previous[key] = queue[1:]
 		entry.LiveList = old.LiveList
 		if entry.Count <= old.Count {
 			entry.LastTick = old.LastTick

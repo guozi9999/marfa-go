@@ -273,6 +273,80 @@ func sortTeleportDestinations(dests []teleportDestination) {
 	})
 }
 
+// findSafeTerrainNear 按由内向外圈层搜索地形可通行格；avoidRoutes=true 时避开传送门触发格。
+// ignoreEntities=false 时同时避开存活实体占用。
+func findSafeTerrainNear(env *Environment, maps *MapManager, cx, cy, radius int, checkEntities bool) (int, int, bool) {
+	if env == nil {
+		return 0, 0, false
+	}
+	for r := 0; r <= radius; r++ {
+		for dy := -r; dy <= r; dy++ {
+			for dx := -r; dx <= r; dx++ {
+				if r > 0 && dx != r && dx != -r && dy != r && dy != -r {
+					continue
+				}
+				nx, ny := cx+dx, cy+dy
+				if !env.CanWalkEx(nx, ny, !checkEntities) {
+					continue
+				}
+				if maps != nil && maps.FindRoute(env.Name, nx, ny) != nil {
+					continue
+				}
+				return nx, ny, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+func findAnyTerrainNear(env *Environment, cx, cy, radius int) (int, int, bool) {
+	if env == nil {
+		return 0, 0, false
+	}
+	for r := 0; r <= radius; r++ {
+		for dy := -r; dy <= r; dy++ {
+			for dx := -r; dx <= r; dx++ {
+				if r > 0 && dx != r && dx != -r && dy != r && dy != -r {
+					continue
+				}
+				if env.CanWalkEx(cx+dx, cy+dy, true) {
+					return cx + dx, cy + dy, true
+				}
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// findTeleportLanding 为 NPC MAPMOVE 选择可靠落点：
+// 1. 定点模式先在 5 格内找无实体空位（避开出口优先）；
+// 2. 再扩展到全图找无实体空位（避开出口优先）；
+// 3. 若小图被怪物完全占满（如 5 倍刷怪的赤月魔穴 d10062），回退到仅校验地形的落点（避开出口优先）。
+func findTeleportLanding(env *Environment, maps *MapManager, cx, cy int, auto bool) (int, int, bool) {
+	if env == nil {
+		return 0, 0, false
+	}
+	fullRadius := max(env.Width, env.Height)
+	if !auto {
+		if x, y, ok := findSafeTerrainNear(env, maps, cx, cy, 5, true); ok {
+			return x, y, true
+		}
+		if x, y, ok := findWalkableNear(env, cx, cy, 5); ok {
+			return x, y, true
+		}
+	}
+	if x, y, ok := findSafeTerrainNear(env, maps, cx, cy, fullRadius, true); ok {
+		return x, y, true
+	}
+	if x, y, ok := findWalkableNear(env, cx, cy, fullRadius); ok {
+		return x, y, true
+	}
+	if x, y, ok := findSafeTerrainNear(env, maps, cx, cy, fullRadius, false); ok {
+		return x, y, true
+	}
+	return findAnyTerrainNear(env, cx, cy, fullRadius)
+}
+
 // buildTeleportCatalog 为整个世界生成一份脚本。城镇以实际 NPC 站位为中心，
 // 地图目的地优先使用原有进图路线的可通行落点。
 func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *MonsterDB) *NpcScript {
@@ -321,16 +395,25 @@ func (m *MapManager) buildTeleportCatalog(spawns []MonGenEntry, monsters *Monste
 		}
 	}
 
-	// 记录进入地图的原版路线。避开出口触发格，室内落点留在入口一侧。
+	// 记录进入地图的原版路线。避开出口触发格，室内落点留在入口一侧；
+	// 仅检查地形（忽略已刷新怪物占用），若原落点与出口重合或不可站立，则在周围 8 格内寻找安全落点。
 	entrances := make(map[*Environment]MapRoute)
 	for _, route := range m.routes {
 		env := m.FindMap(route.DstMap)
 		if env == nil || strings.EqualFold(route.SrcMap, route.DstMap) || m.FindMap(route.SrcMap) == nil {
 			continue
 		}
-		if _, exists := entrances[env]; !exists && env.CanWalk(route.DstX, route.DstY) &&
-			m.FindRoute(env.Name, route.DstX, route.DstY) == nil {
+		if _, exists := entrances[env]; exists {
+			continue
+		}
+		if env.CanWalkEx(route.DstX, route.DstY, true) && m.FindRoute(env.Name, route.DstX, route.DstY) == nil {
 			entrances[env] = route
+			continue
+		}
+		if sx, sy, ok := findSafeTerrainNear(env, m, route.DstX, route.DstY, 8, false); ok {
+			adjusted := route
+			adjusted.DstX, adjusted.DstY = sx, sy
+			entrances[env] = adjusted
 		}
 	}
 

@@ -1,11 +1,11 @@
 package gmconfig
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/tailscale/hujson"
@@ -38,15 +38,65 @@ type SpawnTable struct {
 	Spawns []Spawn `json:"spawns"`
 }
 
-// SpawnEdit 描述对单条刷新记录的修改。
+// SpawnEdit 描述对单条刷新记录的修改（所有字段可选，至少修改一项）。
 type SpawnEdit struct {
-	Row      int  `json:"row"`
-	Count    *int `json:"count"`
-	Interval *int `json:"interval"`
+	Row      int     `json:"row"`
+	MapName  *string `json:"mapName,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	X        *int    `json:"x,omitempty"`
+	Y        *int    `json:"y,omitempty"`
+	Range    *int    `json:"range,omitempty"`
+	Count    *int    `json:"count,omitempty"`
+	Interval *int    `json:"interval,omitempty"`
 }
 
-// EditSpawnTable 只替换指定刷新点的数量和分钟数，保留其他字段和注释。
+func (e SpawnEdit) isEmpty() bool {
+	return e.MapName == nil && e.Name == nil && e.X == nil && e.Y == nil &&
+		e.Range == nil && e.Count == nil && e.Interval == nil
+}
+
+// EditSpawnTable 只替换指定刷新点的字段，保留其他字段和注释。
 func EditSpawnTable(data []byte, edits []SpawnEdit) ([]byte, error) {
+	return ApplySpawnChanges(data, edits, nil, nil)
+}
+
+func setObjectField(obj *hujson.Object, key string, val hujson.Value) {
+	for i := range obj.Members {
+		if lit, ok := obj.Members[i].Name.Value.(hujson.Literal); ok && lit.String() == key {
+			obj.Members[i].Value.Value = val.Value
+			return
+		}
+	}
+	obj.Members = append(obj.Members, hujson.ObjectMember{
+		Name:  hujson.Value{BeforeExtra: []byte(" "), Value: hujson.String(key)},
+		Value: hujson.Value{BeforeExtra: []byte(" "), Value: val.Value},
+	})
+}
+
+func validateSpawn(s Spawn) error {
+	if s.MapName == "" {
+		return fmt.Errorf("地图编号不能为空")
+	}
+	if s.Name == "" {
+		return fmt.Errorf("怪物名称不能为空")
+	}
+	if s.X < 0 || s.Y < 0 {
+		return fmt.Errorf("坐标不能为负数")
+	}
+	if s.Range < 0 || s.Range > 5000 {
+		return fmt.Errorf("刷新半径无效")
+	}
+	if s.Count < 1 || s.Count > MaxSpawnCount {
+		return fmt.Errorf("刷新数量无效")
+	}
+	if s.Interval < 1 || int64(s.Interval) > MaxSpawnMinutes {
+		return fmt.Errorf("刷新间隔无效")
+	}
+	return nil
+}
+
+// ApplySpawnChanges 对 mon_gen.jsonc 应用修改、删除与新增操作，同时保留原文件注释。
+func ApplySpawnChanges(data []byte, edits []SpawnEdit, adds []Spawn, deletes []int) ([]byte, error) {
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		data = append(append([]byte(nil), data...), '\n')
 	}
@@ -54,39 +104,110 @@ func EditSpawnTable(data []byte, edits []SpawnEdit) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	spawnsVal := document.Find("/spawns")
+	if spawnsVal == nil {
+		return nil, fmt.Errorf("缺少 spawns 数组")
+	}
+	arr, ok := spawnsVal.Value.(*hujson.Array)
+	if !ok {
+		return nil, fmt.Errorf("spawns 字段不是数组")
+	}
+
+	deleteSet := make(map[int]bool, len(deletes))
+	for _, row := range deletes {
+		if row < 0 || row >= len(arr.Elements) {
+			return nil, fmt.Errorf("待删除的第 %d 条刷新记录不存在", row+1)
+		}
+		deleteSet[row] = true
+	}
+
 	seen := make(map[int]bool, len(edits))
 	for _, edit := range edits {
-		if seen[edit.Row] || edit.Row < 0 || (edit.Count == nil && edit.Interval == nil) {
+		if seen[edit.Row] || edit.Row < 0 || edit.Row >= len(arr.Elements) || edit.isEmpty() {
 			return nil, fmt.Errorf("第 %d 条刷新记录无效或重复", edit.Row+1)
 		}
 		seen[edit.Row] = true
-		row := document.Find("/spawns/" + strconv.Itoa(edit.Row))
-		if row == nil {
-			return nil, fmt.Errorf("第 %d 条刷新记录不存在", edit.Row+1)
+		if deleteSet[edit.Row] {
+			continue
+		}
+		row := &arr.Elements[edit.Row]
+		object, ok := row.Value.(*hujson.Object)
+		if !ok {
+			return nil, fmt.Errorf("第 %d 条刷新记录格式无效", edit.Row+1)
+		}
+		if edit.MapName != nil {
+			if *edit.MapName == "" {
+				return nil, fmt.Errorf("第 %d 条刷新记录的地图不能为空", edit.Row+1)
+			}
+			setObjectField(object, "mapName", hujson.Value{Value: hujson.String(*edit.MapName)})
+		}
+		if edit.Name != nil {
+			if *edit.Name == "" {
+				return nil, fmt.Errorf("第 %d 条刷新记录的怪物名称不能为空", edit.Row+1)
+			}
+			setObjectField(object, "name", hujson.Value{Value: hujson.String(*edit.Name)})
+		}
+		if edit.X != nil {
+			if *edit.X < 0 {
+				return nil, fmt.Errorf("第 %d 条刷新记录的 X 坐标无效", edit.Row+1)
+			}
+			setObjectField(object, "x", hujson.Value{Value: hujson.Int(int64(*edit.X))})
+		}
+		if edit.Y != nil {
+			if *edit.Y < 0 {
+				return nil, fmt.Errorf("第 %d 条刷新记录的 Y 坐标无效", edit.Row+1)
+			}
+			setObjectField(object, "y", hujson.Value{Value: hujson.Int(int64(*edit.Y))})
+		}
+		if edit.Range != nil {
+			if *edit.Range < 0 || *edit.Range > 5000 {
+				return nil, fmt.Errorf("第 %d 条刷新记录的半径无效", edit.Row+1)
+			}
+			setObjectField(object, "range", hujson.Value{Value: hujson.Int(int64(*edit.Range))})
 		}
 		if edit.Count != nil {
-			field := row.Find("/count")
-			if field == nil || *edit.Count < 1 || *edit.Count > MaxSpawnCount {
+			if *edit.Count < 1 || *edit.Count > MaxSpawnCount {
 				return nil, fmt.Errorf("第 %d 条刷新记录的数量无效", edit.Row+1)
 			}
-			field.Value = hujson.Int(int64(*edit.Count))
+			setObjectField(object, "count", hujson.Value{Value: hujson.Int(int64(*edit.Count))})
 		}
 		if edit.Interval != nil {
-			object, ok := row.Value.(*hujson.Object)
-			if !ok || *edit.Interval < 1 || int64(*edit.Interval) > MaxSpawnMinutes {
+			if *edit.Interval < 1 || int64(*edit.Interval) > MaxSpawnMinutes {
 				return nil, fmt.Errorf("第 %d 条刷新记录的间隔无效", edit.Row+1)
 			}
-			value := hujson.Int(int64(*edit.Interval))
-			if field := row.Find("/interval"); field != nil {
-				field.Value = value
-			} else {
-				object.Members = append(object.Members, hujson.ObjectMember{
-					Name:  hujson.Value{BeforeExtra: []byte(" "), Value: hujson.String("interval")},
-					Value: hujson.Value{BeforeExtra: []byte(" "), Value: value},
-				})
-			}
+			setObjectField(object, "interval", hujson.Value{Value: hujson.Int(int64(*edit.Interval))})
 		}
 	}
+
+	if len(deleteSet) > 0 {
+		kept := make([]hujson.Value, 0, len(arr.Elements)-len(deleteSet))
+		for i, elem := range arr.Elements {
+			if !deleteSet[i] {
+				kept = append(kept, elem)
+			}
+		}
+		arr.Elements = kept
+	}
+
+	for i, add := range adds {
+		if add.Interval <= 0 {
+			add.Interval = DefaultSpawnMinutes
+		}
+		if err := validateSpawn(add); err != nil {
+			return nil, fmt.Errorf("新增的第 %d 条刷新点无效：%w", i+1, err)
+		}
+		rawObj, err := json.Marshal(add)
+		if err != nil {
+			return nil, err
+		}
+		parsed, err := hujson.Parse(rawObj)
+		if err != nil {
+			return nil, err
+		}
+		parsed.BeforeExtra = []byte("\n    ")
+		arr.Elements = append(arr.Elements, parsed)
+	}
+
 	return document.Pack(), nil
 }
 

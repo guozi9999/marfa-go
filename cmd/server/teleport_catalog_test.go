@@ -846,3 +846,80 @@ func TestTeleportCatalogGroupingAndOrder(t *testing.T) {
 		}
 	}
 }
+
+// TestTeleportCrowdedBossRoomD10062 验证满怪小首领房（如赤月魔穴 d10062）在以下场景均可直传成功：
+// 1. 进图路线目标格与出口重合或被怪物占据时，传送目录仍能选出安全入口落点；
+// 2. 房内所有可行走格被怪物完全填满时，MAPMOVE（定点/AUTO/免费）与 randomMapPosition 均能可靠落位。
+func TestTeleportCrowdedBossRoomD10062(t *testing.T) {
+	maps := NewMapManager("")
+	src := newTestEnv(5, 5)
+	src.Name, src.DisplayName = "d10052", "山谷秘道"
+	maps.maps["d10052"] = src
+
+	// 构造 6x6 赤月魔穴，仅 (2,2)~(3,3) 为可行走房间，其余全为墙壁。
+	boss := newTestEnv(6, 6)
+	boss.Name, boss.DisplayName = "d10062", "赤月魔穴"
+	for y := range 6 {
+		for x := range 6 {
+			if x < 2 || x > 3 || y < 2 || y > 3 {
+				boss.Cells[y*6+x].Flag = 1
+			}
+		}
+	}
+	maps.maps["d10062"] = boss
+
+	// 进图目标 (2,2) 同时是回程出口格，且放一只怪物占位。
+	maps.AddRoute("d10052", 1, 1, "d10062", 2, 2)
+	maps.AddRoute("d10062", 2, 2, "d10052", 1, 1)
+
+	// 将房内 4 个可行走格全部用怪物占满，模拟 5 倍刷怪满怪场景。
+	for i, pos := range [][2]int{{2, 2}, {2, 3}, {3, 2}, {3, 3}} {
+		mon := NewMonsterObject("赤月恶魔", int32(100+i), 81, 0, 0, 5000, 1000, 1000, 5000)
+		mon.MapName, mon.envir, mon.CurrX, mon.CurrY = "d10062", boss, pos[0], pos[1]
+		boss.AddObject(pos[0], pos[1], OS_MOVINGOBJECT, mon)
+	}
+
+	// 构造目录：入口 (2,2) 与出口重合且被怪物占用，应避开出口选到房间内非出口地形格。
+	catalog := maps.buildTeleportCatalog([]MonGenEntry{{MapName: "d10062", MonName: "赤月恶魔", Count: 1}}, &MonsterDB{
+		byName: map[string]*MonsterDef{"赤月恶魔": {Name: "赤月恶魔", HP: 5000, DCMax: 80}},
+	})
+	landing, ok := maps.teleportLandings[boss]
+	if !ok {
+		t.Fatal("d10062 未生成传送目录落点")
+	}
+	if !boss.CanWalkEx(landing[0], landing[1], true) || maps.FindRoute("d10062", landing[0], landing[1]) != nil {
+		t.Fatalf("d10062 落点 (%d,%d) 应为可行走且非出口格", landing[0], landing[1])
+	}
+
+	// 实际执行 MAPMOVE（定点收费、定点免费、AUTO）：全部满怪仍应成功传入 d10062 非出口格。
+	srv, session, _ := startMinimapServer(t)
+	p := NewPlayObject(session, "tester", 1)
+	p.MapMgr, p.Gold = maps, 500000
+	resetPlayer := func() {
+		if p.envir != nil {
+			p.envir.RemoveObject(p.CurrX, p.CurrY, OS_MOVINGOBJECT, p)
+		}
+		p.envir, p.MapName, p.CurrX, p.CurrY = src, "d10052", 2, 2
+		src.AddObject(2, 2, OS_MOVINGOBJECT, p)
+	}
+
+	for _, cmd := range []string{
+		fmt.Sprintf("MAPMOVE d10062 %d %d 200000", landing[0], landing[1]),
+		"MAPMOVE d10062 2 2 0",
+		"MAPMOVE d10062 AUTO 200000",
+	} {
+		resetPlayer()
+		if !catalog.execOneAction(cmd, p, nil, srv) {
+			t.Fatalf("%s 满怪时直传失败", cmd)
+		}
+		if p.MapName != "d10062" || !boss.CanWalkEx(p.CurrX, p.CurrY, true) || maps.FindRoute("d10062", p.CurrX, p.CurrY) != nil {
+			t.Fatalf("%s 落位异常：map=%s pos=(%d,%d)", cmd, p.MapName, p.CurrX, p.CurrY)
+		}
+	}
+
+	// randomMapPosition 在满怪小图上也应落到可行走地形而非墙内。
+	rx, ry := randomMapPosition(boss, 5)
+	if !boss.CanWalkEx(rx, ry, true) {
+		t.Fatalf("randomMapPosition 落入不可行走格 (%d,%d)", rx, ry)
+	}
+}

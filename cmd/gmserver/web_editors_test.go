@@ -189,3 +189,94 @@ func TestWebLuaScriptsCRUD(t *testing.T) {
 		t.Fatalf("删除脚本失败 %d: %s", rec.Code, rec.Body)
 	}
 }
+
+func TestWebSpawnsAddEditLocationDelete(t *testing.T) {
+	env := newTestEnvironment(t)
+	cookie := env.sessionCookie(t)
+
+	monPath := filepath.Join(env.configDir, "monsters", "monster_db.jsonc")
+	if err := os.WriteFile(monPath, []byte(`{"monsters":[{"name":"稻草人"},{"name":"赤月恶魔"}]}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	spawnPath := filepath.Join(env.configDir, "monsters", "mon_gen.jsonc")
+	initialSpawns := "{\n  // 刷新点\n  \"spawns\": [\n    // 比奇\n    {\"mapName\": \"0\", \"x\": 100, \"y\": 100, \"name\": \"鸡\", \"range\": 10, \"count\": 10, \"interval\": 10},\n    {\"mapName\": \"0\", \"x\": 200, \"y\": 200, \"name\": \"鹿\", \"range\": 8, \"count\": 5, \"interval\": 15}\n  ]\n}\n"
+	if err := os.WriteFile(spawnPath, []byte(initialSpawns), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := env.request(http.MethodGet, "/api/spawns", "", cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("读取刷新点失败 %d: %s", rec.Code, rec.Body)
+	}
+	var loaded struct {
+		Version  string   `json:"version"`
+		Monsters []string `json:"monsters"`
+		Spawns   []struct {
+			MapName  string `json:"mapName"`
+			X        int    `json:"x"`
+			Y        int    `json:"y"`
+			Name     string `json:"name"`
+			Range    int    `json:"range"`
+			Count    int    `json:"count"`
+			Interval int    `json:"interval"`
+		} `json:"spawns"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &loaded); err != nil {
+		t.Fatalf("解析 /api/spawns 失败：%v", err)
+	}
+	if len(loaded.Spawns) != 2 || len(loaded.Monsters) < 2 {
+		t.Fatalf("初始刷新点或怪物候选异常：%s", rec.Body)
+	}
+
+	// 同一次保存：修改第 0 条的位置/怪物/数量，删除第 1 条，并新增一条赤月魔穴刷新点。
+	payload, _ := json.Marshal(map[string]any{
+		"version": loaded.Version,
+		"edits": []map[string]any{
+			{"row": 0, "mapName": "3", "name": "稻草人", "x": 320, "y": 330, "range": 15, "count": 25, "interval": 5},
+		},
+		"deletes": []int{1},
+		"adds": []map[string]any{
+			{"mapName": "d10062", "x": 25, "y": 25, "name": "赤月恶魔", "range": 5, "count": 2, "interval": 30},
+		},
+	})
+	rec = env.request(http.MethodPost, "/api/spawns", string(payload), cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("保存刷新点增删改失败 %d: %s", rec.Code, rec.Body)
+	}
+	if !env.control.called(http.MethodPost, "/api/reload/spawns") {
+		t.Fatal("保存刷新点后未通知游戏服 /api/reload/spawns")
+	}
+	var saved struct {
+		Version string `json:"version"`
+		Spawns  []struct {
+			MapName  string `json:"mapName"`
+			X        int    `json:"x"`
+			Y        int    `json:"y"`
+			Name     string `json:"name"`
+			Range    int    `json:"range"`
+			Count    int    `json:"count"`
+			Interval int    `json:"interval"`
+		} `json:"spawns"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+		t.Fatalf("解析保存返回失败：%v", err)
+	}
+	if len(saved.Spawns) != 2 {
+		t.Fatalf("增删改后应剩 2 条刷新点，实际 %d：%s", len(saved.Spawns), rec.Body)
+	}
+	if saved.Spawns[0].MapName != "3" || saved.Spawns[0].X != 320 || saved.Spawns[0].Y != 330 ||
+		saved.Spawns[0].Range != 15 || saved.Spawns[0].Count != 25 || saved.Spawns[0].Interval != 5 {
+		t.Fatalf("第 0 条刷新点修改未生效：%+v", saved.Spawns[0])
+	}
+	if saved.Spawns[1].MapName != "d10062" || saved.Spawns[1].Name != "赤月恶魔" ||
+		saved.Spawns[1].X != 25 || saved.Spawns[1].Count != 2 || saved.Spawns[1].Interval != 30 {
+		t.Fatalf("新增刷新点未生效：%+v", saved.Spawns[1])
+	}
+	raw, err := os.ReadFile(filepath.Join(env.configDir, "monsters", "mon_gen.jsonc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "// 刷新点") || !strings.Contains(string(raw), "// 比奇") {
+		t.Fatalf("增删改后丢失了 JSONC 注释：\n%s", raw)
+	}
+}

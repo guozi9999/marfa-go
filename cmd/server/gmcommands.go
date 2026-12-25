@@ -133,6 +133,13 @@ func randomMapPosition(env *Environment, tries int) (int, int) {
 			return x, y
 		}
 	}
+	fullRadius := max(env.Width, env.Height)
+	if x, y, ok := findWalkableNear(env, env.Width/2, env.Height/2, fullRadius); ok {
+		return x, y
+	}
+	if x, y, ok := findAnyTerrainNear(env, env.Width/2, env.Height/2, fullRadius); ok {
+		return x, y
+	}
 	return env.Width / 2, env.Height / 2
 }
 
