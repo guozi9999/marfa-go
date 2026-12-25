@@ -1,0 +1,266 @@
+<!doctype html>
+<!-- 本页面用于在线编辑传送员费用、城镇站点、区域分组与 BOSS 顶层直达配置。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>传送配置 · 游戏管理面板</title>
+<style>
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; --danger: #ffac9e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  main { max-width: 1120px; margin: auto; padding: 28px 22px; display: grid; gap: 16px; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 30px; }
+  h2 { font-size: 18px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; }
+  nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; }
+  nav a[aria-current] { background: #2b3829; border-color: #53634c; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .body { padding: 14px 16px; display: grid; gap: 12px; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+  input, button { min-height: 34px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 5px 9px; font: inherit; }
+  input { width: 100%; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #182013; font-weight: 700; }
+  button.danger { border-color: #6b3b36; color: var(--danger); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--muted); font-weight: 500; background: #1d272b; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #status { min-height: 24px; color: var(--muted); }
+  #status.error { color: var(--danger); }
+</style>
+<main>
+  <h1>传送员配置（gameplay/teleports.jsonc）</h1>
+  <nav aria-label="管理功能">
+    <a href="/">GM 操作</a>
+    <a href="/gameplay">玩法配置</a>
+    <a href="/drops">爆率配置</a>
+    <a href="/monsters">怪物配置</a>
+    <a href="/spawns">怪物刷新</a>
+    <a href="/teleports" aria-current="page">传送配置</a>
+    <a href="/scripts">Lua 脚本</a>
+    <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
+  </nav>
+
+  <p class="muted">所有分组均为可选覆盖项：某项留空时自动沿用服务端内置默认传送目录；点击「恢复内置默认」将删除覆盖文件并热重载。</p>
+
+  <section class="panel">
+    <div class="toolbar">
+      <h2>基础传送费用</h2>
+      <div class="tools">
+        <button type="button" class="danger" id="resetBtn">恢复内置默认</button>
+        <button type="button" class="primary" id="saveBtn">保存并热重载</button>
+      </div>
+    </div>
+    <div class="body">
+      <div class="row">
+        <label>标准/城镇传送费（金币，留空默认 2000）<input id="standardFee" type="number" min="0" placeholder="2000"></label>
+        <label>BOSS 顶层直达传送费（金币，留空默认 200000）<input id="deepDungeonFee" type="number" min="0" placeholder="200000"></label>
+      </div>
+      <label>禁止直达地图编号（英文逗号分隔，留空沿用默认列表）
+        <input id="noDirectMaps" type="text" placeholder="例如 t1061, t2061, q011">
+      </label>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="toolbar">
+      <h2>城镇传送站点覆盖（留空沿用内置 11 城）</h2>
+      <button type="button" id="addTownBtn">+ 添加城镇</button>
+    </div>
+    <div class="body">
+      <table>
+        <thead><tr><th>城镇名称</th><th style="width:140px">地图编号</th><th style="width:100px">X</th><th style="width:100px">Y</th><th style="width:60px">操作</th></tr></thead>
+        <tbody id="townsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="toolbar">
+      <h2>区域分档与统一收费覆盖（留空沿用内置 6 组）</h2>
+      <button type="button" id="addRegionBtn">+ 添加区域</button>
+    </div>
+    <div class="body">
+      <table>
+        <thead><tr><th style="width:140px">分组键 (key)</th><th>中文标题</th><th style="width:140px">强度门槛 (minPower)</th><th style="width:140px">传送费 (金币)</th><th style="width:60px">操作</th></tr></thead>
+        <tbody id="regionsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="toolbar">
+      <h2>BOSS 顶层展示名称覆盖（留空沿用内置 22 处顶层）</h2>
+      <button type="button" id="addDeepBtn">+ 添加顶层映射</button>
+    </div>
+    <div class="body">
+      <table>
+        <thead><tr><th style="width:180px">地图编号</th><th>显示标题</th><th style="width:60px">操作</th></tr></thead>
+        <tbody id="deepBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  let state = { standardFee: '', deepDungeonFee: '', noDirectMaps: '', towns: [], regions: [], deepTitles: [] };
+  let busy = false;
+
+  function setStatus(msg, err = false) {
+    const el = byId('status');
+    el.textContent = msg;
+    el.classList.toggle('error', err);
+  }
+
+  function renderTables() {
+    byId('standardFee').value = state.standardFee;
+    byId('deepDungeonFee').value = state.deepDungeonFee;
+    byId('noDirectMaps').value = state.noDirectMaps;
+
+    const tbTowns = byId('townsBody');
+    tbTowns.replaceChildren();
+    state.towns.forEach((t, idx) => {
+      const r = tbTowns.insertRow();
+      const mkIn = (val, type, cb) => {
+        const i = document.createElement('input');
+        i.type = type; i.value = val;
+        i.addEventListener('input', () => cb(i.value));
+        return i;
+      };
+      r.insertCell().appendChild(mkIn(t.name, 'text', v => { t.name = v; }));
+      r.insertCell().appendChild(mkIn(t.map, 'text', v => { t.map = v; }));
+      r.insertCell().appendChild(mkIn(t.x, 'number', v => { t.x = Number(v) || 0; }));
+      r.insertCell().appendChild(mkIn(t.y, 'number', v => { t.y = Number(v) || 0; }));
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'danger'; del.textContent = '删';
+      del.addEventListener('click', () => { state.towns.splice(idx, 1); renderTables(); });
+      r.insertCell().appendChild(del);
+    });
+
+    const tbRegs = byId('regionsBody');
+    tbRegs.replaceChildren();
+    state.regions.forEach((reg, idx) => {
+      const r = tbRegs.insertRow();
+      const mkIn = (val, type, cb) => {
+        const i = document.createElement('input');
+        i.type = type; i.value = val;
+        i.addEventListener('input', () => cb(i.value));
+        return i;
+      };
+      r.insertCell().appendChild(mkIn(reg.key, 'text', v => { reg.key = v; }));
+      r.insertCell().appendChild(mkIn(reg.title, 'text', v => { reg.title = v; }));
+      r.insertCell().appendChild(mkIn(reg.minPower, 'number', v => { reg.minPower = Number(v) || 0; }));
+      r.insertCell().appendChild(mkIn(reg.fee, 'number', v => { reg.fee = Number(v) || 0; }));
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'danger'; del.textContent = '删';
+      del.addEventListener('click', () => { state.regions.splice(idx, 1); renderTables(); });
+      r.insertCell().appendChild(del);
+    });
+
+    const tbDeep = byId('deepBody');
+    tbDeep.replaceChildren();
+    state.deepTitles.forEach((d, idx) => {
+      const r = tbDeep.insertRow();
+      const i1 = document.createElement('input'); i1.type = 'text'; i1.value = d.id;
+      i1.addEventListener('input', () => { d.id = i1.value; });
+      const i2 = document.createElement('input'); i2.type = 'text'; i2.value = d.title;
+      i2.addEventListener('input', () => { d.title = i2.value; });
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'danger'; del.textContent = '删';
+      del.addEventListener('click', () => { state.deepTitles.splice(idx, 1); renderTables(); });
+      r.insertCell().appendChild(i1);
+      r.insertCell().appendChild(i2);
+      r.insertCell().appendChild(del);
+    });
+  }
+
+  async function loadTeleports() {
+    try {
+      const resp = await fetch('/api/teleports');
+      if (!resp.ok) throw new Error((await resp.text()).trim());
+      const data = await resp.json();
+      const c = data.config || {};
+      state = {
+        standardFee: c.standardFee != null ? String(c.standardFee) : '',
+        deepDungeonFee: c.deepDungeonFee != null ? String(c.deepDungeonFee) : '',
+        noDirectMaps: (c.noDirectMaps || []).join(', '),
+        towns: (c.towns || []).map(t => ({ name: t.name, map: t.map, x: t.x, y: t.y })),
+        regions: (c.regions || []).map(r => ({ key: r.key, title: r.title, minPower: r.minPower, fee: r.fee })),
+        deepTitles: Object.entries(c.deepDungeonTitles || {}).map(([id, title]) => ({ id, title }))
+      };
+      renderTables();
+      setStatus(data.exists ? '已加载自定义传送配置 gameplay/teleports.jsonc。' : '当前使用服务端内置默认传送配置，填写任意项并保存即可覆盖。');
+    } catch (e) {
+      setStatus('加载传送配置失败：' + e.message, true);
+    }
+  }
+
+  byId('standardFee').addEventListener('input', e => { state.standardFee = e.target.value; });
+  byId('deepDungeonFee').addEventListener('input', e => { state.deepDungeonFee = e.target.value; });
+  byId('noDirectMaps').addEventListener('input', e => { state.noDirectMaps = e.target.value; });
+  byId('addTownBtn').addEventListener('click', () => { state.towns.push({ name: '', map: '0', x: 329, y: 270 }); renderTables(); });
+  byId('addRegionBtn').addEventListener('click', () => { state.regions.push({ key: 'custom', title: '自定义区域', minPower: 0, fee: 2000 }); renderTables(); });
+  byId('addDeepBtn').addEventListener('click', () => { state.deepTitles.push({ id: '', title: '' }); renderTables(); });
+
+  byId('saveBtn').addEventListener('click', async () => {
+    if (busy) return;
+    busy = true;
+    byId('saveBtn').disabled = true;
+    try {
+      const payload = {};
+      if (state.standardFee.trim() !== '') payload.standardFee = Number(state.standardFee);
+      if (state.deepDungeonFee.trim() !== '') payload.deepDungeonFee = Number(state.deepDungeonFee);
+      const noDirect = state.noDirectMaps.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+      if (noDirect.length) payload.noDirectMaps = noDirect;
+      if (state.towns.length) payload.towns = state.towns;
+      if (state.regions.length) payload.regions = state.regions;
+      const deepMap = {};
+      for (const d of state.deepTitles) {
+        if (d.id.trim() && d.title.trim()) deepMap[d.id.trim()] = d.title.trim();
+      }
+      if (Object.keys(deepMap).length) payload.deepDungeonTitles = deepMap;
+
+      const resp = await fetch('/api/teleports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) throw new Error((await resp.text()).trim());
+      const res = await resp.json();
+      if (res.reloadError) {
+        setStatus('已保存到磁盘，但热重载失败：' + res.reloadError, true);
+      } else {
+        setStatus(res.applied ? '传送配置已保存并热重载在线传送员菜单！' : '传送配置已保存（游戏服务端未启动）。');
+      }
+    } catch (e) {
+      setStatus('保存失败：' + e.message, true);
+    } finally {
+      busy = false;
+      byId('saveBtn').disabled = false;
+    }
+  });
+
+  byId('resetBtn').addEventListener('click', async () => {
+    if (busy || !confirm('确定删除自定义传送覆盖文件并恢复内置默认吗？')) return;
+    busy = true;
+    try {
+      const resp = await fetch('/api/teleports', { method: 'DELETE' });
+      if (!resp.ok) throw new Error((await resp.text()).trim());
+      const res = await resp.json();
+      await loadTeleports();
+      setStatus(res.applied ? '已恢复内置默认传送配置并热生效。' : '已删除自定义覆盖文件。');
+    } catch (e) {
+      setStatus('重置失败：' + e.message, true);
+    } finally {
+      busy = false;
+    }
+  });
+
+  loadTeleports();
+</script>

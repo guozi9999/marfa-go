@@ -32,7 +32,11 @@
   <nav aria-label="管理功能">
     <a href="/">GM 操作</a>
     <a href="/gameplay" aria-current="page">玩法配置</a>
-    <a href="/spawns">怪物刷新配置</a>
+    <a href="/drops">爆率配置</a>
+    <a href="/monsters">怪物配置</a>
+    <a href="/spawns">怪物刷新</a>
+    <a href="/teleports">传送配置</a>
+    <a href="/scripts">Lua 脚本</a>
     <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
   </nav>
   <p>保存后立即写入配置；游戏服务端运行时自动生效，未运行时在下次启动时读取。</p>
