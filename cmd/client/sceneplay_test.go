@@ -705,3 +705,26 @@ func TestFireWallFrames(t *testing.T) {
 		t.Fatal("六帧后应回到原帧")
 	}
 }
+
+// TestPerAreaTileCachesIsolated 验证不同 BackArea/MiddleArea 使用独立纹理缓存，同图像索引互不串图。
+func TestPerAreaTileCachesIsolated(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	_, c0 := s.getTilesLoader(0)
+	_, c7 := s.getTilesLoader(7)
+	c0[5] = mapTexture{id: 101, width: 96, height: 64}
+	c7[5] = mapTexture{id: 207, width: 96, height: 64}
+	if got := s.tilesCaches[0][5].id; got != 101 {
+		t.Fatalf("BackArea 0 cache polluted: got %d, want 101", got)
+	}
+	if got := s.tilesCaches[7][5].id; got != 207 {
+		t.Fatalf("BackArea 7 cache mismatch: got %d, want 207", got)
+	}
+
+	_, m0 := s.getSmTilesLoader(0)
+	_, m2 := s.getSmTilesLoader(2)
+	m0[3] = mapTexture{id: 301, width: 48, height: 32}
+	m2[3] = mapTexture{id: 302, width: 48, height: 32}
+	if s.smTilesCaches[0][3].id != 301 || s.smTilesCaches[2][3].id != 302 {
+		t.Fatalf("MiddleArea caches collided: area0=%d area2=%d", s.smTilesCaches[0][3].id, s.smTilesCaches[2][3].id)
+	}
+}

@@ -27,7 +27,11 @@ type GLRenderer struct {
 	texCache   map[int]uint32 // Tiles.wil 图片索引 -> GL 纹理
 	smTexCache map[int]uint32 // SmTiles.wil 图片索引 -> GL 纹理
 
-	// Area 系统：懒加载 Objects{N+1}.wil 及其纹理缓存
+	// Area 系统：懒加载 Tiles{N+1}/SmTiles{N+1}/Objects{N+1} 及其纹理缓存
+	tilesLoaders   map[int]*wil.File
+	tilesCaches    map[int]map[int]uint32
+	smTilesLoaders map[int]*wil.File
+	smTilesCaches  map[int]map[int]uint32
 	objectsLoaders map[int]*wil.File
 	objectsCaches  map[int]map[int]uint32
 
@@ -40,14 +44,20 @@ type GLRenderer struct {
 
 // NewGLRenderer 创建带 OpenGL 状态的渲染器。
 func NewGLRenderer(tiles, smTiles, objects *wil.File, dataDir string, glState *GLState) *GLRenderer {
+	texCache := make(map[int]uint32)
+	smTexCache := make(map[int]uint32)
 	r := &GLRenderer{
 		Tiles:          tiles,
 		SmTiles:        smTiles,
 		Objects:        objects,
 		glState:        glState,
 		dataDir:        dataDir,
-		texCache:       make(map[int]uint32),
-		smTexCache:     make(map[int]uint32),
+		texCache:       texCache,
+		smTexCache:     smTexCache,
+		tilesLoaders:   make(map[int]*wil.File),
+		tilesCaches:    map[int]map[int]uint32{0: texCache},
+		smTilesLoaders: make(map[int]*wil.File),
+		smTilesCaches:  map[int]map[int]uint32{0: smTexCache},
 		objectsLoaders: make(map[int]*wil.File),
 		objectsCaches:  make(map[int]map[int]uint32),
 		HighlightX:     -1,
@@ -55,11 +65,59 @@ func NewGLRenderer(tiles, smTiles, objects *wil.File, dataDir string, glState *G
 		LockedX:        -1,
 		LockedY:        -1,
 	}
+	if tiles != nil {
+		r.tilesLoaders[0] = tiles
+	}
+	if smTiles != nil {
+		r.smTilesLoaders[0] = smTiles
+	}
 	if objects != nil {
 		r.objectsLoaders[0] = objects
 		r.objectsCaches[0] = make(map[int]uint32)
 	}
 	return r
+}
+
+func (r *GLRenderer) getTilesLoader(area int) (*wil.File, map[int]uint32) {
+	cache := r.tilesCaches[area]
+	if cache == nil {
+		cache = make(map[int]uint32)
+		r.tilesCaches[area] = cache
+	}
+	if f, ok := r.tilesLoaders[area]; ok {
+		return f, cache
+	}
+	if area == 0 {
+		return r.Tiles, cache
+	}
+	f, err := wil.Load(filepath.Join(r.dataDir, fmt.Sprintf("Tiles%d.wil", area+1)))
+	if err != nil {
+		r.tilesLoaders[area] = nil
+		return nil, cache
+	}
+	r.tilesLoaders[area] = f
+	return f, cache
+}
+
+func (r *GLRenderer) getSmTilesLoader(area int) (*wil.File, map[int]uint32) {
+	cache := r.smTilesCaches[area]
+	if cache == nil {
+		cache = make(map[int]uint32)
+		r.smTilesCaches[area] = cache
+	}
+	if f, ok := r.smTilesLoaders[area]; ok {
+		return f, cache
+	}
+	if area == 0 {
+		return r.SmTiles, cache
+	}
+	f, err := wil.Load(filepath.Join(r.dataDir, fmt.Sprintf("SmTiles%d.wil", area+1)))
+	if err != nil {
+		r.smTilesLoaders[area] = nil
+		return nil, cache
+	}
+	r.smTilesLoaders[area] = f
+	return f, cache
 }
 
 // getObjectsLoader 返回指定 area 的 WIL 加载器，需要时懒加载。
@@ -160,11 +218,12 @@ func (r *GLRenderer) Render(m *mapformat.MapData, cam *Camera2D, showBack, showM
 				if info.BackLib < 0 || info.BackImage < 0 {
 					continue
 				}
-				tex := r.getTex(r.texCache, r.Tiles, info.BackImage)
+				loader, cache := r.getTilesLoader(int(info.BackArea))
+				tex := r.getTex(cache, loader, info.BackImage)
 				if tex == 0 {
 					continue
 				}
-				img := r.Tiles.GetImage(info.BackImage)
+				img := loader.GetImage(info.BackImage)
 				wx := float32(x * TileWidth)
 				wy := float32(y * TileHeight)
 				r.glState.DrawQuad(wx, wy, float32(img.Width), float32(img.Height), tex, false, proj)
@@ -180,11 +239,12 @@ func (r *GLRenderer) Render(m *mapformat.MapData, cam *Camera2D, showBack, showM
 				if info.MiddleLib < 0 || info.MiddleImage < 0 {
 					continue
 				}
-				tex := r.getTex(r.smTexCache, r.SmTiles, info.MiddleImage)
+				loader, cache := r.getSmTilesLoader(int(info.MiddleArea))
+				tex := r.getTex(cache, loader, info.MiddleImage)
 				if tex == 0 {
 					continue
 				}
-				img := r.SmTiles.GetImage(info.MiddleImage)
+				img := loader.GetImage(info.MiddleImage)
 				wx := float32(x * TileWidth)
 				wy := float32(y * TileHeight)
 				r.glState.DrawQuad(wx, wy, float32(img.Width), float32(img.Height), tex, false, proj)
@@ -409,15 +469,34 @@ func clamp(v, min, max int) int {
 
 // Destroy 释放渲染器持有的所有 GL 资源。
 func (r *GLRenderer) Destroy() {
-	for _, tex := range r.texCache {
-		gl.DeleteTextures(1, &tex)
+	for _, cache := range r.tilesCaches {
+		for _, tex := range cache {
+			gl.DeleteTextures(1, &tex)
+		}
 	}
-	for _, tex := range r.smTexCache {
-		gl.DeleteTextures(1, &tex)
+	for _, cache := range r.smTilesCaches {
+		for _, tex := range cache {
+			gl.DeleteTextures(1, &tex)
+		}
 	}
 	for _, cache := range r.objectsCaches {
 		for _, tex := range cache {
 			gl.DeleteTextures(1, &tex)
+		}
+	}
+	for area, f := range r.tilesLoaders {
+		if area != 0 && f != nil {
+			f.Close()
+		}
+	}
+	for area, f := range r.smTilesLoaders {
+		if area != 0 && f != nil {
+			f.Close()
+		}
+	}
+	for area, f := range r.objectsLoaders {
+		if area != 0 && f != nil {
+			f.Close()
 		}
 	}
 }

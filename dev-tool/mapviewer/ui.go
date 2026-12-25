@@ -232,7 +232,11 @@ func RenderRightPanel(state *UIState, glfwW, glfwH int32, menuH float32, mouseTi
 	ig.TextColored(ig.NewVec4(0.5, 1, 0.5, 1), "背景层")
 	if tileValid {
 		info := m.InfoAt(tileX, tileY)
-		ig.Text(fmt.Sprintf("  图库：%d，图像：%d", info.BackLib, info.BackImage))
+		tilesName := "Tiles"
+		if info.BackArea > 0 {
+			tilesName = fmt.Sprintf("Tiles%d", info.BackArea+1)
+		}
+		ig.Text(fmt.Sprintf("  图库：%d (%s)，图像：%d", info.BackLib, tilesName, info.BackImage))
 		if info.Collision {
 			ig.Text("  碰撞：是")
 		} else {
@@ -247,7 +251,11 @@ func RenderRightPanel(state *UIState, glfwW, glfwH int32, menuH float32, mouseTi
 	ig.TextColored(ig.NewVec4(1, 1, 0.5, 1), "中间层")
 	if tileValid {
 		info := m.InfoAt(tileX, tileY)
-		ig.Text(fmt.Sprintf("  图库：%d，图像：%d", info.MiddleLib, info.MiddleImage))
+		smName := "SmTiles"
+		if info.MiddleArea > 0 {
+			smName = fmt.Sprintf("SmTiles%d", info.MiddleArea+1)
+		}
+		ig.Text(fmt.Sprintf("  图库：%d (%s)，图像：%d", info.MiddleLib, smName, info.MiddleImage))
 	} else {
 		ig.Text("  图库：-，图像：-")
 	}

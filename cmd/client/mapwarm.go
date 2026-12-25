@@ -10,15 +10,18 @@ import (
 )
 
 const (
-	mapBackLayer    = -2
-	mapMiddleLayer  = -1
+	mapLayerBack uint8 = iota
+	mapLayerMiddle
+	mapLayerFront
 	mapUploadBudget = 4 * time.Millisecond
 )
 
 // mapImageRef 标识已预解码的图像及其对应的地形纹理缓存。
 type mapImageRef struct {
-	file      *wil.File
-	idx, area int
+	file  *wil.File
+	idx   int
+	area  int
+	layer uint8
 }
 
 // positionMapCamera 将角色所在的格子中心对齐到逻辑视口的 (390,208)。
@@ -28,7 +31,7 @@ func positionMapCamera(cam *engine.Camera2D, m *mapformat.MapData, wx, wy float6
 	cam.ClampToBounds(m.Width, m.Height)
 }
 
-// warmMapView 填充 WIL 像素缓存，并收集落点视口内需要上传的图像。
+// warmMapView 填充 WIL/WZL 像素缓存，并收集落点视口内需要上传的图像。
 func warmMapView(m *mapformat.MapData, resources *engine.ResourceManager, cam engine.Camera2D, x, y, anim int, done <-chan struct{}) []mapImageRef {
 	positionMapCamera(&cam, m, float64(x)*engine.TileWidth+engine.TileWidth/2, float64(y)*engine.TileHeight+engine.TileHeight/2)
 	left, top, right, bottom := cam.ViewportTiles(cullMargin, cullMargin)
@@ -77,19 +80,26 @@ func warmMapView(m *mapformat.MapData, resources *engine.ResourceManager, cam en
 			wx, wy := float32(cx*engine.TileWidth), float32(cy*engine.TileHeight)
 			if cx >= left && cx <= right && cy >= top && cy <= bottom {
 				if cx%2 == 0 && cy%2 == 0 && info.BackLib >= 0 {
-					warm(mapImageRef{resources.Tiles, info.BackImage, mapBackLayer}, wx, wy, false, false)
+					area := int(info.BackArea)
+					warm(mapImageRef{file: resources.GetTilesFile(area), idx: info.BackImage, area: area, layer: mapLayerBack}, wx, wy, false, false)
 				}
 				if info.MiddleLib >= 0 {
-					warm(mapImageRef{resources.SmTiles, info.MiddleImage, mapMiddleLayer}, wx, wy, false, false)
+					area := int(info.MiddleArea)
+					warm(mapImageRef{file: resources.GetSmTilesFile(area), idx: info.MiddleImage, area: area, layer: mapLayerMiddle}, wx, wy, false, false)
 				}
 			}
-			if info.FrontLib < 0 || int(info.FrontArea) >= len(resources.Objects) {
+			if info.FrontLib < 0 {
+				continue
+			}
+			area := int(info.FrontArea)
+			objFile := resources.GetObjectsFile(area)
+			if objFile == nil {
 				continue
 			}
 			// 普通物件从格底向上画。混合物件需读取图像热点后才能裁剪。
 			blend := info.FrontAniFrame&0x80 != 0
 			if blend || wx < view.right && wy+engine.TileHeight > view.top {
-				warm(mapImageRef{resources.Objects[info.FrontArea], mapFrontFrame(info, anim), int(info.FrontArea)}, wx, wy, true, blend)
+				warm(mapImageRef{file: objFile, idx: mapFrontFrame(info, anim), area: area, layer: mapLayerFront}, wx, wy, true, blend)
 			}
 		}
 	}
@@ -101,11 +111,11 @@ func (s *PlayScene) uploadMapView(images []mapImageRef) []mapImageRef {
 	deadline := time.Now().Add(mapUploadBudget)
 	for i, ref := range images {
 		var cache map[int]mapTexture
-		switch ref.area {
-		case mapBackLayer:
-			cache = s.texCache
-		case mapMiddleLayer:
-			cache = s.smTexCache
+		switch ref.layer {
+		case mapLayerBack:
+			_, cache = s.getTilesLoader(ref.area)
+		case mapLayerMiddle:
+			_, cache = s.getSmTilesLoader(ref.area)
 		default:
 			s.getObjectsLoader(ref.area)
 			cache = s.objectsCaches[ref.area]

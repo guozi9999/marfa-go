@@ -91,6 +91,7 @@ type File struct {
 	Palette    [256]color.RGBA
 	btVersion  int
 	colorCount int
+	isWZL      bool
 
 	mu      sync.Mutex
 	file    *os.File
@@ -124,6 +125,10 @@ func resolveInsensitive(target, ext string) string {
 }
 
 func Load(wilPath string) (*File, error) {
+	if strings.EqualFold(filepath.Ext(wilPath), ".wzl") {
+		return loadWZL(wilPath)
+	}
+
 	f, err := os.Open(wilPath)
 	if err != nil {
 		if resolved := resolveInsensitive(wilPath, ".wil"); resolved != "" {
@@ -132,6 +137,8 @@ func Load(wilPath string) (*File, error) {
 				return nil, fmt.Errorf("open %s: %w", wilPath, err)
 			}
 			wilPath = resolved
+		} else if wzlResolved := resolveInsensitive(wilPath, ".wzl"); wzlResolved != "" {
+			return loadWZL(wzlResolved)
 		} else {
 			return nil, fmt.Errorf("open %s: %w", wilPath, err)
 		}
@@ -419,15 +426,20 @@ func (wf *File) Info(idx int) (ImageInfo, bool) {
 		return ImageInfo{}, false
 	}
 
-	var buf [8]byte
-	h := imageHeader{state: infoInvalid}
-	if n, err := file.ReadAt(buf[:], int64(wf.offsets[idx])); n == len(buf) || err == nil {
-		h.w = int16(binary.LittleEndian.Uint16(buf[0:]))
-		h.h = int16(binary.LittleEndian.Uint16(buf[2:]))
-		h.hotX = int16(binary.LittleEndian.Uint16(buf[4:]))
-		h.hotY = int16(binary.LittleEndian.Uint16(buf[6:]))
-		if validDims(int(h.w), int(h.h)) {
-			h.state = infoValid
+	var h imageHeader
+	if wf.isWZL {
+		h = wf.infoWZL(file, idx)
+	} else {
+		var buf [8]byte
+		h = imageHeader{state: infoInvalid}
+		if n, err := file.ReadAt(buf[:], int64(wf.offsets[idx])); n == len(buf) || err == nil {
+			h.w = int16(binary.LittleEndian.Uint16(buf[0:]))
+			h.h = int16(binary.LittleEndian.Uint16(buf[2:]))
+			h.hotX = int16(binary.LittleEndian.Uint16(buf[4:]))
+			h.hotY = int16(binary.LittleEndian.Uint16(buf[6:]))
+			if validDims(int(h.w), int(h.h)) {
+				h.state = infoValid
+			}
 		}
 	}
 
@@ -465,6 +477,9 @@ func readFullAt(f *os.File, buf []byte, off int64) error {
 // decodeImage 用 ReadAt 读取并解码一张图片（不依赖共享文件偏移，可并发调用）。
 // 像素按行倒序直接写入目标位置，省去额外的上下翻转。
 func (wf *File) decodeImage(file *os.File, idx int) *Image {
+	if wf.isWZL {
+		return wf.decodeWZLImage(file, idx)
+	}
 	off := int64(wf.offsets[idx])
 	headerSize := 8
 	if wf.btVersion == 0 {

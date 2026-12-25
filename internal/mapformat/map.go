@@ -29,7 +29,7 @@ type Header struct {
 	Reserved   [23]byte
 }
 
-// Cell 是 12 字节的地图格子（TMapUnitInfo）。
+// Cell 是解析后的地图格子（兼容经典 12 字节、盛大 14/36 字节、GEE 20 字节及加密扩展格式）。
 type Cell struct {
 	BkImg      uint16 // bit15 = 碰撞，bits 0-14 = 图像索引（从 1 开始）
 	MidImg     uint16
@@ -38,20 +38,24 @@ type Cell struct {
 	DoorOffset uint8 // bit7 = 门已打开
 	AniFrame   uint8 // bit7 = alpha 混合，bits 6-0 = 帧数
 	AniTick    uint8
-	Area       uint8 // 选择 Objects{N+1}.wil
+	Area       uint8 // 选择 Objects{N+1}.wil（0 表示 Objects.wil）
 	Light      uint8 // 0-4
+	BackArea   uint8 // 盛大扩展格式：选择 Tiles{N+1}.wil（0 表示 Tiles.wil）
+	MiddleArea uint8 // 盛大扩展格式：选择 SmTiles{N+1}.wil（0 表示 SmTiles.wil）
 }
 
 // CellInfo 是解析后的格子，lib/图像索引已分离。
 // 对应 C++ common/map_types.h 中的 CellInfo。
 type CellInfo struct {
-	BackLib         int  // LibTiles，空则为 -1
-	BackImage       int  // Tiles.wil 中从 0 开始的索引
-	Collision       bool // (wBkImg & 0x8000) != 0
-	MiddleLib       int  // LibSmTiles，空则为 -1
-	MiddleImage     int  // SmTiles.wil 中从 0 开始的索引
-	FrontLib        int  // LibObjects，空则为 -1
-	FrontImage      int  // Objects{area+1}.wil 中从 0 开始的索引
+	BackLib         int   // LibTiles，空则为 -1
+	BackImage       int   // Tiles{BackArea+1}.wil 中从 0 开始的索引
+	BackArea        uint8 // 选择 Tiles{N+1}.wil（0 表示 Tiles.wil）
+	Collision       bool  // (wBkImg & 0x8000) != 0 || (wFrImg & 0x8000) != 0
+	MiddleLib       int   // LibSmTiles，空则为 -1
+	MiddleImage     int   // SmTiles{MiddleArea+1}.wil 中从 0 开始的索引
+	MiddleArea      uint8 // 选择 SmTiles{N+1}.wil（0 表示 SmTiles.wil）
+	FrontLib        int   // LibObjects，空则为 -1
+	FrontImage      int   // Objects{FrontArea+1}.wil 中从 0 开始的索引
 	FrontArea       uint8
 	FrontAniFrame   uint8 // bit7=alpha 混合，bits6-0=帧数
 	FrontAniTick    uint8
@@ -68,6 +72,7 @@ type MapData struct {
 	CellInfos []CellInfo
 	Width     int
 	Height    int
+	CellSize  int // 原始文件单格字节数（12/14/15/20/36 等）
 }
 
 // At 按行优先返回 (x, y) 处的原始格子。
@@ -214,8 +219,30 @@ func Parse(path string) (*MapData, error) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 
+	return ParseBytes(data)
+}
+
+// ParseBytes 解析内存中的 .map 字节数据并返回 MapData。
+// 支持经典 12 字节、盛大 14/36 字节（含 BackArea/MiddleArea）、GEE 20 字节、
+// 娱美德 2010 XOR 加密（Map 2010 Ver 1.0）、AntiHack XOR 及 Type 7（15 字节）格式。
+func ParseBytes(data []byte) (*MapData, error) {
 	if len(data) < headerSize {
 		return nil, fmt.Errorf("file too small: %d bytes", len(data))
+	}
+
+	// 1. 娱美德 AntiHack XOR 加密格式（标题以 "Mir2 AntiHack" 开头）
+	if len(data) >= 64 && data[0] == 0x15 && data[4] == 0x32 && data[6] == 0x41 && data[19] == 0x31 {
+		return parseAntiHackMap(data)
+	}
+
+	// 2. 娱美德 2010 XOR 加密格式（标题以 "Map 2010 Ver 1.0" 开头，15 字节/格）
+	if len(data) >= 54 && data[0] == 0x10 && data[2] == 0x61 && data[7] == 0x31 && data[14] == 0x31 {
+		return parseWemade2010Map(data)
+	}
+
+	// 3. Type 7 15 字节非加密格式（头 54 字节，4 字节 BackImage）
+	if len(data) >= 54 && data[0] == 0x0D && data[1] == 0x4C && data[7] == 0x20 && data[11] == 0x6D {
+		return parseType7Map(data)
 	}
 
 	var hdr Header
@@ -242,6 +269,8 @@ func Parse(path string) (*MapData, error) {
 		detectedCellSize = 14
 	case remaining == totalCells*20:
 		detectedCellSize = 20
+	case remaining == totalCells*36:
+		detectedCellSize = 36
 	case remaining%totalCells == 0 && remaining/totalCells >= 12:
 		detectedCellSize = remaining / totalCells
 	case remaining == 20640 && width == 30 && (height == 30 || height == 35) &&
@@ -252,17 +281,135 @@ func Parse(path string) (*MapData, error) {
 		return nil, fmt.Errorf("unknown format: %d bytes for %d cells", remaining, totalCells)
 	}
 
-	// 读取格子：文件按列优先存储，转换为行优先
+	// 读取格子：文件按列优先存储，转换为行优先。
+	// 盛大 14/36 字节（及 >=14 字节扩展格式）在 byte[12] 存放 BackArea（Tiles{N+1}），
+	// byte[13] 存放 MiddleArea（SmTiles{N+1}）。
+	hasExtendedAreas := detectedCellSize >= 14
 	cells := make([]Cell, totalCells)
 	for col := range width {
 		for row := range height {
 			fileOff := headerSize + (col*height+row)*detectedCellSize
 			arrayIdx := row*width + col
-			raw := data[fileOff : fileOff+cellSize]
-			cells[arrayIdx] = Cell{
+			raw := data[fileOff : fileOff+detectedCellSize]
+			c := Cell{
 				BkImg:      binary.LittleEndian.Uint16(raw[0:2]),
 				MidImg:     binary.LittleEndian.Uint16(raw[2:4]),
 				FrImg:      binary.LittleEndian.Uint16(raw[4:6]),
+				DoorIndex:  raw[6],
+				DoorOffset: raw[7],
+				AniFrame:   raw[8],
+				AniTick:    raw[9],
+				Area:       raw[10],
+				Light:      raw[11],
+			}
+			if hasExtendedAreas {
+				c.BackArea = raw[12]
+				c.MiddleArea = raw[13]
+			}
+			cells[arrayIdx] = c
+		}
+	}
+
+	md := &MapData{
+		Header:   hdr,
+		Cells:    cells,
+		Width:    width,
+		Height:   height,
+		CellSize: detectedCellSize,
+	}
+	md.parseCells()
+	return md, nil
+}
+
+// parseWemade2010Map 解析娱美德 2010 XOR 加密地图（标题 "Map 2010 Ver 1.0"，54 字节头 + 15 字节/格）。
+func parseWemade2010Map(data []byte) (*MapData, error) {
+	const (
+		hdrLen  = 54
+		cSize   = 15
+		xorMask = uint16(0xAA38)
+	)
+	w := binary.LittleEndian.Uint16(data[21:23])
+	xor := binary.LittleEndian.Uint16(data[23:25])
+	h := binary.LittleEndian.Uint16(data[25:27])
+	width := int(w ^ xor)
+	height := int(h ^ xor)
+	totalCells := width * height
+	if width <= 0 || height <= 0 || len(data) < hdrLen+totalCells*cSize {
+		return nil, fmt.Errorf("invalid wemade 2010 map: %dx%d, len=%d", width, height, len(data))
+	}
+
+	var hdr Header
+	hdr.Width = uint16(width)
+	hdr.Height = uint16(height)
+	hdr.TitleLen = data[0]
+	copy(hdr.Title[:], data[1:17])
+
+	cells := make([]Cell, totalCells)
+	for col := range width {
+		for row := range height {
+			off := hdrLen + (col*height+row)*cSize
+			raw := data[off : off+cSize]
+			bkImg := binary.LittleEndian.Uint16(raw[0:2]) ^ xorMask
+			bkNot := binary.LittleEndian.Uint16(raw[2:4]) ^ xorMask
+			if bkNot&0x2000 != 0 {
+				bkImg |= 0x8000
+			}
+			cells[row*width+col] = Cell{
+				BkImg:      bkImg,
+				MidImg:     binary.LittleEndian.Uint16(raw[4:6]) ^ xor,
+				FrImg:      binary.LittleEndian.Uint16(raw[6:8]) ^ xor,
+				DoorIndex:  raw[8],
+				DoorOffset: raw[9],
+				AniFrame:   raw[10],
+				AniTick:    raw[11],
+				Area:       raw[12],
+				Light:      raw[13],
+			}
+		}
+	}
+
+	md := &MapData{
+		Header:   hdr,
+		Cells:    cells,
+		Width:    width,
+		Height:   height,
+		CellSize: cSize,
+	}
+	md.parseCells()
+	return md, nil
+}
+
+// parseAntiHackMap 解析娱美德 AntiHack XOR 加密地图（64 字节头 + 12 字节/格）。
+func parseAntiHackMap(data []byte) (*MapData, error) {
+	const (
+		hdrLen = 64
+		cSize  = 12
+	)
+	w := binary.LittleEndian.Uint16(data[31:33])
+	xor := binary.LittleEndian.Uint16(data[33:35])
+	h := binary.LittleEndian.Uint16(data[35:37])
+	width := int(w ^ xor)
+	height := int(h ^ xor)
+	totalCells := width * height
+	if width <= 0 || height <= 0 || len(data) < hdrLen+totalCells*cSize {
+		return nil, fmt.Errorf("invalid antihack map: %dx%d, len=%d", width, height, len(data))
+	}
+
+	var hdr Header
+	hdr.Width = uint16(width)
+	hdr.Height = uint16(height)
+	hdr.TitleLen = data[0]
+	copy(hdr.Title[:], data[1:17])
+
+	cells := make([]Cell, totalCells)
+	for col := range width {
+		for row := range height {
+			off := hdrLen + (col*height+row)*cSize
+			raw := data[off : off+cSize]
+			cells[row*width+col] = Cell{
+				BkImg:      binary.LittleEndian.Uint16(raw[0:2]) ^ xor,
+				MidImg:     binary.LittleEndian.Uint16(raw[2:4]) ^ xor,
+				FrImg:      binary.LittleEndian.Uint16(raw[4:6]) ^ xor,
 				DoorIndex:  raw[6],
 				DoorOffset: raw[7],
 				AniFrame:   raw[8],
@@ -274,10 +421,64 @@ func Parse(path string) (*MapData, error) {
 	}
 
 	md := &MapData{
-		Header: hdr,
-		Cells:  cells,
-		Width:  width,
-		Height: height,
+		Header:   hdr,
+		Cells:    cells,
+		Width:    width,
+		Height:   height,
+		CellSize: cSize,
+	}
+	md.parseCells()
+	return md, nil
+}
+
+// parseType7Map 解析 Type 7 非加密 15 字节/格地图（54 字节头）。
+func parseType7Map(data []byte) (*MapData, error) {
+	const (
+		hdrLen = 54
+		cSize  = 15
+	)
+	width := int(binary.LittleEndian.Uint16(data[21:23]))
+	height := int(binary.LittleEndian.Uint16(data[25:27]))
+	totalCells := width * height
+	if width <= 0 || height <= 0 || len(data) < hdrLen+totalCells*cSize {
+		return nil, fmt.Errorf("invalid type7 map: %dx%d, len=%d", width, height, len(data))
+	}
+
+	var hdr Header
+	hdr.Width = uint16(width)
+	hdr.Height = uint16(height)
+	hdr.TitleLen = data[0]
+	copy(hdr.Title[:], data[1:17])
+
+	cells := make([]Cell, totalCells)
+	for col := range width {
+		for row := range height {
+			off := hdrLen + (col*height+row)*cSize
+			raw := data[off : off+cSize]
+			bkImg := binary.LittleEndian.Uint16(raw[0:2])
+			if binary.LittleEndian.Uint16(raw[2:4])&0x2000 != 0 {
+				bkImg |= 0x8000
+			}
+			cells[row*width+col] = Cell{
+				BkImg:      bkImg,
+				MidImg:     binary.LittleEndian.Uint16(raw[4:6]),
+				FrImg:      binary.LittleEndian.Uint16(raw[6:8]),
+				DoorIndex:  raw[8],
+				DoorOffset: raw[9],
+				AniFrame:   raw[10],
+				AniTick:    raw[11],
+				Area:       raw[12],
+				Light:      raw[13],
+			}
+		}
+	}
+
+	md := &MapData{
+		Header:   hdr,
+		Cells:    cells,
+		Width:    width,
+		Height:   height,
+		CellSize: cSize,
 	}
 	md.parseCells()
 	return md, nil
@@ -298,6 +499,7 @@ func (m *MapData) parseCells() {
 		if backImg >= 0 {
 			info.BackLib = LibTiles
 			info.BackImage = backImg
+			info.BackArea = raw.BackArea
 		} else {
 			info.BackLib = -1
 			info.BackImage = -1
@@ -308,6 +510,7 @@ func (m *MapData) parseCells() {
 		if midImg >= 0 {
 			info.MiddleLib = LibSmTiles
 			info.MiddleImage = midImg
+			info.MiddleArea = raw.MiddleArea
 		} else {
 			info.MiddleLib = -1
 			info.MiddleImage = -1
