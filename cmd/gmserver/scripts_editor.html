@@ -1,0 +1,303 @@
+<!doctype html>
+<!-- 本页面用于在线编写、保存、删除并原子热重载 serverconfig/scripts/*.lua 后置脚本。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lua 脚本 · 游戏管理面板</title>
+<style>
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; --danger: #ffac9e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  main { max-width: 1360px; margin: auto; padding: 28px 22px; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 30px; }
+  h2 { font-size: 18px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px; }
+  nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; }
+  nav a[aria-current] { background: #2b3829; border-color: #53634c; }
+  .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  input, select, button, textarea { border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); font: inherit; }
+  input, select, button { min-height: 34px; padding: 5px 9px; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #182013; font-weight: 700; }
+  button.danger { border-color: #6b3b36; color: var(--danger); }
+  .list { max-height: 62vh; overflow: auto; }
+  .list-item { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; }
+  .list-item:hover { background: #1e282d; }
+  .list-item.active { background: #283329; color: var(--accent); }
+  .list-item small { color: var(--muted); font-size: 12px; }
+  .editor-wrap { padding: 14px 16px; display: grid; gap: 12px; }
+  textarea { width: 100%; min-height: 460px; padding: 12px; font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; tab-size: 2; }
+  details { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+  summary { cursor: pointer; color: var(--accent); font-weight: 700; }
+  .ref-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  code { color: #e9f3d2; background: #11191c; padding: 1px 5px; border-radius: 4px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #status { margin-top: 12px; min-height: 24px; color: var(--muted); white-space: pre-wrap; }
+  #status.error { color: var(--danger); }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+</style>
+<main>
+  <h1>Lua 后置脚本编辑器（serverconfig/scripts/*.lua）</h1>
+  <nav aria-label="管理功能">
+    <a href="/">GM 运营</a>
+    <a href="/gameplay">玩法倍率</a>
+    <a href="/drops">爆率/小极品</a>
+    <a href="/items">物品装备</a>
+    <a href="/magics">技能数值</a>
+    <a href="/monsters">怪物属性</a>
+    <a href="/spawns">地图刷怪</a>
+    <a href="/npcs">NPC/商店</a>
+    <a href="/maps">地图/传送门</a>
+    <a href="/teleports">传送员</a>
+    <a href="/server">核心参数</a>
+    <a href="/scripts" aria-current="page">Lua 脚本</a>
+    <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
+  </nav>
+
+  <div class="layout">
+    <section class="panel" aria-label="脚本列表">
+      <div class="toolbar">
+        <h2>脚本文件</h2>
+        <button type="button" class="primary" id="newBtn">+ 新建</button>
+      </div>
+      <div class="list" id="scriptList"></div>
+    </section>
+
+    <section class="panel" aria-label="代码编辑器">
+      <div class="toolbar">
+        <div class="tools" style="flex:1;">
+          <input id="scriptName" type="text" placeholder="脚本文件名，如 01_drops.lua" style="min-width:220px;" disabled>
+          <select id="templateSelect" title="插入模板" disabled>
+            <option value="">插入常用模板…</option>
+            <option value="drop">爆率保底 + 权重池模板</option>
+            <option value="item">自定义礼包/卷轴模板</option>
+            <option value="boss">Boss 半血狂暴 + 召唤模板</option>
+            <option value="kill">击杀经验加成 + 升级送礼模板</option>
+          </select>
+        </div>
+        <div class="tools">
+          <button type="button" class="danger" id="deleteBtn" disabled>删除</button>
+          <button type="button" class="primary" id="saveBtn" disabled>保存并热重载 (Ctrl+S)</button>
+        </div>
+      </div>
+      <div class="editor-wrap">
+        <textarea id="code" spellcheck="false" placeholder="选择左侧脚本或点击「+ 新建」开始编写 Lua 后置玩法脚本…" disabled></textarea>
+      </div>
+    </section>
+  </div>
+
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <details>
+    <summary>Lua 钩子与内置 API 速查</summary>
+    <div class="ref-grid">
+      <div>
+        <strong>6 大事件钩子（支持 <code>on(event, fn)</code> 叠加）：</strong><br>
+        • <code>monster_drop(player, monster, ctx)</code><br>
+        • <code>monster_kill(player, monster, base_exp)</code> → 返回新 exp<br>
+        • <code>use_item(player, item)</code> → 返回 <code>true</code> / <code>"keep"</code> / <code>false</code><br>
+        • <code>player_levelup(player, old_lv, new_lv)</code><br>
+        • <code>player_login(player)</code><br>
+        • <code>monster_ai(monster, target, dist, now)</code> 及 <code>monster.script</code>
+      </div>
+      <div>
+        <strong><code>world</code> 与 <code>ctx</code> 掉落上下文：</strong><br>
+        • <code>world.broadcast(msg)</code> / <code>world.log(msg)</code> / <code>world.rand(a, b)</code><br>
+        • <code>world.spawn_monster(map, x, y, name)</code> / <code>world.get_rates()</code><br>
+        • <code>world.get_var(k)</code> / <code>world.set_var(k, v)</code> / <code>world.inc_var(k, 1)</code><br>
+        • <code>ctx:add_item(name, cnt, bcast)</code> / <code>ctx:add_gold(n)</code><br>
+        • <code>ctx:add_pool({{item=..., weight=..., broadcast=true}}, rolls)</code><br>
+        • <code>ctx:remove_item(name)</code> / <code>ctx:clear()</code> / <code>ctx:has_item(name)</code>
+      </div>
+      <div>
+        <strong><code>player</code> 与 <code>monster</code> 方法：</strong><br>
+        • <code>player:msg(txt)</code> / <code>player:green_msg(txt)</code><br>
+        • <code>player:give_item(name, n)</code> / <code>take_item</code> / <code>has_item</code><br>
+        • <code>player:add_gold(n)</code> / <code>add_exp(n)</code> / <code>teleport(m, x, y)</code><br>
+        • <code>player:summon_pet(name, rank)</code> / <code>upgrade_pets(rank)</code><br>
+        • <code>monster:heal(n)</code> / <code>set_speed(walkMs, atkMs)</code><br>
+        • <code>monster:spawn_minion(name, count)</code> / <code>get_var</code> / <code>set_var</code>
+      </div>
+    </div>
+  </details>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const templates = {
+    drop: `-- 爆率保底与权重掉落池示例\non("monster_drop", function(player, monster, ctx)\n  if monster.name == "白野猪" then\n    local n = world.inc_var("boar_pity", 1)\n    if n >= 10 then\n      world.set_var("boar_pity", 0)\n      ctx:add_pool({\n        { item = "裁决之杖", weight = 5, broadcast = true },\n        { item = "井中月",   weight = 20, broadcast = true },\n      }, 1)\n    end\n  end\nend)\n`,
+    item: `-- 自定义道具/礼包使用钩子示例\non("use_item", function(player, item)\n  if item.name == "新手大礼包" then\n    player:add_gold(50000)\n    player:give_item("祝福油", 2)\n    player:green_msg("开启新手大礼包成功！")\n    return true\n  end\n  return false\nend)\n`,
+    boss: `-- Boss 专属 AI 示例（在怪物配置里将 script 设为 "boss_flame_ai"）\nfunction boss_flame_ai(monster, target, dist, now)\n  if monster.hp_percent <= 50 and monster:get_var("phase2") == nil then\n    monster:set_var("phase2", "1")\n    monster:set_speed(500, 600)\n    monster:spawn_minion("黑野猪", 3)\n    world.broadcast("【" .. monster.name .. "】进入狂暴状态，召唤了护卫！")\n  end\n  return false -- 继续执行内置 AI\nend\n`,
+    kill: `-- 击杀经验与升级奖励示例\non("monster_kill", function(player, monster, exp)\n  if player and player.level < 35 then\n    return math.floor(exp * 1.5)\n  end\n  return exp\nend)\n\non("player_levelup", function(player, old_lv, new_lv)\n  if new_lv == 40 then\n    player:add_gold(100000)\n    world.broadcast("恭喜 " .. player.name .. " 达到 40 级！")\n  end\nend)\n`
+  };
+
+  let scripts = [];
+  let currentName = '';
+  let isNew = false;
+  let busy = false;
+
+  function setStatus(msg, err = false) {
+    const el = byId('status');
+    el.textContent = msg;
+    el.classList.toggle('error', err);
+  }
+
+  function renderList() {
+    const list = byId('scriptList');
+    list.replaceChildren();
+    if (scripts.length === 0) {
+      const div = document.createElement('div');
+      div.style.padding = '20px'; div.className = 'muted';
+      div.textContent = '暂无 Lua 脚本，点击右上角「+ 新建」创建。';
+      list.appendChild(div);
+      return;
+    }
+    for (const s of scripts) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'list-item' + (!isNew && currentName === s.name ? ' active' : '');
+      const left = document.createElement('span'); left.textContent = s.name;
+      const right = document.createElement('small'); right.textContent = s.size + ' B';
+      btn.append(left, right);
+      btn.addEventListener('click', () => openScript(s.name));
+      list.appendChild(btn);
+    }
+  }
+
+  function syncControls() {
+    const active = currentName !== '' || isNew;
+    byId('scriptName').disabled = busy || !active;
+    byId('scriptName').readOnly = !isNew;
+    byId('code').disabled = busy || !active;
+    byId('templateSelect').disabled = busy || !active;
+    byId('saveBtn').disabled = busy || !active;
+    byId('deleteBtn').disabled = busy || !active || isNew;
+  }
+
+  async function loadScripts() {
+    try {
+      const resp = await fetch('/api/scripts');
+      if (!resp.ok) throw new Error((await resp.text()).trim());
+      const data = await resp.json();
+      scripts = data.scripts || [];
+      renderList();
+      setStatus('已发现 ' + scripts.length + ' 个 Lua 脚本。');
+    } catch (e) {
+      setStatus('加载脚本列表失败：' + e.message, true);
+    }
+  }
+
+  async function openScript(name) {
+    try {
+      const resp = await fetch('/api/scripts/' + encodeURIComponent(name));
+      if (!resp.ok) throw new Error((await resp.text()).trim());
+      const data = await resp.json();
+      currentName = data.name;
+      isNew = false;
+      byId('scriptName').value = data.name;
+      byId('code').value = data.content || '';
+      renderList();
+      syncControls();
+      setStatus('正在编辑：' + data.name);
+    } catch (e) {
+      setStatus('读取脚本失败：' + e.message, true);
+    }
+  }
+
+  async function saveScript() {
+    if (busy) return;
+    const name = byId('scriptName').value.trim();
+    if (!name) { setStatus('请填写脚本文件名（例如 01_gameplay.lua）。', true); return; }
+    busy = true;
+    syncControls();
+    try {
+      const resp = await fetch('/api/scripts/' + encodeURIComponent(name), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: byId('code').value })
+      });
+      if (!resp.ok) throw new Error((await resp.text()).trim());
+      const res = await resp.json();
+      currentName = res.name;
+      isNew = false;
+      byId('scriptName').value = res.name;
+      await loadScripts();
+      if (res.reloadError) {
+        setStatus('脚本已保存到磁盘，但 Lua 热重载报错（旧虚拟机继续运行）：\n' + res.reloadError, true);
+      } else {
+        setStatus(res.applied ? '脚本已保存并热重载生效！' : '脚本已保存（游戏服务端未启动，下次启动时加载）。');
+      }
+    } catch (e) {
+      setStatus('保存脚本失败：' + e.message, true);
+    } finally {
+      busy = false;
+      syncControls();
+    }
+  }
+
+  byId('newBtn').addEventListener('click', () => {
+    isNew = true;
+    currentName = '';
+    byId('scriptName').value = '01_gameplay.lua';
+    byId('code').value = templates.drop;
+    renderList();
+    syncControls();
+    byId('scriptName').focus();
+    setStatus('新建脚本：修改文件名和代码后点击「保存并热重载」。');
+  });
+
+  byId('templateSelect').addEventListener('change', e => {
+    const key = e.target.value;
+    if (!key || !templates[key]) return;
+    const ta = byId('code');
+    ta.value = (ta.value ? ta.value + '\n' : '') + templates[key];
+    e.target.value = '';
+    ta.focus();
+  });
+
+  byId('saveBtn').addEventListener('click', saveScript);
+
+  byId('deleteBtn').addEventListener('click', async () => {
+    if (busy || isNew || !currentName) return;
+    if (!confirm('确定删除脚本 ' + currentName + ' 吗？')) return;
+    busy = true;
+    syncControls();
+    try {
+      const resp = await fetch('/api/scripts/' + encodeURIComponent(currentName), { method: 'DELETE' });
+      if (!resp.ok) throw new Error((await resp.text()).trim());
+      const res = await resp.json();
+      currentName = '';
+      isNew = false;
+      byId('scriptName').value = '';
+      byId('code').value = '';
+      await loadScripts();
+      setStatus(res.applied ? '已删除脚本并热重载 Lua 引擎。' : '已删除脚本（游戏服务端未启动）。');
+    } catch (e) {
+      setStatus('删除失败：' + e.message, true);
+    } finally {
+      busy = false;
+      syncControls();
+    }
+  });
+
+  // 支持 Tab 缩进与 Ctrl+S 快捷保存
+  byId('code').addEventListener('keydown', e => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const ta = e.target, start = ta.selectionStart, end = ta.selectionEnd;
+      ta.value = ta.value.substring(0, start) + '  ' + ta.value.substring(end);
+      ta.selectionStart = ta.selectionEnd = start + 2;
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      saveScript();
+    }
+  });
+
+  syncControls();
+  loadScripts();
+</script>

@@ -189,6 +189,37 @@ func (e *UserEngine) LoadNpcs() {
 	log.Logf(log.LevelInfo, "MonGen", "spawned %d NPCs + %d merchants from config", npcCount, merchantCount)
 }
 
+// ReloadNpcs 热重载 NPC 列表、商人列表与商店商品脚本：
+// 先保存脏数据并移除旧 NPC（通知视野内玩家消失），重新加载后再同步商人货架并通知视野出现。
+func (e *UserEngine) ReloadNpcs() {
+	if e.npcConfigDir == "" {
+		return
+	}
+	e.ProcessNpcs()
+	for _, old := range e.Npcs {
+		if old == nil || old.envir == nil {
+			continue
+		}
+		old.SendRefMsg(RM_DISAPPEAR, 0, 0, 0, "")
+		old.envir.RemoveObject(old.CurrX, old.CurrY, OS_MOVINGOBJECT, old)
+	}
+	e.Npcs = nil
+	e.LoadNpcs()
+	for _, npc := range e.Npcs {
+		if npc == nil {
+			continue
+		}
+		if npc.IsMerchant {
+			if script := npc.GetScript(); script != nil {
+				npc.syncGoodsFromScript(script, e.ItemDB, e)
+			}
+		}
+		if npc.envir != nil {
+			npc.SendRefMsg(RM_TURN, npc.Dir, npc.CurrX, npc.CurrY, "")
+		}
+	}
+}
+
 // buildShopBuyableCatalog 汇总所有可购买商店实际出售的商品索引。
 // 商人初始化是惰性的，这里按与 InitGoodsFromScript 相同的规则预扫描脚本，
 // 让客户端内挂能把商店可买装备归入初级，其余装备归入中高级。
@@ -408,24 +439,35 @@ func (e *UserEngine) monGenEntries(table spawnTable) []MonGenEntry {
 	return entries
 }
 
-// applySpawnTable 按原表行恢复存量和刷新时钟。增加数量的点立即进入补怪调度。
+// applySpawnTable 按刷怪点签名恢复存量和刷新时钟，支持在线新增、修改位置与删除刷怪点。
+// 新增或数量增加的点立即进入补怪调度。
 func (e *UserEngine) applySpawnTable(table spawnTable) {
+	type spawnKey struct {
+		mapName, monName string
+		x, y, rng        int
+	}
 	entries := e.monGenEntries(table)
-	previous := make(map[int]MonGenEntry, len(e.MonGenList))
+	previous := make(map[spawnKey][]MonGenEntry, len(e.MonGenList))
 	for _, entry := range e.MonGenList {
 		if entry.configRow == 0 {
 			entries = append(entries, entry)
 		} else {
-			previous[entry.configRow] = entry
+			key := spawnKey{entry.MapName, entry.MonName, entry.X, entry.Y, entry.Range}
+			previous[key] = append(previous[key], entry)
 		}
 	}
 	for i := range entries {
 		entry := &entries[i]
-		old, exists := previous[entry.configRow]
-		if !exists || entry.MapName != old.MapName || entry.MonName != old.MonName ||
-			entry.X != old.X || entry.Y != old.Y || entry.Range != old.Range {
+		if entry.configRow == 0 {
 			continue
 		}
+		key := spawnKey{entry.MapName, entry.MonName, entry.X, entry.Y, entry.Range}
+		queue := previous[key]
+		if len(queue) == 0 {
+			continue
+		}
+		old := queue[0]
+		previous[key] = queue[1:]
 		entry.LiveList = old.LiveList
 		if entry.Count <= old.Count {
 			entry.LastTick = old.LastTick

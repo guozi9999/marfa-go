@@ -1,0 +1,203 @@
+<!doctype html>
+<!-- 本页面用于在线调整各职业技能的威力、蓝耗、冷却与学习等级（magic/magic_db.jsonc）。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>技能数值配置 · 游戏管理面板</title>
+<style>
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; --danger: #ffac9e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  main { max-width: 1420px; margin: auto; padding: 28px 22px; }
+  h1, p { margin: 0; }
+  h1 { font-size: 30px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px; }
+  nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; }
+  nav a[aria-current] { background: #2b3829; border-color: #53634c; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  input, select, button { min-height: 34px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 5px 8px; font: inherit; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #182013; font-weight: 700; }
+  button.danger { border-color: #6b3b36; color: var(--danger); }
+  .scroll { overflow: auto; max-height: 70vh; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--muted); font-weight: 500; background: #1d272b; position: sticky; top: 0; }
+  td input[type=number] { width: 76px; }
+  td input[type=text] { width: 130px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #status { margin-top: 12px; min-height: 24px; color: var(--muted); }
+  #status.error { color: var(--danger); }
+</style>
+<main>
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+    <h1>技能数值配置（magic_db.jsonc）</h1>
+    <div class="tools">
+      <button type="button" id="reloadBtn">重新加载</button>
+      <button type="button" class="primary" id="saveBtn" disabled>保存修改并热重载</button>
+    </div>
+  </div>
+  <nav aria-label="管理功能">
+    <a href="/">GM 运营</a>
+    <a href="/gameplay">玩法倍率</a>
+    <a href="/drops">爆率/小极品</a>
+    <a href="/items">物品装备</a>
+    <a href="/magics" aria-current="page">技能数值</a>
+    <a href="/monsters">怪物属性</a>
+    <a href="/spawns">地图刷怪</a>
+    <a href="/npcs">NPC/商店</a>
+    <a href="/maps">地图/传送门</a>
+    <a href="/teleports">传送员</a>
+    <a href="/server">核心参数</a>
+    <a href="/scripts">Lua 脚本</a>
+    <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
+  </nav>
+
+  <section class="panel">
+    <div class="toolbar">
+      <div class="tools">
+        <select id="jobFilter">
+          <option value="">全部职业</option>
+          <option value="0">战士 (0)</option>
+          <option value="1">法师 (1)</option>
+          <option value="2">道士 (2)</option>
+          <option value="3">通用 (3)</option>
+        </select>
+        <input id="search" type="search" placeholder="搜索技能名或编号">
+      </div>
+      <div class="tools">
+        <span id="countInfo" class="muted"></span>
+        <button type="button" id="addBtn">+ 新增技能</button>
+      </div>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>编号</th>
+            <th>名称</th>
+            <th>职业</th>
+            <th>学习等级</th>
+            <th>威力 Power</th>
+            <th>最大威力</th>
+            <th>基础威力</th>
+            <th>基础最大威力</th>
+            <th>蓝耗 Spell</th>
+            <th>基础蓝耗</th>
+            <th>冷却(ms)</th>
+            <th>最高等级</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  let version = '', magics = [], dirty = false;
+
+  function setStatus(msg, err = false) {
+    const el = byId('status');
+    el.textContent = msg;
+    el.classList.toggle('error', err);
+  }
+
+  function markDirty() { dirty = true; byId('saveBtn').disabled = false; }
+
+  function render() {
+    const q = byId('search').value.trim().toLowerCase();
+    const jf = byId('jobFilter').value;
+    const tbody = byId('rows');
+    tbody.replaceChildren();
+    let shown = 0;
+    magics.forEach((m, idx) => {
+      if (jf !== '' && String(m.job) !== jf) return;
+      if (q && !(m.magName || '').toLowerCase().includes(q) && !String(m.magId).includes(q)) return;
+      shown++;
+      const tr = tbody.insertRow();
+      const numCell = (key, min = 0) => {
+        const inp = document.createElement('input');
+        inp.type = 'number'; inp.min = String(min); inp.value = m[key] ?? 0;
+        inp.addEventListener('input', () => { m[key] = Number(inp.value) || 0; markDirty(); });
+        tr.insertCell().appendChild(inp);
+      };
+      numCell('magId', 1);
+      const nameInp = document.createElement('input');
+      nameInp.type = 'text'; nameInp.value = m.magName || '';
+      nameInp.addEventListener('input', () => { m.magName = nameInp.value; markDirty(); });
+      tr.insertCell().appendChild(nameInp);
+
+      const jobSel = document.createElement('select');
+      for (const [v, l] of [['0','战士'],['1','法师'],['2','道士'],['3','通用']]) jobSel.add(new Option(l, v));
+      jobSel.value = String(m.job ?? 0);
+      jobSel.addEventListener('change', () => { m.job = Number(jobSel.value); markDirty(); });
+      tr.insertCell().appendChild(jobSel);
+
+      numCell('needL1'); numCell('power'); numCell('maxPower');
+      numCell('defPower'); numCell('defMaxPower');
+      numCell('spell'); numCell('defSpell'); numCell('delay'); numCell('maxTrainLv');
+
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'danger'; del.textContent = '删';
+      del.addEventListener('click', () => { magics.splice(idx, 1); markDirty(); render(); });
+      tr.insertCell().appendChild(del);
+    });
+    byId('countInfo').textContent = `显示 ${shown} / 共 ${magics.length} 个技能`;
+  }
+
+  async function loadAll() {
+    try {
+      const resp = await fetch('/api/magics');
+      if (!resp.ok) throw new Error(await resp.text());
+      const data = await resp.json();
+      version = data.version || '';
+      magics = data.magic || [];
+      dirty = false;
+      byId('saveBtn').disabled = true;
+      render();
+      setStatus(`已加载 ${magics.length} 条技能定义。`);
+    } catch (e) {
+      setStatus('加载技能表失败：' + e.message, true);
+    }
+  }
+
+  byId('addBtn').addEventListener('click', () => {
+    const nextId = magics.reduce((a, m) => Math.max(a, m.magId || 0), 0) + 1;
+    magics.unshift({ magId: nextId, magName: '新技能', job: 0, needL1: 7, power: 10, maxPower: 20, defPower: 5, defMaxPower: 10, spell: 10, defSpell: 5, delay: 1000, maxTrainLv: 3 });
+    markDirty();
+    render();
+  });
+
+  byId('saveBtn').addEventListener('click', async () => {
+    try {
+      const resp = await fetch('/api/magics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version, magic: magics })
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      const res = await resp.json();
+      version = res.version;
+      magics = res.magic || magics;
+      dirty = false;
+      byId('saveBtn').disabled = true;
+      render();
+      setStatus(res.applied ? '技能表已保存并热重载生效！' : '技能表已保存（游戏服务端未启动）。');
+    } catch (e) {
+      setStatus('保存技能表失败：' + e.message, true);
+    }
+  });
+
+  byId('search').addEventListener('input', render);
+  byId('jobFilter').addEventListener('change', render);
+  byId('reloadBtn').addEventListener('click', () => { if (!dirty || confirm('丢弃未保存修改并重新加载？')) loadAll(); });
+  loadAll();
+</script>
+</html>

@@ -1,55 +1,71 @@
 <!doctype html>
-<!-- 本页面用于在线角色的管理操作。 -->
+<!-- 本页面用于在线角色管理、全服公告、封禁管理、沙巴克攻城战控制及全量热重载。 -->
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>游戏管理面板</title>
 <style>
-  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; }
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; --danger: #ffac9e; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
-  main { max-width: 1220px; margin: auto; padding: 32px 24px; }
-  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 22px; }
-  nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; }
+  main { max-width: 1360px; margin: auto; padding: 28px 22px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px; }
+  nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; }
   nav a[aria-current] { background: #2b3829; border-color: #53634c; }
-  h1, h2, p { margin: 0; }
-  h1 { font-size: 32px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 30px; }
   h2 { font-size: 18px; }
-  .layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(285px, 1fr); gap: 16px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr); gap: 16px; }
+  .ops-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; }
-  .tools { display: flex; flex-wrap: wrap; gap: 8px; }
-  input, select, button { min-height: 36px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 6px 10px; font: inherit; }
-  button { cursor: pointer; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  input, select, button { min-height: 35px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 5px 10px; font: inherit; }
+  input[type=checkbox] { min-height: auto; width: 16px; height: 16px; }
+  button { cursor: pointer; white-space: nowrap; }
   button:hover:not(:disabled) { border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: default; }
-  button.primary { background: var(--accent); color: #182013; font-weight: 700; }
-  .scroll { overflow: auto; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #182013; font-weight: 700; }
+  button.danger { border-color: #6b3b36; color: var(--danger); }
+  .scroll { overflow: auto; max-height: 55vh; }
   table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; }
   th, td { padding: 8px 12px; border-top: 1px solid var(--line); }
   th { color: var(--muted); font-weight: 500; background: #1d272b; }
   tr.selected { background: #283329; }
-  .empty { color: var(--muted); text-align: center; padding: 28px 12px; }
-  form { padding: 0 16px 16px; }
+  .empty { color: var(--muted); text-align: center; padding: 26px 12px; }
+  .pad { padding: 14px 16px; display: grid; gap: 12px; }
   fieldset { display: grid; gap: 12px; min-width: 0; border: none; padding: 0; margin: 0; }
-  label { display: grid; gap: 4px; color: var(--muted); }
+  label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+  label.inline { display: inline-flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
   fieldset input, fieldset select { width: 100%; }
   .coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: #121a1e; font-size: 13px; }
+  .tag button { min-height: 22px; padding: 0 6px; font-size: 12px; }
   [hidden] { display: none !important; }
-  .muted, #status { color: var(--muted); }
-  #status { margin-top: 12px; min-height: 24px; }
-  #status.error { color: #ffac9e; }
-  @media (max-width: 830px) { .layout { grid-template-columns: 1fr; } }
-  @media (max-width: 520px) { main { padding: 18px 12px; } .toolbar { flex-wrap: wrap; } h1 { font-size: 27px; } }
+  .muted, #status { color: var(--muted); font-size: 13px; }
+  #status { margin-top: 12px; min-height: 24px; font-size: 14px; }
+  #status.error { color: var(--danger); }
+  @media (max-width: 900px) { .layout, .ops-grid { grid-template-columns: 1fr; } }
 </style>
 <main>
   <h1>游戏管理面板</h1>
   <nav aria-label="管理功能">
-    <a href="/" aria-current="page">GM 操作</a>
-    <a href="/gameplay">玩法配置</a>
-    <a href="/spawns">怪物刷新配置</a>
+    <a href="/" aria-current="page">GM 运营</a>
+    <a href="/gameplay">玩法倍率</a>
+    <a href="/drops">爆率/小极品</a>
+    <a href="/items">物品装备</a>
+    <a href="/magics">技能数值</a>
+    <a href="/monsters">怪物属性</a>
+    <a href="/spawns">地图刷怪</a>
+    <a href="/npcs">NPC/商店</a>
+    <a href="/maps">地图/传送门</a>
+    <a href="/teleports">传送员</a>
+    <a href="/server">核心参数</a>
+    <a href="/scripts">Lua 脚本</a>
     <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
   </nav>
+
   <div class="layout">
     <section class="panel" aria-labelledby="playersTitle">
       <div class="toolbar">
@@ -66,9 +82,10 @@
         </table>
       </div>
     </section>
+
     <section class="panel" aria-labelledby="actionsTitle">
       <div class="toolbar"><h2 id="actionsTitle">角色操作</h2></div>
-      <form id="actions">
+      <form id="actions" class="pad">
         <fieldset id="actionFields" disabled>
           <p id="target" class="muted">请先选择在线角色</p>
           <label>操作<select id="action">
@@ -76,39 +93,103 @@
             <option value="add-gold">发放金币</option>
             <option value="move">传送到地图</option>
             <option value="heal">恢复生命与魔法 / 复活</option>
+            <option value="set-level">调整角色等级</option>
+            <option value="set-exp">设置当前经验</option>
+            <option value="set-skill">学习 / 设置技能等级</option>
+            <option value="kick">强制踢下线</option>
           </select></label>
-          <label data-actions="give-item">道具全名<input id="item" autocomplete="off"></label>
+          <label data-actions="give-item">道具全名<input id="item" list="itemChoices" autocomplete="off"></label>
           <label data-actions="give-item">件数<input id="count" type="number" min="1" max="100" step="1" value="1"></label>
           <label data-actions="add-gold" hidden>金币数量<input id="gold" type="number" min="1" step="1"></label>
-          <label data-actions="move" hidden>地图编号<input id="map" placeholder="例如 3" autocomplete="off"></label>
+          <label data-actions="move" hidden>地图编号<input id="map" list="mapChoices" placeholder="例如 3" autocomplete="off"></label>
           <div class="coordinates" data-actions="move" hidden>
             <label>坐标 X<input id="x" type="number" min="0" step="1"></label>
             <label>坐标 Y<input id="y" type="number" min="0" step="1"></label>
           </div>
+          <label data-actions="set-level" hidden>目标等级（1–65535）<input id="levelVal" type="number" min="1" max="65535" step="1" value="35"></label>
+          <label data-actions="set-exp" hidden>经验数值<input id="expVal" type="number" min="0" step="1" value="0"></label>
+          <label data-actions="set-skill" hidden>技能名称或编号<input id="skillName" list="magicChoices" placeholder="例如 烈火剑法"></label>
+          <label data-actions="set-skill" hidden>技能等级（0–3）<input id="skillLevel" type="number" min="0" max="3" step="1" value="3"></label>
           <button class="primary" type="submit">执行操作</button>
         </fieldset>
       </form>
     </section>
   </div>
+
+  <div class="ops-grid">
+    <section class="panel" aria-label="全服公告与沙巴克">
+      <div class="toolbar"><h2>全服实时公告与沙巴克攻城战</h2></div>
+      <div class="pad">
+        <form id="broadcastForm" style="display:flex; gap:8px;">
+          <input id="broadcastMsg" placeholder="输入全服实时公告内容…" style="flex:1;" required>
+          <button type="submit" class="primary" data-need-conn>发送全服公告</button>
+        </form>
+        <div style="border-top:1px solid var(--line); padding-top:12px; display:grid; gap:10px;">
+          <div id="castleInfo" class="muted">沙巴克状态：等待连接…</div>
+          <div class="tools">
+            <button type="button" class="primary" id="startWarBtn" data-need-conn>开启攻城战</button>
+            <button type="button" class="danger" id="endWarBtn" data-need-conn>结束攻城战</button>
+            <label class="inline" style="margin-left:auto;"><input id="wfToggle" type="checkbox" data-need-conn> 聊天敏感词过滤</label>
+          </div>
+          <div class="tools">
+            <input id="castleOwnerInput" list="guildChoices" placeholder="行会名称（留空清空归属）" style="flex:1;">
+            <button type="button" id="setOwnerBtn" data-need-conn>设为城主行会</button>
+            <input id="castleTaxInput" type="number" min="0" max="100" placeholder="税率%" style="width:84px;">
+            <button type="button" id="setTaxBtn" data-need-conn>改税率</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="封禁管理">
+      <div class="toolbar"><h2>封号 / 封角色 / 封 IP 管理</h2></div>
+      <div class="pad">
+        <form id="banForm" class="tools">
+          <select id="banType">
+            <option value="ban-char">封禁角色名</option>
+            <option value="ban-account">封禁账号</option>
+            <option value="ban-ip">封禁 IP</option>
+          </select>
+          <input id="banTarget" placeholder="输入角色名 / 账号 / IP" style="flex:1; min-width:140px;" required>
+          <label class="inline"><input id="banPerm" type="checkbox" checked> 永久落盘</label>
+          <button type="submit" class="danger" data-need-conn>执行封禁</button>
+        </form>
+        <div>
+          <div class="muted" style="margin-bottom:6px;">当前封禁列表（点击 × 解封）：</div>
+          <div id="denyList" class="tag-list"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
   <section class="panel" aria-labelledby="reloadTitle" style="margin-top: 16px;">
     <div class="toolbar">
-      <h2 id="reloadTitle">配置与 Lua 脚本热重载</h2>
+      <h2 id="reloadTitle">配置与 Lua 脚本一键热重载</h2>
       <div class="tools" id="reloadButtons">
         <button type="button" class="primary" data-reload="all">重载全部</button>
-        <button type="button" data-reload="drops">重载爆率</button>
-        <button type="button" data-reload="monsters">重载怪物</button>
-        <button type="button" data-reload="items">重载物品</button>
-        <button type="button" data-reload="teleports">重载传送</button>
-        <button type="button" data-reload="scripts">重载 Lua 脚本</button>
+        <button type="button" data-reload="drops">爆率/小极品</button>
+        <button type="button" data-reload="items">物品库</button>
+        <button type="button" data-reload="magics">技能库</button>
+        <button type="button" data-reload="monsters">怪物库</button>
+        <button type="button" data-reload="spawns">地图刷怪</button>
+        <button type="button" data-reload="npcs">NPC/商店</button>
+        <button type="button" data-reload="maps">地图/传送门</button>
+        <button type="button" data-reload="teleports">传送员</button>
+        <button type="button" data-reload="server">核心参数</button>
+        <button type="button" data-reload="scripts">Lua 脚本</button>
       </div>
     </div>
   </section>
   <p id="status" role="status" aria-live="polite"></p>
+  <datalist id="itemChoices"></datalist>
+  <datalist id="magicChoices"></datalist>
+  <datalist id="mapChoices"></datalist>
+  <datalist id="guildChoices"></datalist>
 </main>
 <script>
   const byId = id => document.getElementById(id);
   const rows = byId('players'), form = byId('actions'), action = byId('action');
-  let connected = false, players = [], selected = null, busy = false;
+  let connected = false, players = [], selected = null, busy = false, ops = {};
 
   function status(message, error = false) {
     const element = byId('status');
@@ -143,8 +224,60 @@
     byId('target').textContent = target ? target.name + ' · ' + target.level + ' 级' : '请先选择在线角色';
     byId('actionFields').disabled = busy || !connected || !target;
     byId('refresh').disabled = busy;
-    for (const btn of document.querySelectorAll('#reloadButtons button')) {
+    for (const btn of document.querySelectorAll('#reloadButtons button, [data-need-conn]')) {
       btn.disabled = busy || !connected;
+    }
+    renderOps();
+  }
+
+  function renderOps() {
+    const c = ops.castle;
+    if (!connected) {
+      byId('castleInfo').textContent = '沙巴克状态：未连接游戏服务端';
+    } else if (!c) {
+      byId('castleInfo').textContent = '沙巴克状态：未配置城堡';
+    } else {
+      byId('castleInfo').textContent = `${c.name || '沙巴克'} · 城主行会：${c.ownerGuild || '无'} · 攻城战：${c.isAtWar ? '进行中' : '休战'} · 税率 ${c.taxRate}% · 资金 ${c.gold} · 城门 ${c.doorHP}/${c.maxDoorHP}`;
+    }
+    byId('wfToggle').checked = !!ops.wordFilterEnabled;
+
+    const dl = byId('denyList');
+    dl.replaceChildren();
+    const groups = [
+      ['角色', 'unban-char', ops.denyChar || []],
+      ['账号', 'unban-account', ops.denyAccount || []],
+      ['IP', 'unban-ip', ops.denyIP || []]
+    ];
+    let total = 0;
+    for (const [label, unbanAct, list] of groups) {
+      for (const entry of list) {
+        total++;
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.textContent = `[${label}] ${entry.value}${entry.permanent ? '(永久)' : '(临时)'}`;
+        const xBtn = document.createElement('button');
+        xBtn.type = 'button'; xBtn.className = 'danger'; xBtn.textContent = '×';
+        xBtn.disabled = busy || !connected;
+        xBtn.addEventListener('click', () => runAction({ action: unbanAct, target: entry.value }, `已解封 ${entry.value}`));
+        tag.appendChild(xBtn);
+        dl.appendChild(tag);
+      }
+    }
+    if (total === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'muted';
+      empty.textContent = '暂无封禁记录';
+      dl.appendChild(empty);
+    }
+  }
+
+  function fillDatalist(id, arr) {
+    const el = byId(id);
+    el.replaceChildren();
+    for (const v of (arr || [])) {
+      const opt = document.createElement('option');
+      opt.value = v;
+      el.appendChild(opt);
     }
   }
 
@@ -167,12 +300,42 @@
     if (!players.some(player => player.id === selected)) selected = null;
   }
 
+  async function fetchOps() {
+    try {
+      const resp = await fetch('/api/gm/ops');
+      if (!resp.ok) return;
+      ops = await resp.json();
+      fillDatalist('itemChoices', ops.items);
+      fillDatalist('magicChoices', ops.magics);
+      fillDatalist('mapChoices', Object.keys(ops.mapNames || {}));
+      fillDatalist('guildChoices', (ops.guilds || []).map(g => g.name));
+    } catch (_) {}
+  }
+
   async function refresh() {
     busy = true;
     render();
     try {
       await request('/api/gm/players');
+      await fetchOps();
       status(connected ? '在线角色 ' + players.length + ' 人' : '未连接游戏服务端。启动游戏服务端后可执行 GM 操作。');
+    } catch (error) {
+      status(error.message, true);
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  async function runAction(body, okMsg) {
+    busy = true;
+    render();
+    try {
+      await request('/api/gm/actions', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+      });
+      await fetchOps();
+      status(okMsg || '操作已完成。');
     } catch (error) {
       status(error.message, true);
     } finally {
@@ -194,21 +357,38 @@
       body.map = byId('map').value.trim();
       body.x = byId('x').valueAsNumber;
       body.y = byId('y').valueAsNumber;
+    } else if (body.action === 'set-level') {
+      body.amount = byId('levelVal').valueAsNumber;
+    } else if (body.action === 'set-exp') {
+      body.amount = byId('expVal').valueAsNumber;
+    } else if (body.action === 'set-skill') {
+      body.item = byId('skillName').value.trim();
+      body.amount = byId('skillLevel').valueAsNumber;
     }
-    busy = true;
-    render();
-    try {
-      await request('/api/gm/actions', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
-      });
-      status('操作已完成。');
-    } catch (error) {
-      status(error.message, true);
-    } finally {
-      busy = false;
-      render();
-    }
+    await runAction(body, '角色操作已完成。');
   });
+
+  byId('broadcastForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = byId('broadcastMsg').value.trim();
+    if (!msg) return;
+    await runAction({ action: 'broadcast', message: msg }, '全服公告已发送。');
+    byId('broadcastMsg').value = '';
+  });
+
+  byId('banForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const target = byId('banTarget').value.trim();
+    if (!target) return;
+    await runAction({ action: byId('banType').value, target, permanent: byId('banPerm').checked }, `已封禁 ${target}`);
+    byId('banTarget').value = '';
+  });
+
+  byId('startWarBtn').addEventListener('click', () => runAction({ action: 'castle-start-war' }, '已强制开启沙巴克攻城战。'));
+  byId('endWarBtn').addEventListener('click', () => runAction({ action: 'castle-end-war' }, '已结束沙巴克攻城战。'));
+  byId('setOwnerBtn').addEventListener('click', () => runAction({ action: 'castle-set-owner', target: byId('castleOwnerInput').value.trim() }, '已更新沙巴克城主行会。'));
+  byId('setTaxBtn').addEventListener('click', () => runAction({ action: 'castle-set-tax', amount: Number(byId('castleTaxInput').value) || 0 }, '已更新沙巴克税率。'));
+  byId('wfToggle').addEventListener('change', () => runAction({ action: 'toggle-wordfilter', amount: byId('wfToggle').checked ? 1 : 0 }, '已切换敏感词过滤开关。'));
 
   for (const btn of document.querySelectorAll('#reloadButtons button')) {
     btn.addEventListener('click', async () => {
@@ -220,9 +400,9 @@
       try {
         const response = await fetch('/api/reload/' + target, {method: 'POST'});
         if (!response.ok) throw new Error((await response.text()).trim());
-        status(label + ' 已生效。');
+        status('热重载 [' + label + '] 已生效。');
       } catch (error) {
-        status(label + ' 失败：' + error.message, true);
+        status('热重载 [' + label + '] 失败：' + error.message, true);
       } finally {
         busy = false;
         render();

@@ -10,12 +10,18 @@ import (
 	"github.com/guozi9999/marfago/internal/storage"
 )
 
-// 验证地面物品名称编码能携带小极品信息且普通物品保持原名。
+// 验证地面物品名称编码能携带小极品信息（含扩展 >+20 属性编码）且普通物品保持原名。
 func TestEncodeGroundItemNameLootBonus(t *testing.T) {
-	bonus := byte(protocol.LootBonusSkillFirst + 1)
+	bonus := uint16(protocol.LootBonusSkillFirst + 1)
 	gi := &GroundItem{Name: "裁决之杖", UserItem: &protocol.UserItem{LootBonus: bonus}}
-	if got, want := protocol.DecodeString(encodeGroundItemName(gi)), "裁决之杖\x00"+string([]byte{bonus}); got != want {
+	if got, want := protocol.DecodeString(encodeGroundItemName(gi)), "裁决之杖\x00"+string([]byte{byte(bonus)}); got != want {
 		t.Fatalf("带小极品名称编码=%q，期望 %q", got, want)
+	}
+	extBonus := protocol.EncodeLootBonusStat(0, 88)
+	giExt := &GroundItem{Name: "屠龙", UserItem: &protocol.UserItem{LootBonus: extBonus}}
+	decoded := protocol.DecodeString(encodeGroundItemName(giExt))
+	if got := protocol.DecodeLootBonusGround([]byte(decoded[len("屠龙\x00"):])); got != extBonus {
+		t.Fatalf("扩展小极品地面编码还原失败：got=%d want=%d", got, extBonus)
 	}
 	if got := protocol.DecodeString(encodeGroundItemName(&GroundItem{Name: "金币"})); got != "金币" {
 		t.Fatalf("普通地面物品名称=%q", got)
@@ -244,5 +250,66 @@ func TestMonsterEquipmentDropRate(t *testing.T) {
 	engine.rollCorpseItems(mon)
 	if len(mon.CorpseItems) != 1 || mon.CorpseItems[0].WIndex != 1 {
 		t.Fatal("原掉率 1/5 的木剑应必定进入尸体")
+	}
+}
+
+// 验证自定义小极品属性范围（突破 +20，最高 +100）与自定义扩展技能池（如冰咆哮、召唤神兽）。
+func TestLootBonusCustomStatRangeAndSkillPool(t *testing.T) {
+	def := ItemDef{Idx: 1, Name: "裁决之杖", StdMode: 5, Need: 10, NeedLevel: 0} // 战士装备
+	db := newTestItemDB(def)
+	db.loadLootSkills(&MagicDB{byID: map[int]*MagicDef{
+		33: {MagID: 33, Job: 1, MagName: "冰咆哮"},
+		30: {MagID: 30, Job: 2, MagName: "召唤神兽"},
+		26: {MagID: 26, Job: 0, MagName: "烈火剑法"},
+	}})
+	tVal, fVal := true, false
+	minS, maxS := 50, 100
+	chance := 1
+	bonusCfg := &LootBonusConfig{
+		Enabled:     &tVal,
+		Chance:      &chance,
+		SkillWeight: 1,
+		StatWeight:  2,
+		MinStat:     &minS,
+		MaxStat:     &maxS,
+		AllowDC:     &tVal,
+		AllowMC:     &fVal,
+		AllowSC:     &fVal,
+		Skills: []LootBonusSkillEntry{
+			{ID: 33, Name: "冰咆哮", Weight: 5, Enabled: &tVal},
+			{ID: 30, Name: "召唤神兽", Weight: 5, Enabled: &tVal},
+			{ID: 26, Name: "烈火剑法", Weight: 5, Enabled: &tVal}, // 同职业战士武器应自动排除
+		},
+	}
+	cfg := &ServerConfig{}
+	var nextID int32 = 1
+	seenStatHigh := false
+	seenIce := false
+	seenPet := false
+	for range 400 {
+		_, item := createDropItemWithBonus(db, def.Name, &nextID, cfg, bonusCfg, true)
+		dc, mc, sc := protocol.LootBonusStats(item.LootBonus)
+		magID, _, _ := protocol.LootBonusSkill(item.LootBonus)
+		if magID != 0 {
+			if magID == 26 {
+				t.Fatal("战士武器不应抽到战士自身技能烈火剑法")
+			}
+			if magID == 33 {
+				seenIce = true
+			}
+			if magID == 30 {
+				seenPet = true
+			}
+		} else {
+			if mc != 0 || sc != 0 || dc < 50 || dc > 100 {
+				t.Fatalf("属性小极品超出限定范围(仅攻击 50..100)：dc=%d mc=%d sc=%d", dc, mc, sc)
+			}
+			if dc > 20 {
+				seenStatHigh = true
+			}
+		}
+	}
+	if !seenStatHigh || !seenIce || !seenPet {
+		t.Fatalf("未抽到预期扩展结果：highStat=%v ice=%v pet=%v", seenStatHigh, seenIce, seenPet)
 	}
 }

@@ -1131,14 +1131,15 @@ func (s *NpcScript) execOneAction(act string, p *PlayObject, npc *NpcObject, ser
 		}
 		if auto && !useLanding {
 			var found bool
-			x, y, found = findWalkableNear(env, env.Width/2, env.Height/2, max(env.Width, env.Height)/2)
+			x, y, found = findTeleportLanding(env, p.MapMgr, env.Width/2, env.Height/2, true)
 			if !found {
 				p.sysMsg(server, fmt.Sprintf("传送失败：地图 %s 没有可通行的落点。", mapName))
 				return false
 			}
-		} else if (cost > 0 || useLanding) && x >= 0 && x < env.Width && y >= 0 && y < env.Height {
-			// 定点传送遇到占位时在附近寻找可通行格。
-			nearX, nearY, found := findWalkableNear(env, x, y, 5)
+		} else if (cost > 0 || useLanding || len(parts) == 5) && x >= 0 && x < env.Width && y >= 0 && y < env.Height {
+			// 定点传送遇到占位或满怪小图（如赤月魔穴）时，先在附近找空位，
+			// 再扩大全图找空位，最后回退到仅校验地形的落点（对齐 Delphi SpaceMove）。
+			nearX, nearY, found := findTeleportLanding(env, p.MapMgr, x, y, false)
 			if !found {
 				p.sysMsg(server, fmt.Sprintf("传送失败：地图 %s 的落点 (%d, %d) 附近无法通行。", mapName, x, y))
 				return false

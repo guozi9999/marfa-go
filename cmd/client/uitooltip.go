@@ -34,7 +34,7 @@ var (
 )
 
 // lootBonusNameColor 返回小极品装备的名称颜色；0 点属性不视为小极品。
-func lootBonusNameColor(bonus byte) ([4]float32, bool) {
+func lootBonusNameColor(bonus uint16) ([4]float32, bool) {
 	if _, _, skill := protocol.LootBonusSkill(bonus); skill != "" {
 		return lootBonusSkillColor, true
 	}

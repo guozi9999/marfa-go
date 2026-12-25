@@ -35,7 +35,7 @@ type GroundItemInfo struct {
 	X, Y       int
 	Looks      int
 	Name       string
-	LootBonus  byte // 怪物掉落的小极品属性/技能编码
+	LootBonus  uint16 // 怪物掉落的小极品属性/技能编码
 	// FlashTime 记录落地时刻，驱动每物品独立的闪光相位
 	// （Delphi DropItem.FlashTime，PlayScn.pas:1352-1357）。
 	FlashTime int64
@@ -97,6 +97,8 @@ type PlayScene struct {
 
 	texCache       map[int]mapTexture
 	smTexCache     map[int]mapTexture
+	tilesCaches    map[int]map[int]mapTexture
+	smTilesCaches  map[int]map[int]mapTexture
 	objectsLoaders map[int]*wil.File
 	objectsCaches  map[int]map[int]mapTexture
 
@@ -348,12 +350,16 @@ func (s *PlayScene) AddSysMsg(text string) {
 }
 
 func NewPlayScene(gl *engine.GLState, resources *engine.ResourceManager, mapDir string) *PlayScene {
+	texCache := make(map[int]mapTexture)
+	smTexCache := make(map[int]mapTexture)
 	s := &PlayScene{
 		gl:             gl,
 		resources:      resources,
 		mapDir:         mapDir,
-		texCache:       make(map[int]mapTexture),
-		smTexCache:     make(map[int]mapTexture),
+		texCache:       texCache,
+		smTexCache:     smTexCache,
+		tilesCaches:    map[int]map[int]mapTexture{0: texCache},
+		smTilesCaches:  map[int]map[int]mapTexture{0: smTexCache},
 		objectsLoaders: make(map[int]*wil.File),
 		objectsCaches:  make(map[int]map[int]mapTexture),
 		State:          NewGameState(),
@@ -623,10 +629,10 @@ func (s *PlayScene) toggleMinimap() {
 
 func (s *PlayScene) AddGroundItem(id int32, x, y, looks int, name string) {
 	// 服务端在名称后以 NUL 分隔附加小极品编码，用于名称着色。
-	var lootBonus byte
+	var lootBonus uint16
 	if i := strings.IndexByte(name, 0); i >= 0 {
 		if i+1 < len(name) {
-			lootBonus = name[i+1]
+			lootBonus = protocol.DecodeLootBonusGround([]byte(name[i+1:]))
 		}
 		name = name[:i]
 	}
@@ -706,7 +712,7 @@ func (s *PlayScene) loadMap(mapName string, loaded *mapformat.MapData) error {
 	// 且前景层像素上传后即 ReleasePixels 成壳（wil.go 壳不可再解码），
 	// 清空缓存会导致二次 LoadMap（重入/传送）后前景层无法重建。
 
-	log.Logf(log.LevelInfo, "PlayScene", "map loaded: %s (%dx%d)", mapName, m.Width, m.Height)
+	log.Logf(log.LevelInfo, "PlayScene", "map loaded: %s (%dx%d, cellSize=%d)", mapName, m.Width, m.Height, m.CellSize)
 	return nil
 }
 
@@ -1217,7 +1223,8 @@ func (s *PlayScene) renderWorld(proj [16]float32, actors []*Actor) {
 			if info.BackLib < 0 || info.BackImage < 0 {
 				continue
 			}
-			tex := s.getTex(s.texCache, s.resources.Tiles, info.BackImage)
+			loader, cache := s.getTilesLoader(int(info.BackArea))
+			tex := s.getTex(cache, loader, info.BackImage)
 			if tex.id == 0 {
 				continue
 			}
@@ -1236,7 +1243,8 @@ func (s *PlayScene) renderWorld(proj [16]float32, actors []*Actor) {
 			if info.MiddleLib < 0 || info.MiddleImage < 0 {
 				continue
 			}
-			tex := s.getTex(s.smTexCache, s.resources.SmTiles, info.MiddleImage)
+			loader, cache := s.getSmTilesLoader(int(info.MiddleArea))
+			tex := s.getTex(cache, loader, info.MiddleImage)
 			if tex.id == 0 {
 				continue
 			}
@@ -1394,7 +1402,7 @@ func (s *PlayScene) drawGroundItemIcon(gi *GroundItemInfo, proj [16]float32) {
 
 // groundItemNameColor 为小极品装备着品质色；普通掉落用柔和白字，
 // 标绿 GeeM2 特殊物品和角色标记的优先拾取物品。
-func (s *PlayScene) groundItemNameColor(name string, lootBonus byte) [4]float32 {
+func (s *PlayScene) groundItemNameColor(name string, lootBonus uint16) [4]float32 {
 	if color, ok := lootBonusNameColor(lootBonus); ok {
 		return color
 	}
@@ -1709,25 +1717,57 @@ func largeFrontPosition(wx, wy float32, tex mapTexture, blend bool) (float32, fl
 	return wx, wy + engine.TileHeight - float32(tex.height)
 }
 
+func (s *PlayScene) getTilesLoader(area int) (*wil.File, map[int]mapTexture) {
+	if s.tilesCaches == nil {
+		s.tilesCaches = make(map[int]map[int]mapTexture)
+	}
+	cache := s.tilesCaches[area]
+	if cache == nil {
+		if area == 0 && s.texCache != nil {
+			cache = s.texCache
+		} else {
+			cache = make(map[int]mapTexture)
+		}
+		s.tilesCaches[area] = cache
+	}
+	return s.resources.GetTilesFile(area), cache
+}
+
+func (s *PlayScene) getSmTilesLoader(area int) (*wil.File, map[int]mapTexture) {
+	if s.smTilesCaches == nil {
+		s.smTilesCaches = make(map[int]map[int]mapTexture)
+	}
+	cache := s.smTilesCaches[area]
+	if cache == nil {
+		if area == 0 && s.smTexCache != nil {
+			cache = s.smTexCache
+		} else {
+			cache = make(map[int]mapTexture)
+		}
+		s.smTilesCaches[area] = cache
+	}
+	return s.resources.GetSmTilesFile(area), cache
+}
+
 func (s *PlayScene) getObjectsLoader(area int) *wil.File {
 	// 懒初始化该 area 的纹理缓存（调用方直接以 s.objectsCaches[area]
 	// 作 getTex 参数，nil map 会 panic）。
+	if s.objectsCaches == nil {
+		s.objectsCaches = make(map[int]map[int]mapTexture)
+	}
 	if s.objectsCaches[area] == nil {
 		s.objectsCaches[area] = make(map[int]mapTexture)
+	}
+	if s.objectsLoaders == nil {
+		s.objectsLoaders = make(map[int]*wil.File)
 	}
 	if f, ok := s.objectsLoaders[area]; ok {
 		return f
 	}
-	if area >= 0 && area < len(s.resources.Objects) {
-		return s.resources.Objects[area]
-	}
-	filename := fmt.Sprintf("Objects%d.wil", area+1)
-	wilPath := filepath.Join(s.resources.DataDir(), filename)
-	f, err := wil.Load(wilPath)
-	if err != nil {
-		s.objectsLoaders[area] = nil
+	if s.resources == nil {
 		return nil
 	}
+	f := s.resources.GetObjectsFile(area)
 	s.objectsLoaders[area] = f
 	return f
 }
@@ -2354,7 +2394,7 @@ func (s *PlayScene) OnMouseMove(x, y float64) {
 	// s.Pixels[dx,dy]<>0；ClMain.pas:2098-2107），同格多物品名以 '\' 聚合。
 	hoverItem := ""
 	s.focusItemID = 0
-	var hoverLoot byte
+	var hoverLoot uint16
 	var hoverNames []string
 	for _, gi := range s.sortedGroundItems() {
 		if gi.X != tx || gi.Y != ty || !s.groundItemVisible(gi) {

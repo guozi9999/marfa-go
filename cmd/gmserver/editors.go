@@ -98,12 +98,13 @@ func (s *app) handleGetSpawns(w http.ResponseWriter, r *http.Request) {
 		gmconfig.SpawnTable
 		Version        string            `json:"version"`
 		MapNames       map[string]string `json:"mapNames"`
+		Monsters       []string          `json:"monsters"`
 		Rate           int               `json:"rate"`
 		Multiplier     int               `json:"multiplier"`
 		DefaultMinutes int               `json:"defaultMinutes"`
 		MaxCount       int               `json:"maxCount"`
 		MaxInterval    int64             `json:"maxInterval"`
-	}{table, fmt.Sprintf("%x", sha256.Sum256(data)), s.loadMapNames(), s.monGenRate, rates.SpawnMultiplier,
+	}{table, fmt.Sprintf("%x", sha256.Sum256(data)), s.loadMapNames(), s.loadKnownMonsterNames(), s.monGenRate, rates.SpawnMultiplier,
 		gmconfig.DefaultSpawnMinutes, gmconfig.MaxSpawnCount, gmconfig.MaxSpawnMinutes})
 }
 
@@ -116,12 +117,29 @@ func (s *app) handleSaveSpawns(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Version string               `json:"version"`
 		Edits   []gmconfig.SpawnEdit `json:"edits"`
+		Adds    []gmconfig.Spawn     `json:"adds"`
+		Deletes []int                `json:"deletes"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF || len(request.Edits) == 0 {
+	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF ||
+		(len(request.Edits) == 0 && len(request.Adds) == 0 && len(request.Deletes) == 0) {
 		http.Error(w, "保存请求格式错误", http.StatusBadRequest)
 		return
+	}
+	for i := range request.Adds {
+		request.Adds[i].MapName = strings.TrimSpace(request.Adds[i].MapName)
+		request.Adds[i].Name = strings.TrimSpace(request.Adds[i].Name)
+	}
+	for i := range request.Edits {
+		if request.Edits[i].MapName != nil {
+			v := strings.TrimSpace(*request.Edits[i].MapName)
+			request.Edits[i].MapName = &v
+		}
+		if request.Edits[i].Name != nil {
+			v := strings.TrimSpace(*request.Edits[i].Name)
+			request.Edits[i].Name = &v
+		}
 	}
 	spawnSaveMu.Lock()
 	defer spawnSaveMu.Unlock()
@@ -135,7 +153,7 @@ func (s *app) handleSaveSpawns(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "文件已被修改。请重新加载后再保存。", http.StatusConflict)
 		return
 	}
-	updated, err := gmconfig.EditSpawnTable(data, request.Edits)
+	updated, err := gmconfig.ApplySpawnChanges(data, request.Edits, request.Adds, request.Deletes)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -154,13 +172,16 @@ func (s *app) handleSaveSpawns(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Config-Applied", "true")
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"version": fmt.Sprintf("%x", sha256.Sum256(updated))})
+	json.NewEncoder(w).Encode(struct {
+		Version string           `json:"version"`
+		Spawns  []gmconfig.Spawn `json:"spawns"`
+	}{fmt.Sprintf("%x", sha256.Sum256(updated)), table.Spawns})
 }
 
 func (s *app) handleReloadConfig(w http.ResponseWriter, r *http.Request) {
 	target := strings.TrimSpace(r.PathValue("target"))
 	switch target {
-	case "all", "drops", "monsters", "items", "teleports", "scripts", "gameplay", "spawns":
+	case "all", "drops", "monsters", "items", "magics", "npcs", "maps", "server", "teleports", "scripts", "gameplay", "spawns":
 	default:
 		http.Error(w, "不支持的重载项", http.StatusBadRequest)
 		return

@@ -320,9 +320,12 @@ func (rm *ResourceManager) GetImage(f *wil.File, index int) *image.RGBA {
 	return img.RGBA
 }
 
-// GetExtraWil 按文件名懒加载一个辅助 WIL（如 "St1.wil"，用于装备
-// Looks >= 10000 的情况；ClMain.pas:6179-6210）。文件不存在时返回 nil。
+// GetExtraWil 按文件名懒加载一个辅助 WIL/WZL（如 "St1.wil"、"Tiles8.wil"、"Objects30.wil"）。
+// 文件不存在时返回 nil（并缓存失败结果避免重复 I/O）。
 func (rm *ResourceManager) GetExtraWil(name string) *wil.File {
+	if rm == nil {
+		return nil
+	}
 	rm.extraMu.Lock()
 	defer rm.extraMu.Unlock()
 	if rm.extras == nil {
@@ -338,6 +341,39 @@ func (rm *ResourceManager) GetExtraWil(name string) *wil.File {
 	}
 	rm.extras[name] = f
 	return f
+}
+
+// GetTilesFile 返回背景层 area 对应的地砖图库（0 → Tiles.wil/wzl，N → Tiles{N+1}.wil/wzl）。
+func (rm *ResourceManager) GetTilesFile(area int) *wil.File {
+	if rm == nil || area < 0 {
+		return nil
+	}
+	if area == 0 {
+		return rm.Tiles
+	}
+	return rm.GetExtraWil(fmt.Sprintf("Tiles%d.wil", area+1))
+}
+
+// GetSmTilesFile 返回中间层 area 对应的小地砖图库（0 → SmTiles.wil/wzl，N → SmTiles{N+1}.wil/wzl）。
+func (rm *ResourceManager) GetSmTilesFile(area int) *wil.File {
+	if rm == nil || area < 0 {
+		return nil
+	}
+	if area == 0 {
+		return rm.SmTiles
+	}
+	return rm.GetExtraWil(fmt.Sprintf("SmTiles%d.wil", area+1))
+}
+
+// GetObjectsFile 返回前景层 area 对应的物件图库（0 → Objects.wil/wzl，N → Objects{N+1}.wil/wzl）。
+func (rm *ResourceManager) GetObjectsFile(area int) *wil.File {
+	if rm == nil || area < 0 {
+		return nil
+	}
+	if area < len(rm.Objects) {
+		return rm.Objects[area]
+	}
+	return rm.GetExtraWil(fmt.Sprintf("Objects%d.wil", area+1))
 }
 
 // ClearCache 清空纹理缓存。

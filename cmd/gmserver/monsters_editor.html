@@ -1,0 +1,311 @@
+<!doctype html>
+<!-- 本页面用于在线搜索、编辑、复制和新增怪物属性、AI 覆盖、Lua 脚本绑定与全服公告。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>怪物配置 · 游戏管理面板</title>
+<style>
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; --danger: #ffac9e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  main { max-width: 1360px; margin: auto; padding: 28px 22px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 30px; }
+  h2 { font-size: 18px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px; }
+  nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; }
+  nav a[aria-current] { background: #2b3829; border-color: #53634c; }
+  .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  input, select, button { min-height: 34px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 5px 9px; font: inherit; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #182013; font-weight: 700; }
+  button.danger { border-color: #6b3b36; color: var(--danger); }
+  .list { max-height: 70vh; overflow: auto; }
+  .list-item { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .list-item:hover { background: #1e282d; }
+  .list-item.active { background: #283329; color: var(--accent); }
+  .list-item small { color: var(--muted); font-size: 12px; }
+  .form-body { padding: 16px; display: grid; gap: 16px; }
+  fieldset { margin: 0; padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: 10px; background: #151d20; }
+  legend { padding: 0 6px; color: var(--accent); font-size: 14px; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .grid-wide { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+  label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+  label input, label select { width: 100%; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #status { margin-top: 12px; min-height: 24px; color: var(--muted); }
+  #status.error { color: var(--danger); }
+  @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+</style>
+<main>
+  <h1>怪物配置（monster_db.jsonc）</h1>
+  <nav aria-label="管理功能">
+    <a href="/">GM 运营</a>
+    <a href="/gameplay">玩法倍率</a>
+    <a href="/drops">爆率/小极品</a>
+    <a href="/items">物品装备</a>
+    <a href="/magics">技能数值</a>
+    <a href="/monsters" aria-current="page">怪物属性</a>
+    <a href="/spawns">地图刷怪</a>
+    <a href="/npcs">NPC/商店</a>
+    <a href="/maps">地图/传送门</a>
+    <a href="/teleports">传送员</a>
+    <a href="/server">核心参数</a>
+    <a href="/scripts">Lua 脚本</a>
+    <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
+  </nav>
+
+  <div class="layout">
+    <section class="panel" aria-label="怪物列表">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="搜索怪物名 / AI / 脚本" style="flex:1; min-width:140px;">
+        <button type="button" class="primary" id="addMonsterBtn">+ 新建</button>
+      </div>
+      <div class="list" id="monsterList"></div>
+    </section>
+
+    <section class="panel" aria-label="怪物属性编辑器">
+      <div class="toolbar">
+        <h2 id="editorTitle">请选择左侧怪物进行编辑</h2>
+        <div class="tools">
+          <button type="button" id="cloneBtn" disabled>复制为新怪</button>
+          <button type="button" class="danger" id="deleteBtn" disabled>删除</button>
+          <button type="button" class="primary" id="saveBtn" disabled>保存并热重载</button>
+        </div>
+      </div>
+
+      <div class="form-body" id="editorBody" hidden>
+        <fieldset>
+          <legend>基础与战斗数值</legend>
+          <div class="grid">
+            <label>怪物名称<input data-field="name" type="text"></label>
+            <label>等级 (lvl)<input data-field="lvl" type="number" min="0"></label>
+            <label>生命值 (hp)<input data-field="hp" type="number" min="1"></label>
+            <label>经验值 (exp)<input data-field="exp" type="number" min="0"></label>
+            <label>防御 (ac)<input data-field="ac" type="number" min="0"></label>
+            <label>魔御 (mac)<input data-field="mac" type="number" min="0"></label>
+            <label>攻击下限 (dc)<input data-field="dc" type="number" min="0"></label>
+            <label>攻击上限 (dcMax)<input data-field="dcMax" type="number" min="0"></label>
+            <label>魔法 (mc)<input data-field="mc" type="number" min="0"></label>
+            <label>道术 (sc)<input data-field="sc" type="number" min="0"></label>
+            <label>敏捷 (speed)<input data-field="speed" type="number" min="0"></label>
+            <label>准确 (hit)<input data-field="hit" type="number" min="0"></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Boss 扩展配置（免改代码）</legend>
+          <div class="grid-wide">
+            <label>AI 行为覆盖 (ai)<select data-field="ai" id="aiSelect"></select></label>
+            <label>专属 Lua AI 函数 (script)<input data-field="script" type="text" placeholder="例如 boss_flame_ai（在 Lua 脚本中定义）"></label>
+            <label>单怪独立爆率倍率 (dropMultiplier)<input data-field="dropMultiplier" type="number" min="0" placeholder="0 或 1 = 不翻倍"></label>
+            <label>刷新全服公告 (announceSpawn)<input data-field="announceSpawn" type="text" placeholder="留空不播报；填 true 或模板 {name}/{map}/{x}/{y}"></label>
+            <label>击杀全服公告 (announceKill)<input data-field="announceKill" type="text" placeholder="留空不播报；填 true 或模板 {killer}/{name}/{map}"></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>外观、速度与召唤参数</legend>
+          <div class="grid">
+            <label>Race<input data-field="race" type="number" min="0"></label>
+            <label>RaceImg<input data-field="raceImg" type="number" min="0"></label>
+            <label>外观编号 (appr)<input data-field="appr" type="number" min="0"></label>
+            <label>不死属性 (undead)<input data-field="undead" type="number" min="0" max="1"></label>
+            <label>视野 (viewRange)<input data-field="viewRange" type="number" min="0"></label>
+            <label>反隐 (coolEye)<input data-field="coolEye" type="number" min="0"></label>
+            <label>移动间隔 ms (walkSpeed)<input data-field="walkSpeed" type="number" min="0"></label>
+            <label>攻击间隔 ms (attackSpd)<input data-field="attackSpd" type="number" min="0"></label>
+            <label>步长 (walkStep)<input data-field="walkStep" type="number" min="0"></label>
+            <label>步停 ms (walkWait)<input data-field="walkWait" type="number" min="0"></label>
+            <label>召唤物名 (slave)<input data-field="slave" type="text"></label>
+            <label>技能编号 (magId)<input data-field="magId" type="number" min="0"></label>
+          </div>
+        </fieldset>
+      </div>
+    </section>
+  </div>
+
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const numFields = new Set(['lvl','hp','exp','ac','mac','dc','dcMax','mc','sc','speed','hit','race','raceImg','appr','undead','viewRange','coolEye','walkSpeed','attackSpd','walkStep','walkWait','magId','dropMultiplier']);
+  let version = '';
+  let monsters = [];
+  let selectedIdx = -1;
+  let dirty = false;
+  let busy = false;
+
+  function setStatus(msg, err = false) {
+    const el = byId('status');
+    el.textContent = msg;
+    el.classList.toggle('error', err);
+  }
+
+  function renderList() {
+    const q = byId('search').value.trim().toLowerCase();
+    const box = byId('monsterList');
+    box.replaceChildren();
+    let shown = 0;
+    monsters.forEach((m, idx) => {
+      const hay = (m.name + ' ' + (m.ai || '') + ' ' + (m.script || '')).toLowerCase();
+      if (q && !hay.includes(q)) return;
+      shown++;
+      if (shown > 300) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'list-item' + (idx === selectedIdx ? ' active' : '');
+      const left = document.createElement('span');
+      left.textContent = m.name || '(未命名)';
+      const right = document.createElement('small');
+      const tags = ['Lv' + (m.lvl || 0), 'HP ' + (m.hp || 0)];
+      if (m.ai) tags.push(m.ai);
+      if (m.script) tags.push('Lua');
+      if (m.dropMultiplier > 1) tags.push(m.dropMultiplier + 'x爆');
+      right.textContent = tags.join(' · ');
+      btn.append(left, right);
+      btn.addEventListener('click', () => { selectedIdx = idx; renderList(); renderEditor(); });
+      box.appendChild(btn);
+    });
+    if (shown === 0) {
+      const div = document.createElement('div');
+      div.style.padding = '20px'; div.className = 'muted'; div.textContent = '没有匹配的怪物';
+      box.appendChild(div);
+    } else if (shown > 300) {
+      const div = document.createElement('div');
+      div.style.padding = '10px 14px'; div.className = 'muted';
+      div.textContent = '共匹配 ' + shown + ' 只怪物，仅显示前 300 条，请输入关键词缩小范围。';
+      box.appendChild(div);
+    }
+  }
+
+  function renderEditor() {
+    const body = byId('editorBody');
+    const saveBtn = byId('saveBtn');
+    const cloneBtn = byId('cloneBtn');
+    const delBtn = byId('deleteBtn');
+    saveBtn.disabled = busy || !dirty;
+    if (selectedIdx < 0 || selectedIdx >= monsters.length) {
+      body.hidden = true;
+      cloneBtn.disabled = true;
+      delBtn.disabled = true;
+      byId('editorTitle').textContent = '请选择左侧怪物进行编辑';
+      return;
+    }
+    const m = monsters[selectedIdx];
+    body.hidden = false;
+    cloneBtn.disabled = busy;
+    delBtn.disabled = busy;
+    byId('editorTitle').textContent = '编辑怪物：' + m.name + (dirty ? ' *' : '');
+    for (const el of body.querySelectorAll('[data-field]')) {
+      const field = el.dataset.field;
+      el.value = m[field] != null ? m[field] : '';
+    }
+  }
+
+  for (const el of document.querySelectorAll('#editorBody [data-field]')) {
+    const ev = el.tagName === 'SELECT' ? 'change' : 'input';
+    el.addEventListener(ev, () => {
+      if (selectedIdx < 0) return;
+      const field = el.dataset.field;
+      monsters[selectedIdx][field] = numFields.has(field) ? (Number(el.value) || 0) : el.value;
+      dirty = true;
+      byId('saveBtn').disabled = busy || !dirty;
+      if (field === 'name' || field === 'hp' || field === 'lvl' || field === 'ai' || field === 'script' || field === 'dropMultiplier') {
+        renderList();
+        byId('editorTitle').textContent = '编辑怪物：' + monsters[selectedIdx].name + ' *';
+      }
+    });
+  }
+
+  async function loadMonsters() {
+    try {
+      const resp = await fetch('/api/monsters');
+      if (!resp.ok) throw new Error((await resp.text()).trim());
+      const data = await resp.json();
+      version = data.version;
+      monsters = data.monsters || [];
+      const aiSel = byId('aiSelect');
+      aiSel.replaceChildren();
+      for (const opt of (data.aiOptions || [])) {
+        const el = document.createElement('option');
+        el.value = opt.value;
+        el.textContent = opt.label;
+        aiSel.appendChild(el);
+      }
+      dirty = false;
+      renderList();
+      renderEditor();
+      setStatus('已加载 ' + monsters.length + ' 种怪物配置。');
+    } catch (e) {
+      setStatus('加载怪物配置失败：' + e.message, true);
+    }
+  }
+
+  byId('addMonsterBtn').addEventListener('click', () => {
+    const m = { name: '新怪物_' + (monsters.length + 1), race: 81, raceImg: 50, appr: 190, lvl: 30, hp: 1000, exp: 500, dc: 20, dcMax: 35, speed: 12, hit: 10, viewRange: 8, walkSpeed: 1000, attackSpd: 1500, walkStep: 3, walkWait: 1000 };
+    monsters.unshift(m);
+    selectedIdx = 0;
+    dirty = true;
+    renderList();
+    renderEditor();
+  });
+
+  byId('cloneBtn').addEventListener('click', () => {
+    if (selectedIdx < 0) return;
+    const copy = structuredClone(monsters[selectedIdx]);
+    copy.name = copy.name + '_精英';
+    monsters.splice(selectedIdx + 1, 0, copy);
+    selectedIdx++;
+    dirty = true;
+    renderList();
+    renderEditor();
+    setStatus('已复制怪物为「' + copy.name + '」，修改后请点击「保存并热重载」。');
+  });
+
+  byId('deleteBtn').addEventListener('click', () => {
+    if (selectedIdx < 0) return;
+    const name = monsters[selectedIdx].name;
+    if (!confirm('确定从怪物表中删除「' + name + '」吗？（点击「保存并热重载」后生效）')) return;
+    monsters.splice(selectedIdx, 1);
+    selectedIdx = Math.min(selectedIdx, monsters.length - 1);
+    dirty = true;
+    renderList();
+    renderEditor();
+  });
+
+  byId('saveBtn').addEventListener('click', async () => {
+    if (busy || !dirty) return;
+    busy = true;
+    renderEditor();
+    try {
+      const resp = await fetch('/api/monsters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version, monsters })
+      });
+      if (!resp.ok) throw new Error((await resp.text()).trim());
+      const res = await resp.json();
+      version = res.version;
+      dirty = false;
+      if (res.reloadError) {
+        setStatus('已保存到磁盘，但热重载失败：' + res.reloadError, true);
+      } else {
+        setStatus(res.applied ? '怪物表已保存并热生效（新刷出怪物立即应用新配置）！' : '怪物表已保存（游戏服务端未启动，下次启动时读取）。');
+      }
+    } catch (e) {
+      setStatus('保存怪物表失败：' + e.message, true);
+    } finally {
+      busy = false;
+      renderEditor();
+    }
+  });
+
+  byId('search').addEventListener('input', renderList);
+  loadMonsters();
+</script>

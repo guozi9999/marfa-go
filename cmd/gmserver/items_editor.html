@@ -1,0 +1,293 @@
+<!doctype html>
+<!-- 本页面用于在线搜索、编辑、复制、新增和删除物品/装备定义（items/std_items.jsonc）。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>物品与装备配置 · 游戏管理面板</title>
+<style>
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; --danger: #ffac9e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  main { max-width: 1420px; margin: auto; padding: 28px 22px; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 30px; }
+  h2 { font-size: 18px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px; }
+  nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; }
+  nav a[aria-current] { background: #2b3829; border-color: #53634c; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+  label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+  input, select, button { min-height: 34px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 5px 9px; font: inherit; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #182013; font-weight: 700; }
+  button.danger { border-color: #6b3b36; color: var(--danger); }
+  .list { max-height: 66vh; overflow: auto; }
+  .list-item { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 9px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .list-item:hover { background: #1e282d; }
+  .list-item.active { background: #283329; color: var(--accent); }
+  .list-item small { color: var(--muted); font-size: 12px; }
+  .form-grid { padding: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .form-grid input { width: 100%; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #status { margin-top: 12px; min-height: 24px; color: var(--muted); }
+  #status.error { color: var(--danger); }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+</style>
+<main>
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+    <h1>物品与装备配置（std_items.jsonc）</h1>
+    <div class="tools">
+      <button type="button" id="reloadBtn">重新加载</button>
+      <button type="button" class="primary" id="saveAllBtn" disabled>保存全部修改并热重载</button>
+    </div>
+  </div>
+  <nav aria-label="管理功能">
+    <a href="/">GM 运营</a>
+    <a href="/gameplay">玩法倍率</a>
+    <a href="/drops">爆率/小极品</a>
+    <a href="/items" aria-current="page">物品装备</a>
+    <a href="/magics">技能数值</a>
+    <a href="/monsters">怪物属性</a>
+    <a href="/spawns">地图刷怪</a>
+    <a href="/npcs">NPC/商店</a>
+    <a href="/maps">地图/传送门</a>
+    <a href="/teleports">传送员</a>
+    <a href="/server">核心参数</a>
+    <a href="/scripts">Lua 脚本</a>
+    <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
+  </nav>
+
+  <div class="layout">
+    <section class="panel" aria-label="物品列表">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="搜索物品名 / 编号" style="flex:1; min-width:120px;">
+        <select id="modeFilter" style="width:110px;">
+          <option value="">全部分类</option>
+          <option value="weapon">武器 (5/6)</option>
+          <option value="armor">衣服 (10/11)</option>
+          <option value="helm">头盔 (15)</option>
+          <option value="acc">首饰 (19-26)</option>
+          <option value="drug">药品/卷轴 (0-3)</option>
+          <option value="book">技能书 (4)</option>
+        </select>
+        <button type="button" class="primary" id="newBtn">+ 新增</button>
+      </div>
+      <div class="list" id="itemList"></div>
+      <div class="toolbar">
+        <span id="pageInfo" class="muted"></span>
+        <div class="tools">
+          <button type="button" id="prevBtn">上一页</button>
+          <button type="button" id="nextBtn">下一页</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="物品属性编辑">
+      <div class="toolbar">
+        <h2 id="editorTitle">请选择左侧物品，或点击「+ 新增」创建自定义装备</h2>
+        <div class="tools">
+          <button type="button" id="dupBtn" disabled>复制新增</button>
+          <button type="button" class="danger" id="delBtn" disabled>删除</button>
+        </div>
+      </div>
+      <div id="editorForm" class="form-grid" hidden></div>
+    </section>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const FIELDS = [
+    ['idx', '编号 Idx', 'number'], ['name', '名称 Name', 'text'],
+    ['stdMode', '分类 StdMode', 'number'], ['shape', '外观形态 Shape', 'number'],
+    ['looks', '图标 Looks', 'number'], ['weight', '重量 Weight', 'number'],
+    ['duraMax', '最大持久 DuraMax', 'number'], ['price', '基础价格 Price', 'number'],
+    ['dc', '攻击下限 DC', 'number'], ['dcMax', '攻击上限 DCMax', 'number'],
+    ['mc', '魔法下限 MC', 'number'], ['mcMax', '魔法上限 MCMax', 'number'],
+    ['sc', '道术下限 SC', 'number'], ['scMax', '道术上限 SCMax', 'number'],
+    ['ac', '防御下限 AC', 'number'], ['acMax', '防御上限 ACMax', 'number'],
+    ['mac', '魔御下限 MAC', 'number'], ['macMax', '魔御上限 MACMax', 'number'],
+    ['need', '穿戴条件 Need', 'number'], ['needLevel', '需求数值 NeedLevel', 'number'],
+    ['hp', '附加 HP', 'number'], ['mp', '附加 MP', 'number'],
+    ['overLap', '叠加数量 OverLap', 'number'], ['aniCount', '脚本触发 AniCount', 'number'],
+    ['source', 'Source', 'number'], ['light', '发光 Light', 'number']
+  ];
+  let version = '', items = [], filtered = [], page = 0, selectedIdx = -1, dirty = false;
+  const pageSize = 40;
+
+  function setStatus(msg, err = false) {
+    const el = byId('status');
+    el.textContent = msg;
+    el.classList.toggle('error', err);
+  }
+
+  function markDirty() {
+    dirty = true;
+    byId('saveAllBtn').disabled = false;
+  }
+
+  function matchMode(m, filter) {
+    if (!filter) return true;
+    if (filter === 'weapon') return m === 5 || m === 6;
+    if (filter === 'armor') return m === 10 || m === 11;
+    if (filter === 'helm') return m === 15;
+    if (filter === 'acc') return m >= 19 && m <= 26;
+    if (filter === 'drug') return m >= 0 && m <= 3;
+    if (filter === 'book') return m === 4;
+    return true;
+  }
+
+  function applyFilter() {
+    const q = byId('search').value.trim().toLowerCase();
+    const mf = byId('modeFilter').value;
+    filtered = [];
+    items.forEach((it, i) => {
+      if (!matchMode(it.stdMode, mf)) return;
+      if (q && !(it.name || '').toLowerCase().includes(q) && !String(it.idx).includes(q)) return;
+      filtered.push(i);
+    });
+    page = 0;
+    renderList();
+  }
+
+  function renderList() {
+    const list = byId('itemList');
+    list.replaceChildren();
+    const maxPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
+    if (page > maxPage) page = maxPage;
+    const slice = filtered.slice(page * pageSize, (page + 1) * pageSize);
+    for (const idx of slice) {
+      const it = items[idx];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'list-item' + (idx === selectedIdx ? ' active' : '');
+      const left = document.createElement('span');
+      left.textContent = it.name || '(未命名)';
+      const right = document.createElement('small');
+      right.textContent = `#${it.idx} · 模式${it.stdMode}`;
+      btn.append(left, right);
+      btn.addEventListener('click', () => { selectedIdx = idx; renderList(); renderEditor(); });
+      list.appendChild(btn);
+    }
+    byId('pageInfo').textContent = `${filtered.length} 项 · ${page + 1}/${maxPage + 1}`;
+    byId('prevBtn').disabled = page <= 0;
+    byId('nextBtn').disabled = page >= maxPage;
+  }
+
+  function renderEditor() {
+    const form = byId('editorForm');
+    if (selectedIdx < 0 || selectedIdx >= items.length) {
+      form.hidden = true;
+      byId('dupBtn').disabled = true;
+      byId('delBtn').disabled = true;
+      byId('editorTitle').textContent = '请选择左侧物品，或点击「+ 新增」创建自定义装备';
+      return;
+    }
+    const it = items[selectedIdx];
+    byId('editorTitle').textContent = `编辑物品：${it.name} (#${it.idx})`;
+    byId('dupBtn').disabled = false;
+    byId('delBtn').disabled = false;
+    form.hidden = false;
+    form.replaceChildren();
+    for (const [key, label, type] of FIELDS) {
+      const lb = document.createElement('label');
+      lb.textContent = label;
+      const inp = document.createElement('input');
+      inp.type = type;
+      inp.value = it[key] ?? (type === 'number' ? 0 : '');
+      inp.addEventListener('input', () => {
+        it[key] = type === 'number' ? (Number(inp.value) || 0) : inp.value;
+        markDirty();
+        if (key === 'name' || key === 'idx' || key === 'stdMode') renderList();
+      });
+      lb.appendChild(inp);
+      form.appendChild(lb);
+    }
+  }
+
+  async function loadAll() {
+    try {
+      const resp = await fetch('/api/items');
+      if (!resp.ok) throw new Error(await resp.text());
+      const data = await resp.json();
+      version = data.version || '';
+      items = data.items || [];
+      selectedIdx = items.length ? 0 : -1;
+      dirty = false;
+      byId('saveAllBtn').disabled = true;
+      applyFilter();
+      renderEditor();
+      setStatus(`已加载 ${items.length} 件物品定义。`);
+    } catch (e) {
+      setStatus('加载物品表失败：' + e.message, true);
+    }
+  }
+
+  function nextIdx() {
+    return items.reduce((m, it) => Math.max(m, it.idx || 0), 0) + 1;
+  }
+
+  byId('newBtn').addEventListener('click', () => {
+    items.unshift({ idx: nextIdx(), name: '自定义神兵', stdMode: 5, shape: 1, weight: 20, looks: 1, duraMax: 30000, dc: 10, dcMax: 35, need: 0, needLevel: 35, price: 50000 });
+    selectedIdx = 0;
+    markDirty();
+    applyFilter();
+    renderEditor();
+  });
+
+  byId('dupBtn').addEventListener('click', () => {
+    if (selectedIdx < 0) return;
+    const copy = structuredClone(items[selectedIdx]);
+    copy.idx = nextIdx();
+    copy.name = copy.name + '(副本)';
+    items.splice(selectedIdx + 1, 0, copy);
+    selectedIdx++;
+    markDirty();
+    applyFilter();
+    renderEditor();
+  });
+
+  byId('delBtn').addEventListener('click', () => {
+    if (selectedIdx < 0) return;
+    if (!confirm('确定删除物品「' + items[selectedIdx].name + '」吗？')) return;
+    items.splice(selectedIdx, 1);
+    selectedIdx = Math.min(selectedIdx, items.length - 1);
+    markDirty();
+    applyFilter();
+    renderEditor();
+  });
+
+  byId('saveAllBtn').addEventListener('click', async () => {
+    try {
+      const resp = await fetch('/api/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version, items })
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      const res = await resp.json();
+      version = res.version;
+      items = res.items || items;
+      dirty = false;
+      byId('saveAllBtn').disabled = true;
+      applyFilter();
+      renderEditor();
+      setStatus(res.applied ? '物品表已保存并热重载生效！' : '物品表已保存（游戏服务端未启动）。');
+    } catch (e) {
+      setStatus('保存失败：' + e.message, true);
+    }
+  });
+
+  byId('search').addEventListener('input', applyFilter);
+  byId('modeFilter').addEventListener('change', applyFilter);
+  byId('prevBtn').addEventListener('click', () => { page--; renderList(); });
+  byId('nextBtn').addEventListener('click', () => { page++; renderList(); });
+  byId('reloadBtn').addEventListener('click', () => { if (!dirty || confirm('丢弃未保存修改并重新加载？')) loadAll(); });
+  loadAll();
+</script>
+</html>

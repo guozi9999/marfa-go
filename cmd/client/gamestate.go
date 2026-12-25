@@ -36,7 +36,7 @@ type BagItem struct {
 	Dura      uint16
 	DuraMax   uint16
 	MakeIndex int32
-	LootBonus byte
+	LootBonus uint16
 	Def       *ClientItemDef // 关联 GameState.ItemDefs（可能为 nil）
 }
 

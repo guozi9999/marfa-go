@@ -4,6 +4,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -75,8 +77,10 @@ type UserEngine struct {
 	// 所需的配置路径，main.go 启动时赋值。
 	configDir     string
 	itemDBPath    string
+	magicDBPath   string
 	monsterDBPath string
 	dropTablesDir string
+	expTable      map[int]uint32 // 可选升级经验表（exp_table.jsonc，按等级覆盖默认公式）
 
 	// NoticeText 登录公告（Delphi LineNoticeList，M2Share.pas:3426-3450
 	// LoadLineNotice；Go 无滚动公告，以登录公告为最近等价物）。
@@ -87,6 +91,57 @@ type UserEngine struct {
 	// g_dwSpiritMutinyTick，M2Share.pas:1509；@祈祷生效/@停止叛变 写入，
 	// monsterobject.go slaveFollow 消费）。受 mu 保护。
 	SpiritMutinyTick int64
+}
+
+// LoadExpTable 从 exp_table.jsonc 加载可选升级经验表；文件缺失时沿用默认公式。
+func (e *UserEngine) LoadExpTable(configDir string) {
+	if configDir == "" {
+		return
+	}
+	path := filepath.Join(configDir, "exp_table.jsonc")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var raw struct {
+		Levels map[string]int64 `json:"levels"`
+	}
+	if err := parseJSONC(data, &raw); err != nil {
+		log.Logf(log.LevelWarn, "UserEngine", "failed to parse %s: %v", path, err)
+		return
+	}
+	table := make(map[int]uint32, len(raw.Levels))
+	for k, v := range raw.Levels {
+		if v <= 0 {
+			continue
+		}
+		ks := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(k), "Level"), "level")
+		lv, err := strconv.Atoi(ks)
+		if err != nil || lv <= 0 {
+			continue
+		}
+		if v > int64(^uint32(0)) {
+			v = int64(^uint32(0))
+		}
+		table[lv] = uint32(v)
+	}
+	e.mu.Lock()
+	e.expTable = table
+	e.mu.Unlock()
+	log.Logf(log.LevelInfo, "UserEngine", "loaded %d level exp overrides from %s", len(table), path)
+}
+
+func (e *UserEngine) getExpForLevel(level int) (uint32, bool) {
+	if e == nil {
+		return 0, false
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if len(e.expTable) == 0 {
+		return 0, false
+	}
+	v, ok := e.expTable[level]
+	return v, ok && v > 0
 }
 
 // GetNoticeText 登录公告读取（mu 保护）。

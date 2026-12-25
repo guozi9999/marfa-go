@@ -164,9 +164,11 @@ func main() {
 	userEngine.adminListPath = adminListPath
 	userEngine.configDir = *configDir
 	userEngine.itemDBPath = itemDBPath
+	userEngine.magicDBPath = magicDBPath
 	userEngine.monsterDBPath = monsterDBPath
 	userEngine.dropTablesDir = dropTablesDir
 	userEngine.NoticeText = loadNoticeText(*configDir)
+	userEngine.LoadExpTable(*configDir)
 	luaEngine, err := NewLuaEngine(scriptsDir, userEngine)
 	if err != nil {
 		log.Logf(log.LevelWarn, "Server", "failed to load lua scripts: %v", err)
@@ -1547,7 +1549,7 @@ type savedUserItem struct {
 	Dura      uint16   `json:"dura"`
 	DuraMax   uint16   `json:"duraMax"`
 	BtValue   [14]byte `json:"btValue,omitempty"`   // 武器升级附加属性
-	LootBonus byte     `json:"lootBonus,omitempty"` // 怪物掉落的小极品属性
+	LootBonus uint16   `json:"lootBonus,omitempty"` // 怪物掉落的小极品属性
 }
 
 func savePlayerItems(db *storage.Database, player *PlayObject) {
