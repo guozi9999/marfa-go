@@ -206,6 +206,9 @@ func convertStdItems(db *sql.DB, outputDir string) error {
 		}
 		item.Expands = expands[:]
 		item.Elements = elements[:]
+		if isHeroStdItem(item) {
+			continue
+		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -447,6 +450,9 @@ func convertMagic(db *sql.DB, outputDir string) error {
 		)
 		if err != nil {
 			return err
+		}
+		if isHeroMagic(m) {
+			continue
 		}
 		magics = append(magics, m)
 	}

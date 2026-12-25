@@ -1,4 +1,4 @@
-// 本文件提供 GM 服务路由、页面与游戏服控制接口代理。
+// 本文件提供基于 Gin 的 GM 服务路由、SPA 页面托管与游戏服控制接口代理。
 package main
 
 import (
@@ -12,48 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/guozi9999/marfago/internal/gmconfig"
 	"github.com/guozi9999/marfago/internal/storage"
 )
 
 //go:embed login.html
 var loginHTML string
-
-//go:embed admin_panel.html
-var adminPanelHTML []byte
-
-//go:embed gameplay_editor.html
-var gameplayEditorHTML []byte
-
-//go:embed spawn_editor.html
-var spawnEditorHTML []byte
-
-//go:embed drops_editor.html
-var dropsEditorHTML []byte
-
-//go:embed monsters_editor.html
-var monstersEditorHTML []byte
-
-//go:embed teleports_editor.html
-var teleportsEditorHTML []byte
-
-//go:embed scripts_editor.html
-var scriptsEditorHTML []byte
-
-//go:embed npcs_editor.html
-var npcsEditorHTML []byte
-
-//go:embed items_editor.html
-var itemsEditorHTML []byte
-
-//go:embed magics_editor.html
-var magicsEditorHTML []byte
-
-//go:embed maps_editor.html
-var mapsEditorHTML []byte
-
-//go:embed server_editor.html
-var serverEditorHTML []byte
 
 var loginTemplate = template.Must(template.New("login").Parse(loginHTML))
 
@@ -80,65 +45,92 @@ func newApp(configDir string, cfg *gmConfig, db *storage.Database, controlBase, 
 }
 
 func (s *app) handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /login", s.handleLoginPage)
-	mux.HandleFunc("POST /login", s.handleLogin)
-	mux.HandleFunc("POST /logout", s.handleLogout)
-	mux.HandleFunc("GET /{$}", s.handlePage(adminPanelHTML))
-	mux.HandleFunc("GET /gameplay", s.handlePage(gameplayEditorHTML))
-	mux.HandleFunc("GET /spawns", s.handlePage(spawnEditorHTML))
-	mux.HandleFunc("GET /drops", s.handlePage(dropsEditorHTML))
-	mux.HandleFunc("GET /items", s.handlePage(itemsEditorHTML))
-	mux.HandleFunc("GET /magics", s.handlePage(magicsEditorHTML))
-	mux.HandleFunc("GET /monsters", s.handlePage(monstersEditorHTML))
-	mux.HandleFunc("GET /npcs", s.handlePage(npcsEditorHTML))
-	mux.HandleFunc("GET /maps", s.handlePage(mapsEditorHTML))
-	mux.HandleFunc("GET /teleports", s.handlePage(teleportsEditorHTML))
-	mux.HandleFunc("GET /server", s.handlePage(serverEditorHTML))
-	mux.HandleFunc("GET /scripts", s.handlePage(scriptsEditorHTML))
-	mux.HandleFunc("GET /api/gm/players", s.handleGMPlayers)
-	mux.HandleFunc("GET /api/gm/ops", s.handleGMOps)
-	mux.HandleFunc("POST /api/gm/actions", s.handleGMActions)
-	mux.HandleFunc("GET /api/gameplay", s.handleGetGameplay)
-	mux.HandleFunc("GET /api/gameplay/defaults", s.handleGameplayDefaults)
-	mux.HandleFunc("POST /api/gameplay", s.handleSaveGameplay)
-	mux.HandleFunc("GET /api/spawns", s.handleGetSpawns)
-	mux.HandleFunc("POST /api/spawns", s.handleSaveSpawns)
-	mux.HandleFunc("GET /api/drops", s.handleListDrops)
-	mux.HandleFunc("GET /api/drops/{file}", s.handleGetDropFile)
-	mux.HandleFunc("POST /api/drops", s.handleSaveDropFile)
-	mux.HandleFunc("DELETE /api/drops/{file}", s.handleDeleteDropFile)
-	mux.HandleFunc("POST /api/loot-bonus", s.handleSaveLootBonus)
-	mux.HandleFunc("GET /api/items", s.handleGetItems)
-	mux.HandleFunc("POST /api/items", s.handleSaveItems)
-	mux.HandleFunc("GET /api/magics", s.handleGetMagics)
-	mux.HandleFunc("POST /api/magics", s.handleSaveMagics)
-	mux.HandleFunc("GET /api/monsters", s.handleGetMonsters)
-	mux.HandleFunc("POST /api/monsters", s.handleSaveMonsters)
-	mux.HandleFunc("GET /api/npcs", s.handleGetNpcs)
-	mux.HandleFunc("POST /api/npcs", s.handleSaveNpcs)
-	mux.HandleFunc("GET /api/npcs/script", s.handleGetNpcScript)
-	mux.HandleFunc("POST /api/npcs/script", s.handleSaveNpcScript)
-	mux.HandleFunc("GET /api/maps", s.handleGetMaps)
-	mux.HandleFunc("POST /api/maps", s.handleSaveMaps)
-	mux.HandleFunc("GET /api/server-config", s.handleGetServerConfig)
-	mux.HandleFunc("POST /api/server-config", s.handleSaveServerConfig)
-	mux.HandleFunc("GET /api/teleports", s.handleGetTeleports)
-	mux.HandleFunc("POST /api/teleports", s.handleSaveTeleports)
-	mux.HandleFunc("DELETE /api/teleports", s.handleResetTeleports)
-	mux.HandleFunc("GET /api/scripts", s.handleListScripts)
-	mux.HandleFunc("GET /api/scripts/{name}", s.handleGetScript)
-	mux.HandleFunc("POST /api/scripts/{name}", s.handleSaveScript)
-	mux.HandleFunc("DELETE /api/scripts/{name}", s.handleDeleteScript)
-	mux.HandleFunc("POST /api/reload/{target}", s.handleReloadConfig)
-	return sameOrigin(s.authMiddleware(mux))
-}
-
-func (s *app) handlePage(page []byte) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(page)
+	if gin.Mode() == gin.DebugMode {
+		gin.SetMode(gin.ReleaseMode)
 	}
+	r := gin.New()
+	r.Use(gin.Recovery(), sameOrigin())
+	// 保留编码后的路径分隔符，确保安全校验能准确拦截 ..%2F 等穿越请求。
+	r.UseRawPath = true
+	r.UnescapePathValues = true
+	r.RedirectTrailingSlash = false
+	r.RedirectFixedPath = false
+
+	// 登录与退出
+	r.GET("/login", s.handleLoginPage)
+	r.POST("/login", s.handleLogin)
+	r.POST("/logout", s.handleLogout)
+
+	// 静态资源（Vite 哈希构建产物）
+	r.GET("/assets/*filepath", s.handleStaticAsset)
+	r.GET("/favicon.svg", s.handleStaticFile("favicon.svg"))
+
+	// 受会话保护的管理后台路由
+	authed := r.Group("/")
+	authed.Use(s.authMiddleware())
+
+	// SPA 页面路由（全部托管统一管理后台前端）
+	for _, p := range []string{
+		"/", "/gameplay", "/spawns", "/drops", "/items", "/magics",
+		"/monsters", "/npcs", "/maps", "/teleports", "/server", "/scripts",
+	} {
+		authed.GET(p, s.handleSPAPage)
+	}
+
+	// API 路由组
+	api := authed.Group("/api")
+	{
+		api.GET("/auth/me", s.handleAuthMe)
+
+		api.GET("/gm/players", s.handleGMPlayers)
+		api.GET("/gm/ops", gin.WrapF(s.handleGMOps))
+		api.POST("/gm/actions", s.handleGMActions)
+
+		api.GET("/gameplay", s.handleGetGameplay)
+		api.GET("/gameplay/defaults", s.handleGameplayDefaults)
+		api.POST("/gameplay", s.handleSaveGameplay)
+
+		api.GET("/spawns", s.handleGetSpawns)
+		api.POST("/spawns", s.handleSaveSpawns)
+
+		api.GET("/drops", gin.WrapF(s.handleListDrops))
+		api.GET("/drops/:file", s.handleGetDropFile)
+		api.POST("/drops", gin.WrapF(s.handleSaveDropFile))
+		api.DELETE("/drops/:file", s.handleDeleteDropFile)
+		api.POST("/loot-bonus", gin.WrapF(s.handleSaveLootBonus))
+
+		api.GET("/items", gin.WrapF(s.handleGetItems))
+		api.POST("/items", gin.WrapF(s.handleSaveItems))
+		api.GET("/magics", gin.WrapF(s.handleGetMagics))
+		api.POST("/magics", gin.WrapF(s.handleSaveMagics))
+
+		api.GET("/monsters", gin.WrapF(s.handleGetMonsters))
+		api.POST("/monsters", gin.WrapF(s.handleSaveMonsters))
+
+		api.GET("/npcs", gin.WrapF(s.handleGetNpcs))
+		api.POST("/npcs", gin.WrapF(s.handleSaveNpcs))
+		api.GET("/npcs/script", gin.WrapF(s.handleGetNpcScript))
+		api.POST("/npcs/script", gin.WrapF(s.handleSaveNpcScript))
+
+		api.GET("/maps", gin.WrapF(s.handleGetMaps))
+		api.POST("/maps", gin.WrapF(s.handleSaveMaps))
+
+		api.GET("/server-config", gin.WrapF(s.handleGetServerConfig))
+		api.POST("/server-config", gin.WrapF(s.handleSaveServerConfig))
+
+		api.GET("/teleports", gin.WrapF(s.handleGetTeleports))
+		api.POST("/teleports", gin.WrapF(s.handleSaveTeleports))
+		api.DELETE("/teleports", gin.WrapF(s.handleResetTeleports))
+
+		api.GET("/scripts", gin.WrapF(s.handleListScripts))
+		api.GET("/scripts/:name", s.handleGetScript)
+		api.POST("/scripts/:name", s.handleSaveScript)
+		api.DELETE("/scripts/:name", s.handleDeleteScript)
+
+		api.POST("/reload/:target", s.handleReloadConfig)
+	}
+
+	return r
 }
 
 // controlRequest 携带本机控制令牌调用游戏服控制接口。
@@ -173,33 +165,37 @@ func copyControlResponse(w http.ResponseWriter, resp *http.Response) {
 	io.Copy(w, resp.Body)
 }
 
-func (s *app) handleGMPlayers(w http.ResponseWriter, r *http.Request) {
+func (s *app) handleGMPlayers(c *gin.Context) {
 	resp, err := s.controlRequest(http.MethodGet, "/api/gm/players", nil, "")
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]bool{"connected": false})
+		c.JSON(http.StatusOK, gin.H{"connected": false})
 		return
 	}
 	defer resp.Body.Close()
-	copyControlResponse(w, resp)
+	copyControlResponse(c.Writer, resp)
 }
 
-func (s *app) handleGMActions(w http.ResponseWriter, r *http.Request) {
-	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+func (s *app) handleGMActions(c *gin.Context) {
+	contentType, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if contentType != "application/json" {
-		http.Error(w, "请求必须使用 JSON", http.StatusUnsupportedMediaType)
+		c.String(http.StatusUnsupportedMediaType, "请求必须使用 JSON")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
 	if err != nil {
-		http.Error(w, "操作参数无效", http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "操作参数无效")
+		return
+	}
+	// 校验 JSON 合法性但原样转发，保留数字精度和未知字段检测由游戏服处理。
+	if !json.Valid(body) {
+		c.String(http.StatusBadRequest, "操作参数无效")
 		return
 	}
 	resp, err := s.controlRequest(http.MethodPost, "/api/gm/actions", body, "application/json")
 	if err != nil {
-		http.Error(w, "未连接游戏服务端，GM 操作未执行", http.StatusServiceUnavailable)
+		c.String(http.StatusServiceUnavailable, "未连接游戏服务端，GM 操作未执行")
 		return
 	}
 	defer resp.Body.Close()
-	copyControlResponse(w, resp)
+	copyControlResponse(c.Writer, resp)
 }

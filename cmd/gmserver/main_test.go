@@ -176,9 +176,9 @@ func TestLoginAndAuth(t *testing.T) {
 	}
 	cookie := env.sessionCookie(t)
 	for path, text := range map[string]string{
-		"/":         "在线角色",
-		"/gameplay": `name="taoistSpeed"`,
-		"/spawns":   "刷新点配置",
+		"/":         `id="root"`,
+		"/gameplay": `id="root"`,
+		"/spawns":   `MarfaGo GM 管理后台`,
 	} {
 		rec := env.request(http.MethodGet, path, "", cookie)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), text) {

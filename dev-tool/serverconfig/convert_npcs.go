@@ -61,8 +61,28 @@ func ConvertNPCs(inputDir, outputDir string) error {
 	if err := writeAncientTeleportScripts(filepath.Join(outputDir, "npcs", "npc_scripts")); err != nil {
 		return err
 	}
+	if err := stripHeroHintsFromNpcScripts(filepath.Join(outputDir, "npcs", "npc_scripts")); err != nil {
+		return err
+	}
 
 	return nil
+}
+
+// stripHeroHintsFromNpcScripts 移除保留 NPC 脚本中的英雄系统提示措辞。
+func stripHeroHintsFromNpcScripts(dir string) error {
+	path := filepath.Join(dir, "快捷收购员-0.txt")
+	data, err := ReadGBKFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	updated := strings.ReplaceAll(string(data), "存入仓库或英雄背包", "存入仓库")
+	if updated == string(data) {
+		return nil
+	}
+	return os.WriteFile(path, []byte(updated), 0o644)
 }
 
 // fixVeteranTeleports 修正老兵的跨城落点，并为免费商店传送指定室内入口坐标。
@@ -187,6 +207,9 @@ func convertMerchantList(envirDir, outputDir string) error {
 			if len(parts) > 7 {
 				fmt.Sscanf(parts[7], "%d", &m.Castle)
 			}
+			if isHeroMerchant(m.ID, m.Name) {
+				continue
+			}
 			merchants = append(merchants, m)
 		}
 	}
@@ -255,10 +278,23 @@ func copyNpcScripts(envirDir, outputDir, srcSubdir, dstSubdir string) error {
 		return nil
 	}
 
-	// 服务端只按 <名>-<地图>.txt 平铺查找脚本，跳过子目录（如 market_def/backup）。
-	count, err := CopyDir(srcDir, dstDir, "*.txt")
+	// 服务端只按 <名>-<地图>.txt 平铺查找脚本，跳过子目录（如 market_def/backup）与英雄使者脚本。
+	entries, err := os.ReadDir(srcDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading directory %s: %w", srcDir, err)
+	}
+	count := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".txt") {
+			continue
+		}
+		if isHeroNpcScript(entry.Name()) {
+			continue
+		}
+		if err := CopyFile(filepath.Join(srcDir, entry.Name()), filepath.Join(dstDir, entry.Name())); err != nil {
+			return err
+		}
+		count++
 	}
 
 	fmt.Printf("  复制了 %d 个 %s 脚本\n", count, srcSubdir)

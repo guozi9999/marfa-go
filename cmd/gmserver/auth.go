@@ -1,4 +1,4 @@
-// 本文件提供 GM 面板的登录鉴权与会话管理。
+// 本文件提供 GM 面板的登录鉴权、会话管理与 Gin 安全中间件。
 package main
 
 import (
@@ -10,12 +10,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/guozi9999/marfago/internal/password"
 )
 
 const (
 	sessionCookie = "gm_session"
 	sessionTTL    = 12 * time.Hour
+	sessionCtxKey = "gm_account"
 )
 
 var (
@@ -93,69 +95,76 @@ func (s *app) currentSession(r *http.Request) (session, bool) {
 	return s.sessions.get(cookie.Value)
 }
 
-// authMiddleware 要求除登录页外的请求先通过会话校验。
-func (s *app) authMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/login" || r.URL.Path == "/logout" {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if _, ok := s.currentSession(r); !ok {
-			if strings.HasPrefix(r.URL.Path, "/api/") {
-				http.Error(w, "请先登录", http.StatusUnauthorized)
+// authMiddleware 要求受保护路由先通过会话校验。
+func (s *app) authMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		sess, ok := s.currentSession(c.Request)
+		if !ok {
+			if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+				c.String(http.StatusUnauthorized, "请先登录")
 			} else {
-				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				c.Redirect(http.StatusSeeOther, "/login")
 			}
+			c.Abort()
 			return
 		}
-		next.ServeHTTP(w, r)
-	})
+		c.Set(sessionCtxKey, sess.Account)
+		c.Next()
+	}
 }
 
 // sameOrigin 拒绝跨站来源并禁止缓存页面与接口响应。
-func sameOrigin(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
-			http.Error(w, "跨站请求被拒绝", http.StatusForbidden)
+func sameOrigin() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if origin := c.GetHeader("Origin"); origin != "" && origin != "http://"+c.Request.Host {
+			c.String(http.StatusForbidden, "跨站请求被拒绝")
+			c.Abort()
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		next.ServeHTTP(w, r)
-	})
+		if !strings.HasPrefix(c.Request.URL.Path, "/assets/") {
+			c.Header("Cache-Control", "no-store")
+		}
+		c.Next()
+	}
 }
 
-func (s *app) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = loginTemplate.Execute(w, struct{ Error string }{})
+func (s *app) handleAuthMe(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"account": c.GetString(sessionCtxKey)})
 }
 
-func (s *app) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "登录参数无效", http.StatusBadRequest)
+func (s *app) handleLoginPage(c *gin.Context) {
+	c.Header("Content-Type", "text/html; charset=utf-8")
+	c.Status(http.StatusOK)
+	_ = loginTemplate.Execute(c.Writer, struct{ Error string }{})
+}
+
+func (s *app) handleLogin(c *gin.Context) {
+	if err := c.Request.ParseForm(); err != nil {
+		c.String(http.StatusBadRequest, "登录参数无效")
 		return
 	}
-	username := r.PostFormValue("username")
-	if err := s.authenticate(username, r.PostFormValue("password")); err != nil {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = loginTemplate.Execute(w, struct{ Error string }{Error: err.Error()})
+	username := c.PostForm("username")
+	if err := s.authenticate(username, c.PostForm("password")); err != nil {
+		c.Header("Content-Type", "text/html; charset=utf-8")
+		c.Status(http.StatusUnauthorized)
+		_ = loginTemplate.Execute(c.Writer, struct{ Error string }{Error: err.Error()})
 		return
 	}
 	token := s.sessions.create(strings.TrimSpace(username))
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(c.Writer, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds()),
 	})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, "/")
 }
 
-func (s *app) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(sessionCookie); err == nil && cookie.Value != "" {
+func (s *app) handleLogout(c *gin.Context) {
+	if cookie, err := c.Request.Cookie(sessionCookie); err == nil && cookie.Value != "" {
 		s.sessions.remove(cookie.Value)
 	}
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(c.Writer, &http.Cookie{
 		Name: sessionCookie, Value: "", Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: -1,
 	})
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, "/login")
 }

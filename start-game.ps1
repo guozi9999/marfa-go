@@ -38,7 +38,18 @@ foreach ($server in $runningServers) {
     }
 }
 
-# 每次使用当前源码构建，服务端、GM 服务和客户端均编译成功后才关闭现有游戏。
+# 每次使用当前源码构建，前端管理后台、服务端、GM 服务和客户端均编译成功后才关闭现有游戏。
+$gmWebDir = Join-Path $PSScriptRoot 'web/gm-panel'
+if (Test-Path -LiteralPath (Join-Path $gmWebDir 'package.json')) {
+    Write-Host '正在构建 GM 管理后台前端...'
+    Push-Location -LiteralPath $gmWebDir
+    try {
+        pnpm build
+        if ($LASTEXITCODE -ne 0) { throw 'GM 管理后台前端构建失败。' }
+    } finally {
+        Pop-Location
+    }
+}
 Write-Host '正在编译服务端...'
 go build -o $nextServerExe ./cmd/server
 if ($LASTEXITCODE -ne 0) { throw '服务端编译失败。' }

@@ -134,6 +134,7 @@ func convertFilterItems(envirDir, outputDir string) error {
 	}
 
 	var items []FilterItem
+	seenFireDragon := false
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -146,6 +147,16 @@ func convertFilterItems(envirDir, outputDir string) error {
 			var item FilterItem
 			fmt.Sscanf(parts[0], "%d", &item.Type)
 			item.Name = parts[1]
+			if isHeroNamedEntry(item.Name) {
+				continue
+			}
+			// 原表同时包含合击书与普通法师书两行「火龙气焰」，仅保留 1 条。
+			if item.Name == "火龙气焰" {
+				if seenFireDragon {
+					continue
+				}
+				seenFireDragon = true
+			}
 
 			// Parse properties
 			for i := 2; i < len(parts); i++ {
@@ -190,8 +201,12 @@ func convertItemRules(envirDir, outputDir string) error {
 
 		parts := strings.SplitN(line, "\t", 2)
 		if len(parts) >= 2 {
+			name := strings.TrimSpace(parts[0])
+			if isHeroNamedEntry(name) {
+				continue
+			}
 			rules = append(rules, ItemRule{
-				Name:  strings.TrimSpace(parts[0]),
+				Name:  name,
 				Rules: strings.TrimSpace(parts[1]),
 			})
 		}
@@ -320,7 +335,7 @@ func convertMakeItems(envirDir, outputDir string) error {
 
 		// Recipe header: [item name]
 		if line[0] == '[' && line[len(line)-1] == ']' {
-			if currentRecipe != nil {
+			if currentRecipe != nil && !strings.HasPrefix(currentRecipe.Product, "英雄") {
 				recipes = append(recipes, *currentRecipe)
 			}
 			name := line[1 : len(line)-1]
@@ -340,7 +355,7 @@ func convertMakeItems(envirDir, outputDir string) error {
 		}
 	}
 
-	if currentRecipe != nil {
+	if currentRecipe != nil && !strings.HasPrefix(currentRecipe.Product, "英雄") {
 		recipes = append(recipes, *currentRecipe)
 	}
 

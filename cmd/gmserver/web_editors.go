@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/gin-gonic/gin"
 	"github.com/guozi9999/marfago/internal/gmconfig"
 	"github.com/guozi9999/marfago/internal/log"
 	"github.com/guozi9999/marfago/internal/protocol"
@@ -283,25 +284,25 @@ func (s *app) handleListDrops(w http.ResponseWriter, r *http.Request) {
 	}{list, s.loadKnownMonsterNames(), s.loadKnownItemNames(), lootBonus, lootBonusExists, protocol.LootBonusAllSkills(), protocol.LootBonusMaxStat})
 }
 
-func (s *app) handleGetDropFile(w http.ResponseWriter, r *http.Request) {
-	file, err := safeConfigFilename(r.PathValue("file"), ".jsonc")
+func (s *app) handleGetDropFile(c *gin.Context) {
+	file, err := safeConfigFilename(c.Param("file"), ".jsonc")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "%s", err.Error())
 		return
 	}
 	path := filepath.Join(s.configDir, "monsters", "mon_items", file)
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		http.Error(w, "爆率文件不存在", http.StatusNotFound)
+		c.String(http.StatusNotFound, "爆率文件不存在")
 		return
 	}
 	if err != nil {
-		http.Error(w, "无法读取爆率文件", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "无法读取爆率文件")
 		return
 	}
 	var df gmDropFile
 	if err := gmconfig.ParseJSONC(data, &df); err != nil {
-		http.Error(w, "爆率文件格式无效", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "爆率文件格式无效")
 		return
 	}
 	if df.Items == nil {
@@ -310,8 +311,7 @@ func (s *app) handleGetDropFile(w http.ResponseWriter, r *http.Request) {
 	if df.Pools == nil {
 		df.Pools = []gmDropPool{}
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(struct {
+	c.JSON(http.StatusOK, struct {
 		File string `json:"file"`
 		gmDropFile
 	}{file, df})
@@ -389,10 +389,10 @@ func (s *app) handleSaveDropFile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *app) handleDeleteDropFile(w http.ResponseWriter, r *http.Request) {
-	file, err := safeConfigFilename(r.PathValue("file"), ".jsonc")
+func (s *app) handleDeleteDropFile(c *gin.Context) {
+	file, err := safeConfigFilename(c.Param("file"), ".jsonc")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "%s", err.Error())
 		return
 	}
 	dropsSaveMu.Lock()
@@ -401,15 +401,14 @@ func (s *app) handleDeleteDropFile(w http.ResponseWriter, r *http.Request) {
 	path := filepath.Join(s.configDir, "monsters", "mon_items", file)
 	if err := os.Remove(path); err != nil {
 		if os.IsNotExist(err) {
-			http.Error(w, "爆率文件不存在", http.StatusNotFound)
+			c.String(http.StatusNotFound, "爆率文件不存在")
 			return
 		}
-		http.Error(w, "删除爆率文件失败", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "删除爆率文件失败")
 		return
 	}
 	applied, reloadErr := s.notifyReloadDetailed("/api/reload/drops")
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(map[string]any{
+	c.JSON(http.StatusOK, gin.H{
 		"applied":     applied,
 		"reloadError": reloadErr,
 	})
@@ -781,39 +780,38 @@ func (s *app) handleListScripts(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"scripts": list})
 }
 
-func (s *app) handleGetScript(w http.ResponseWriter, r *http.Request) {
-	name, err := safeConfigFilename(r.PathValue("name"), ".lua")
+func (s *app) handleGetScript(c *gin.Context) {
+	name, err := safeConfigFilename(c.Param("name"), ".lua")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "%s", err.Error())
 		return
 	}
 	path := filepath.Join(s.configDir, "scripts", name)
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		http.Error(w, "脚本文件不存在", http.StatusNotFound)
+		c.String(http.StatusNotFound, "脚本文件不存在")
 		return
 	}
 	if err != nil {
-		http.Error(w, "无法读取脚本文件", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "无法读取脚本文件")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(map[string]any{
+	c.JSON(http.StatusOK, gin.H{
 		"name":    name,
 		"content": string(data),
 	})
 }
 
-func (s *app) handleSaveScript(w http.ResponseWriter, r *http.Request) {
-	name, err := safeConfigFilename(r.PathValue("name"), ".lua")
+func (s *app) handleSaveScript(c *gin.Context) {
+	name, err := safeConfigFilename(c.Param("name"), ".lua")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "%s", err.Error())
 		return
 	}
 	var req struct {
 		Content string `json:"content"`
 	}
-	if !decodeStrictJSON(w, r, 1<<20, &req) {
+	if !decodeStrictJSON(c.Writer, c.Request, 1<<20, &req) {
 		return
 	}
 
@@ -822,17 +820,16 @@ func (s *app) handleSaveScript(w http.ResponseWriter, r *http.Request) {
 
 	path := filepath.Join(s.configDir, "scripts", name)
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		http.Error(w, "无法创建脚本目录", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "无法创建脚本目录")
 		return
 	}
 	if err := gmconfig.ReplaceFile(path, []byte(req.Content)); err != nil {
 		log.Logf(log.LevelError, "GMServer", "保存脚本 %s 失败：%v", path, err)
-		http.Error(w, "保存脚本失败", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "保存脚本失败")
 		return
 	}
 	applied, reloadErr := s.notifyReloadDetailed("/api/reload/scripts")
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(map[string]any{
+	c.JSON(http.StatusOK, gin.H{
 		"name":        name,
 		"saved":       true,
 		"applied":     applied,
@@ -840,10 +837,10 @@ func (s *app) handleSaveScript(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *app) handleDeleteScript(w http.ResponseWriter, r *http.Request) {
-	name, err := safeConfigFilename(r.PathValue("name"), ".lua")
+func (s *app) handleDeleteScript(c *gin.Context) {
+	name, err := safeConfigFilename(c.Param("name"), ".lua")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "%s", err.Error())
 		return
 	}
 	scriptsSaveMu.Lock()
@@ -852,15 +849,14 @@ func (s *app) handleDeleteScript(w http.ResponseWriter, r *http.Request) {
 	path := filepath.Join(s.configDir, "scripts", name)
 	if err := os.Remove(path); err != nil {
 		if os.IsNotExist(err) {
-			http.Error(w, "脚本文件不存在", http.StatusNotFound)
+			c.String(http.StatusNotFound, "脚本文件不存在")
 			return
 		}
-		http.Error(w, "删除脚本失败", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "删除脚本失败")
 		return
 	}
 	applied, reloadErr := s.notifyReloadDetailed("/api/reload/scripts")
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(map[string]any{
+	c.JSON(http.StatusOK, gin.H{
 		"applied":     applied,
 		"reloadError": reloadErr,
 	})

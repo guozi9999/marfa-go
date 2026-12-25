@@ -1,4 +1,4 @@
-// 本文件提供玩法倍率与怪物刷新配置的读取、保存和热重载通知。
+// 本文件提供玩法倍率与怪物刷新配置的读取、保存和热重载通知（Gin 接口实现）。
 package main
 
 import (
@@ -14,56 +14,55 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/gin-gonic/gin"
 	"github.com/guozi9999/marfago/internal/gmconfig"
 	"github.com/guozi9999/marfago/internal/log"
 )
 
 var spawnSaveMu sync.Mutex
 
-func (s *app) handleGetGameplay(w http.ResponseWriter, r *http.Request) {
+func (s *app) handleGetGameplay(c *gin.Context) {
 	rates, err := gmconfig.LoadGameplayRates(s.configDir)
 	if err != nil {
 		log.Logf(log.LevelError, "GMServer", "读取玩法配置失败：%v", err)
-		http.Error(w, "无法读取玩法配置", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "无法读取玩法配置")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(rates)
+	c.JSON(http.StatusOK, rates)
 }
 
-func (s *app) handleGameplayDefaults(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(gmconfig.DefaultGameplayRates())
+func (s *app) handleGameplayDefaults(c *gin.Context) {
+	c.JSON(http.StatusOK, gmconfig.DefaultGameplayRates())
 }
 
-func (s *app) handleSaveGameplay(w http.ResponseWriter, r *http.Request) {
-	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+func (s *app) handleSaveGameplay(c *gin.Context) {
+	contentType, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if contentType != "application/json" {
-		http.Error(w, "保存请求必须使用 JSON", http.StatusUnsupportedMediaType)
+		c.String(http.StatusUnsupportedMediaType, "保存请求必须使用 JSON")
 		return
 	}
 	var rates gmconfig.GameplayRates
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&rates); err != nil || decoder.Decode(new(any)) != io.EOF {
-		http.Error(w, "玩法配置格式错误", http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "玩法配置格式错误")
 		return
 	}
 	if err := rates.Validate(); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "%s", err.Error())
 		return
 	}
 	data, _ := json.MarshalIndent(rates, "", "  ")
 	path := filepath.Join(s.configDir, gmconfig.GameplayRatesFile)
 	if err := gmconfig.ReplaceFile(path, append(data, '\n')); err != nil {
 		log.Logf(log.LevelError, "GMServer", "保存 %s 失败：%v", path, err)
-		http.Error(w, "配置未保存，请检查 GM 服务日志", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "配置未保存，请检查 GM 服务日志")
 		return
 	}
 	if s.notifyReload("/api/reload/gameplay") {
-		w.Header().Set("X-Config-Applied", "true")
+		c.Header("X-Config-Applied", "true")
 	}
-	w.WriteHeader(http.StatusNoContent)
+	c.Status(http.StatusNoContent)
 }
 
 func (s *app) loadMapNames() map[string]string {
@@ -80,21 +79,20 @@ func (s *app) loadMapNames() map[string]string {
 	return mapNames
 }
 
-func (s *app) handleGetSpawns(w http.ResponseWriter, r *http.Request) {
+func (s *app) handleGetSpawns(c *gin.Context) {
 	path := filepath.Join(s.configDir, gmconfig.SpawnFile)
 	data, err := os.ReadFile(path)
 	var table gmconfig.SpawnTable
 	if err != nil || gmconfig.ParseJSONC(bytes.Clone(data), &table) != nil || table.Spawns == nil {
-		http.Error(w, "无法读取刷新配置", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "无法读取刷新配置")
 		return
 	}
 	rates, err := gmconfig.LoadGameplayRates(s.configDir)
 	if err != nil {
-		http.Error(w, "无法读取玩法倍率配置", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "无法读取玩法倍率配置")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(struct {
+	c.JSON(http.StatusOK, struct {
 		gmconfig.SpawnTable
 		Version        string            `json:"version"`
 		MapNames       map[string]string `json:"mapNames"`
@@ -108,10 +106,10 @@ func (s *app) handleGetSpawns(w http.ResponseWriter, r *http.Request) {
 		gmconfig.DefaultSpawnMinutes, gmconfig.MaxSpawnCount, gmconfig.MaxSpawnMinutes})
 }
 
-func (s *app) handleSaveSpawns(w http.ResponseWriter, r *http.Request) {
-	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+func (s *app) handleSaveSpawns(c *gin.Context) {
+	contentType, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if contentType != "application/json" {
-		http.Error(w, "保存请求必须使用 JSON", http.StatusUnsupportedMediaType)
+		c.String(http.StatusUnsupportedMediaType, "保存请求必须使用 JSON")
 		return
 	}
 	var request struct {
@@ -120,11 +118,11 @@ func (s *app) handleSaveSpawns(w http.ResponseWriter, r *http.Request) {
 		Adds    []gmconfig.Spawn     `json:"adds"`
 		Deletes []int                `json:"deletes"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
+	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF ||
 		(len(request.Edits) == 0 && len(request.Adds) == 0 && len(request.Deletes) == 0) {
-		http.Error(w, "保存请求格式错误", http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "保存请求格式错误")
 		return
 	}
 	for i := range request.Adds {
@@ -146,51 +144,50 @@ func (s *app) handleSaveSpawns(w http.ResponseWriter, r *http.Request) {
 	path := filepath.Join(s.configDir, gmconfig.SpawnFile)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		http.Error(w, "无法读取刷新配置", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "无法读取刷新配置")
 		return
 	}
 	if request.Version != fmt.Sprintf("%x", sha256.Sum256(data)) {
-		http.Error(w, "文件已被修改。请重新加载后再保存。", http.StatusConflict)
+		c.String(http.StatusConflict, "文件已被修改。请重新加载后再保存。")
 		return
 	}
 	updated, err := gmconfig.ApplySpawnChanges(data, request.Edits, request.Adds, request.Deletes)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "%s", err.Error())
 		return
 	}
 	var table gmconfig.SpawnTable
 	if err := gmconfig.ParseJSONC(bytes.Clone(updated), &table); err != nil {
-		http.Error(w, "刷新表格式无效，配置未保存", http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "刷新表格式无效，配置未保存")
 		return
 	}
 	if err := gmconfig.ReplaceFile(path, updated); err != nil {
 		log.Logf(log.LevelError, "GMServer", "保存 %s 失败：%v", path, err)
-		http.Error(w, "配置未保存，请检查 GM 服务日志", http.StatusInternalServerError)
+		c.String(http.StatusInternalServerError, "配置未保存，请检查 GM 服务日志")
 		return
 	}
 	if s.notifyReload("/api/reload/spawns") {
-		w.Header().Set("X-Config-Applied", "true")
+		c.Header("X-Config-Applied", "true")
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(struct {
+	c.JSON(http.StatusOK, struct {
 		Version string           `json:"version"`
 		Spawns  []gmconfig.Spawn `json:"spawns"`
 	}{fmt.Sprintf("%x", sha256.Sum256(updated)), table.Spawns})
 }
 
-func (s *app) handleReloadConfig(w http.ResponseWriter, r *http.Request) {
-	target := strings.TrimSpace(r.PathValue("target"))
+func (s *app) handleReloadConfig(c *gin.Context) {
+	target := strings.TrimSpace(c.Param("target"))
 	switch target {
 	case "all", "drops", "monsters", "items", "magics", "npcs", "maps", "server", "teleports", "scripts", "gameplay", "spawns":
 	default:
-		http.Error(w, "不支持的重载项", http.StatusBadRequest)
+		c.String(http.StatusBadRequest, "不支持的重载项")
 		return
 	}
 	resp, err := s.controlRequest(http.MethodPost, "/api/reload/"+target, nil, "")
 	if err != nil {
-		http.Error(w, "无法连接游戏服务端，请先启动游戏服务端", http.StatusBadGateway)
+		c.String(http.StatusBadGateway, "无法连接游戏服务端，请先启动游戏服务端")
 		return
 	}
 	defer resp.Body.Close()
-	copyControlResponse(w, resp)
+	copyControlResponse(c.Writer, resp)
 }

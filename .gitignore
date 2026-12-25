@@ -68,6 +68,10 @@ compile_commands.json
 *.sublime-workspace
 *.sublime-project
 
+# Frontend
+node_modules/
+.vite/
+
 # OS
 .DS_Store
 Thumbs.db

@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"maps"
 	"path/filepath"
 	"strconv"
 )
@@ -84,7 +83,12 @@ func ConvertStrings(inputDir, outputDir string) error {
 
 	// Get all messages from [String] section
 	if strSection, ok := strINI["String"]; ok {
-		maps.Copy(config.Messages, strSection)
+		for k, v := range strSection {
+			if isHeroStringKey(k) {
+				continue
+			}
+			config.Messages[k] = v
+		}
 	}
 
 	// 序列化为 JSONC（带字段级注释）
