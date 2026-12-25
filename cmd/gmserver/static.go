@@ -18,7 +18,7 @@ var webDistFS embed.FS
 func (s *app) handleSPAPage(c *gin.Context) {
 	data, err := webDistFS.ReadFile("webdist/index.html")
 	if err != nil {
-		c.String(http.StatusInternalServerError, "前端资源未构建，请先在 web/gm-panel 执行 pnpm build")
+		c.String(http.StatusInternalServerError, "前端资源未构建，请先在 cmd/gmserver/web 执行 pnpm build")
 		return
 	}
 	c.Data(http.StatusOK, "text/html; charset=utf-8", data)

@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/guozi9999/marfago/internal/protocol"
 	"github.com/guozi9999/marfago/internal/wil"
@@ -32,11 +33,11 @@ var stateSlots = []stateSlotDef{
 	{protocol.URingL, "Ring L", stateInsetX + 131, stateInsetY + 165, 34, 30},
 	{protocol.UWeapon, "Weapon", stateInsetX + 9, stateInsetY + 18, 47, 87},
 	{protocol.UDress, "Dress", stateInsetX + 58, stateInsetY + 70, 53, 112},
-	// Go 服务端支持的扩展装备置于下框，空槽不覆盖原版纸娃娃。
-	{protocol.UBujuk, "Amulet", 38, 278, 34, 31},
-	{protocol.UBelt, "Belt", 83, 278, 34, 31},
-	{protocol.UBoots, "Boots", 128, 278, 34, 31},
-	{protocol.UCharm, "Charm", 173, 278, 34, 31},
+	// Go 服务端支持的扩展装备置于下框，左右边缘与上下两列装备槽（43..203）齐平。
+	{protocol.UBujuk, "Amulet", stateInsetX + 5, 278, 34, 30},
+	{protocol.UBelt, "Belt", stateInsetX + 47, 278, 34, 30},
+	{protocol.UBoots, "Boots", stateInsetX + 89, 278, 34, 30},
+	{protocol.UCharm, "Charm", stateInsetX + 131, 278, 34, 30},
 }
 
 func unpackLoHi(v uint32) (int, int) {
@@ -272,19 +273,77 @@ func equipSlotLabel(slot int) string {
 	return ""
 }
 
-// paintEquipSlot 在槽位中居中绘制已装备物品图标
-// (FState:3041-3185): 无格子背景 (已烘焙在 [370] 中), 图标按
-// Looks 精灵在两轴上居中。
+// fitEquipSlotIcon 将装备图标居中放入槽位内框；未超框时保持 1:1 原始像素，超框时等比缩放防溢出。
+func fitEquipSlotIcon(slotW, slotH, imgW, imgH, pad int) (dx, dy, dw, dh float32) {
+	if imgW <= 0 || imgH <= 0 {
+		return 0, 0, 0, 0
+	}
+	maxW := float64(max(1, slotW-pad*2))
+	maxH := float64(max(1, slotH-pad*2))
+	scale := 1.0
+	if float64(imgW) > maxW {
+		scale = min(scale, maxW/float64(imgW))
+	}
+	if float64(imgH) > maxH {
+		scale = min(scale, maxH/float64(imgH))
+	}
+	w := float32(math.Round(float64(imgW) * scale))
+	h := float32(math.Round(float64(imgH) * scale))
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	dx = float32(math.Round(float64(float32(slotW)-w) / 2))
+	dy = float32(math.Round(float64(float32(slotH)-h) / 2))
+	return dx, dy, w, h
+}
+
+// paintExtendedEquipSlotFrame 为原版底图未烘焙的扩展四格（护符/腰带/靴子/宝石）绘制复古金属凹槽框。
+func (s *PlayScene) paintExtendedEquipSlotFrame(ax, ay, w, h int, highlight bool, proj [16]float32) {
+	x, y := float32(ax), float32(ay)
+	fw, fh := float32(w), float32(h)
+	// 外层暗边（顶/左）与古铜高光边（底/右），贴合上方烘焙装备槽的凹陷质感。
+	topR, topG, topB := float32(0.14), float32(0.11), float32(0.08)
+	botR, botG, botB := float32(0.48), float32(0.39), float32(0.25)
+	if highlight {
+		topR, topG, topB = 0.78, 0.62, 0.28
+		botR, botG, botB = 0.90, 0.74, 0.34
+	}
+	// 底色 + 外框四边（1px）
+	s.gl.DrawQuadColor(x, y, fw, fh, 0.04, 0.035, 0.03, 0.96, proj)
+	s.gl.DrawQuadColor(x, y, fw, 1, topR, topG, topB, 0.96, proj)
+	s.gl.DrawQuadColor(x, y, 1, fh, topR, topG, topB, 0.96, proj)
+	s.gl.DrawQuadColor(x, y+fh-1, fw, 1, botR, botG, botB, 0.96, proj)
+	s.gl.DrawQuadColor(x+fw-1, y, 1, fh, botR, botG, botB, 0.96, proj)
+	// 内层 1px 暗沟 + 槽内深色底（空槽与已装备时一致保留，避免穿戴后槽框消失）
+	s.gl.DrawQuadColor(x+2, y+2, fw-4, fh-4, 0.08, 0.072, 0.062, 0.94, proj)
+}
+
+// paintEquipSlot 在自身装备窗槽位中绘制底框（扩展四格）与已装备物品图标。
 func (s *PlayScene) paintEquipSlot(def stateSlotDef, ax, ay int, proj [16]float32) {
-	item := s.State.UseItems[def.slot]
+	highlight := false
+	if equipSlotLabel(def.slot) != "" && s.itemMove.Moving && s.itemMove.Item.Def != nil {
+		highlight = takeOnSlotMatches(s.itemMove.Item.Def.StdMode, def.slot)
+	}
+	s.paintEquipSlotItem(def, s.State.UseItems[def.slot], ax, ay, highlight, proj)
+}
+
+// paintEquipSlotItem 绘制单个装备槽的底框、空槽标签和装备图标，供自身与查看他人共用。
+func (s *PlayScene) paintEquipSlotItem(def stateSlotDef, item *protocol.UserItem, ax, ay int, highlight bool, proj [16]float32) {
+	label := equipSlotLabel(def.slot)
+	isExtended := label != ""
+	if isExtended {
+		s.paintExtendedEquipSlotFrame(ax, ay, def.w, def.h, highlight, proj)
+	}
 	if item == nil {
-		// 扩展四格（护符/腰带/靴子/宝石）原版底图没有烘焙格子，空槽时画出占位框和名称。
-		if label := equipSlotLabel(def.slot); label != "" {
-			s.gl.DrawQuadColor(float32(ax), float32(ay), float32(def.w), float32(def.h), 0.10, 0.095, 0.085, 0.85, proj)
-			if s.text != nil {
-				lw := s.text.MeasureText(label)
-				s.text.DrawText(label, float32(ax+(def.w-lw)/2), float32(ay+(def.h-12)/2), 0.55, 0.52, 0.45, 1, proj)
-			}
+		if isExtended && s.text != nil {
+			lw := s.text.RenderWidth(label)
+			lh := float32(s.text.LineHeight())
+			tx := float32(ax) + float32(math.Round(float64((float32(def.w)-lw)/2)))
+			ty := float32(ay) + float32(math.Round(float64((float32(def.h)-lh)/2)))
+			s.text.DrawText(label, tx, ty, 0.56, 0.50, 0.40, 1, proj)
 		}
 		return
 	}
@@ -296,7 +355,7 @@ func (s *PlayScene) paintEquipSlot(def stateSlotDef, ax, ay int, proj [16]float3
 	}
 	// 十周年客户端的 StateItem.wil 用 1×1 透明帧占位（如宝玉和神珠）。
 	// 扩展槽缺少装备图时，使用同一 Looks 的背包图标。
-	if equipSlotLabel(def.slot) != "" && (img == nil || img.Width <= 1 || img.Height <= 1) {
+	if isExtended && (img == nil || img.Width <= 1 || img.Height <= 1) {
 		f, idx = s.resources.Items, looks
 		if f != nil {
 			img = f.GetImage(idx)
@@ -307,6 +366,11 @@ func (s *PlayScene) paintEquipSlot(def stateSlotDef, ax, ay int, proj [16]float3
 	}
 	tex := s.resources.GetTexture(f, idx)
 	if tex == 0 {
+		return
+	}
+	if isExtended {
+		dx, dy, dw, dh := fitEquipSlotIcon(def.w, def.h, img.Width, img.Height, 2)
+		s.gl.DrawQuad(tex, float32(ax)+dx, float32(ay)+dy, dw, dh, proj)
 		return
 	}
 	s.gl.DrawQuad(tex, float32(ax+(def.w-img.Width)/2), float32(ay+(def.h-img.Height)/2),

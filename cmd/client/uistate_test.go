@@ -172,3 +172,34 @@ func TestInspectHoverUsesPanelCoordinates(t *testing.T) {
 		}
 	}
 }
+
+// TestExtendedFourSlotLayoutAndIconFit 验证四格装备与上排装备列齐平，以及超尺寸图标等比缩放不溢出。
+func TestExtendedFourSlotLayoutAndIconFit(t *testing.T) {
+	wantX := [4]int{43, 85, 127, 169}
+	wantSlots := [4]int{protocol.UBujuk, protocol.UBelt, protocol.UBoots, protocol.UCharm}
+	checkList := func(name string, list []stateSlotDef) {
+		t.Helper()
+		bySlot := map[int]stateSlotDef{}
+		for _, d := range list {
+			bySlot[d.slot] = d
+		}
+		for i, slot := range wantSlots {
+			d := bySlot[slot]
+			if d.x != wantX[i] || d.y != 278 || d.w != 34 || d.h != 30 {
+				t.Errorf("%s 槽位 %d 布局 = (%d,%d %dx%d)，期望 (%d,278 34x30)", name, slot, d.x, d.y, d.w, d.h, wantX[i])
+			}
+		}
+	}
+	checkList("stateSlots", stateSlots)
+	checkList("inspectSlots", inspectSlots)
+
+	// 正常图标保持 1:1 居中，超框图标等比缩小到内框 (30x26) 内。
+	dx, dy, dw, dh := fitEquipSlotIcon(34, 30, 24, 22, 2)
+	if dx != 5 || dy != 4 || dw != 24 || dh != 22 {
+		t.Fatalf("正常图标定位 = (%.0f,%.0f %.0fx%.0f)，期望 (5,4 24x22)", dx, dy, dw, dh)
+	}
+	dx, dy, dw, dh = fitEquipSlotIcon(34, 30, 52, 52, 2)
+	if dw > 30 || dh > 26 || dw != dh || dx < 2 || dy < 2 {
+		t.Fatalf("超框图标未等比收敛到槽内框: (%.0f,%.0f %.0fx%.0f)", dx, dy, dw, dh)
+	}
+}

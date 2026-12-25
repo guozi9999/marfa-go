@@ -41,10 +41,10 @@ DBackground (control) [0,0 800x600] vis 13ch
     DSW (button) [737,217 34x30] vis
     DSW (button) [615,70 47x87] vis
     DSW (button) [664,122 53x112] vis
-    DSW (button) [606,278 34x31] vis
-    DSW (button) [651,278 34x31] vis
-    DSW (button) [696,278 34x31] vis
-    DSW (button) [741,278 34x31] vis
+    DSW (button) [611,278 34x30] vis
+    DSW (button) [653,278 34x30] vis
+    DSW (button) [695,278 34x30] vis
+    DSW (button) [737,278 34x30] vis
     DStMag (button) [614,59 31x33] HID
     DStMag (button) [614,96 31x33] HID
     DStMag (button) [614,134 31x33] HID

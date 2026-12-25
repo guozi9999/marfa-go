@@ -99,8 +99,9 @@ type PlayScene struct {
 	smTexCache     map[int]mapTexture
 	tilesCaches    map[int]map[int]mapTexture
 	smTilesCaches  map[int]map[int]mapTexture
-	objectsLoaders map[int]*wil.File
-	objectsCaches  map[int]map[int]mapTexture
+	objectsLoaders   map[int]*wil.File
+	objectsCaches    map[int]map[int]mapTexture
+	actorOpaqueCache map[actorOpaqueKey]actorOpaqueBounds
 
 	animCounter int
 	renderFrame int
@@ -1494,11 +1495,175 @@ func nameColorRGB(color int) (float32, float32, float32) {
 	return 1, 1, 1
 }
 
+type actorOpaqueKey struct {
+	file  *wil.File
+	index int
+}
+
+type actorOpaqueBounds struct {
+	minX, minY int
+	maxX, maxY int
+	ok         bool
+}
+
+type actorLabelLayout struct {
+	centerX     float32
+	hpBarY      float32
+	hpTextY     float32
+	nameY       float32
+	chatAnchorY float32
+}
+
+// scanOpaqueBounds 扫描精灵 RGBA 中的非透明像素范围，剔除大型 Boss 图片四周留白。
+func scanOpaqueBounds(img *wil.Image) actorOpaqueBounds {
+	if img == nil || img.RGBA == nil || img.Width <= 0 || img.Height <= 0 {
+		return actorOpaqueBounds{}
+	}
+	minX, minY := img.Width, img.Height
+	maxX, maxY := -1, -1
+	pix := img.RGBA.Pix
+	stride := img.RGBA.Stride
+	for y := 0; y < img.Height; y++ {
+		row := pix[y*stride : y*stride+img.Width*4]
+		for x := 0; x < img.Width; x++ {
+			if row[x*4+3] > 0 {
+				if x < minX {
+					minX = x
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+		}
+	}
+	if maxX < minX || maxY < minY {
+		return actorOpaqueBounds{}
+	}
+	return actorOpaqueBounds{minX: minX, minY: minY, maxX: maxX, maxY: maxY, ok: true}
+}
+
+// actorStandVisualBounds 返回固定站姿帧相对格点原点的可见包围盒。
+// 怪物会按 (WIL文件, 帧号) 缓存非透明像素边界，避免透明留白把名字和血条推偏。
+func (s *PlayScene) actorStandVisualBounds(a *Actor) (hotX, hotY, w, h float64, ok bool) {
+	standFrame := HA.ActStand.Start
+	if a.MonAction != nil {
+		standFrame = a.MonAction.ActStand.Start
+	}
+	info, ok := a.bodyInfoAtFrame(s.resources, standFrame)
+	if !ok || info.Width <= 0 || info.Height <= 0 {
+		return 0, 0, 0, 0, false
+	}
+	if a.Type != ActorMonster {
+		return float64(info.HotX), float64(info.HotY), float64(info.Width), float64(info.Height), true
+	}
+	monFile := a.getMonFile(s.resources)
+	if monFile == nil {
+		return float64(info.HotX), float64(info.HotY), float64(info.Width), float64(info.Height), true
+	}
+	key := actorOpaqueKey{file: monFile, index: GetMonOffset(a.Appearance) + standFrame}
+	ob, cached := s.actorOpaqueCache[key]
+	if !cached {
+		if s.actorOpaqueCache == nil {
+			s.actorOpaqueCache = make(map[actorOpaqueKey]actorOpaqueBounds)
+		}
+		ob = scanOpaqueBounds(a.bodyImageAtFrame(s.resources, standFrame))
+		s.actorOpaqueCache[key] = ob
+	}
+	if !ob.ok {
+		return float64(info.HotX), float64(info.HotY), float64(info.Width), float64(info.Height), true
+	}
+	return float64(info.HotX) + float64(ob.minX),
+		float64(info.HotY) + float64(ob.minY),
+		float64(ob.maxX - ob.minX + 1),
+		float64(ob.maxY - ob.minY + 1),
+		true
+}
+
+// computeActorLabelLayout 计算角色名称、血条、血量数字与聊天气泡的对齐坐标。
+func computeActorLabelLayout(a *Actor, worldX, worldY float32, hasVis bool, visHotX, visHotY, visW, visH float64, textLineH, hpLineH float32, hasHP bool) actorLabelLayout {
+	round32 := func(v float32) float32 { return float32(math.Round(float64(v))) }
+	if textLineH <= 0 {
+		textLineH = 12
+	}
+	if hpLineH < textLineH {
+		hpLineH = textLineH
+	}
+	tileCenterX := worldX + float32(engine.TileWidth)/2
+	// Delphi PlayScn 的 SayY 为格子原点加 32+16-95，随移动偏移。
+	defaultSayY := worldY - 47
+
+	if a.Type == ActorMonster {
+		centerX := tileCenterX
+		headTop := defaultSayY
+		nameY := worldY - 24 - textLineH/2
+		if hasVis && visW > 0 && visH > 0 {
+			left, top, w, h := a.spriteBounds(visHotX, visHotY, visW, visH)
+			// 怪物水平中心贴合可见身体中线，同时限制在格心 ±12px 内防止单侧长武器拉偏。
+			visCenterX := worldX + float32(left+w/2)
+			const maxCenterShift = 12
+			centerX = max(tileCenterX-maxCenterShift, min(tileCenterX+maxCenterShift, visCenterX))
+			headTop = worldY + float32(top)
+			nameY = worldY + float32(top+h/2) - textLineH/2
+		}
+		centerX = round32(centerX)
+		// 怪物黑框占 [hpBarY-1, hpBarY+5]，底边悬空在可见头顶上方 4px。
+		hpBarY := round32(headTop - 9)
+		barBottom := hpBarY + 5
+		hpTextY := round32((hpBarY - 1) - textLineH - 2)
+		nameY = round32(nameY)
+		if hasHP && nameY < barBottom+2 {
+			nameY = barBottom + 2
+		}
+		chatAnchorY := round32(headTop - 4)
+		if hasHP {
+			chatAnchorY = hpTextY
+		}
+		return actorLabelLayout{
+			centerX:     centerX,
+			hpBarY:      hpBarY,
+			hpTextY:     hpTextY,
+			nameY:       nameY,
+			chatAnchorY: chatAnchorY,
+		}
+	}
+
+	centerX := round32(tileCenterX)
+	y := defaultSayY
+	nameY := worldY - 24
+	if hasVis && visH > 0 {
+		_, top, _, h := a.spriteBounds(visHotX, visHotY, visW, visH)
+		y = min(y, worldY+float32(top)-4)
+		nameY = worldY + float32(top+h/2)
+	}
+	nameY = round32(nameY - textLineH/2)
+	hpBarY := round32(y - 4)
+	hpTextY := round32(hpBarY - hpLineH)
+	chatAnchorY := round32(y)
+	if hasHP {
+		chatAnchorY = hpTextY
+	}
+	return actorLabelLayout{
+		centerX:     centerX,
+		hpBarY:      hpBarY,
+		hpTextY:     hpTextY,
+		nameY:       nameY,
+		chatAnchorY: chatAnchorY,
+	}
+}
+
 // drawActorLabels 在地图和光照之上绘制角色名称、血量和聊天气泡。
 func (s *PlayScene) drawActorLabels(proj [16]float32, actors []*Actor) {
-	lineHeight := float32(14)
+	textLineH := float32(12)
+	hpLineH := float32(14)
 	if s.text != nil {
-		lineHeight = float32(max(14, s.text.LineHeight()))
+		textLineH = float32(s.text.LineHeight())
+		hpLineH = float32(max(14, s.text.LineHeight()))
 	}
 	var viewLeft, viewTop, viewRight, viewBottom float32
 	hasView := s.cam != nil
@@ -1519,79 +1684,58 @@ func (s *PlayScene) drawActorLabels(proj [16]float32, actors []*Actor) {
 			continue
 		}
 		if a.Death {
-			s.drawChatBubble(a, worldX, worldY-12, proj)
+			s.drawChatBubble(a, worldX+engine.TileWidth/2, worldY-12, proj)
 			continue
 		}
 
-		centerX := worldX + engine.TileWidth/2
-		// Delphi PlayScn 的 SayY 为格子原点加 32+16-95，随移动偏移。
-		y := worldY - 47
-		// 怪物按 DrawScrn 固定名字上沿，避免大型 Boss 的图片留白影响定位。
-		nameY := y + 30
-		if a.Type != ActorMonster {
-			nameY = worldY - 24
-			standFrame := HA.ActStand.Start
-			if a.MonAction != nil {
-				standFrame = a.MonAction.ActStand.Start
-			}
-			if info, ok := a.bodyInfoAtFrame(s.resources, standFrame); ok && info.Height > 0 {
-				_, top, _, height := a.spriteBounds(float64(info.HotX), float64(info.HotY), float64(info.Width), float64(info.Height))
-				y = min(y, worldY+float32(top)-4)
-				nameY = worldY + float32(top+height/2)
-			}
-			if s.text != nil {
-				nameY -= float32(s.text.LineHeight()) / 2
-			}
-		}
 		hp, maxHP := a.HP, a.MaxHP
 		if a == s.State.MySelf {
 			hp, maxHP = s.State.HP, s.State.MaxHP
 		}
+		visHotX, visHotY, visW, visH, hasVis := s.actorStandVisualBounds(a)
+		layout := computeActorLabelLayout(a, worldX, worldY, hasVis, visHotX, visHotY, visW, visH, textLineH, hpLineH, maxHP > 0)
+
 		if maxHP > 0 {
 			ratio := float32(clamp(hp, 0, maxHP)) / float32(maxHP)
 			if a.Type == ActorMonster {
-				// 黑框上沿在 SayY 上方 10 像素，红条向内缩 1 像素。
-				y -= 9
 				// 沿用旧版黑底红条，内侧上沿提亮，保留一像素暗边。
-				s.gl.DrawQuadColor(centerX-21, y-1, 42, 6, 0.05, 0.035, 0.03, 0.95, proj)
+				s.gl.DrawQuadColor(layout.centerX-21, layout.hpBarY-1, 42, 6, 0.05, 0.035, 0.03, 0.95, proj)
 				if ratio > 0 {
 					width := max(float32(1), 40*ratio)
-					s.gl.DrawQuadColor(centerX-20, y, width, 4, 0.63, 0.14, 0.11, 1, proj)
-					s.gl.DrawQuadColor(centerX-20, y, width, 1, 0.82, 0.32, 0.23, 1, proj)
+					s.gl.DrawQuadColor(layout.centerX-20, layout.hpBarY, width, 4, 0.63, 0.14, 0.11, 1, proj)
+					s.gl.DrawQuadColor(layout.centerX-20, layout.hpBarY, width, 1, 0.82, 0.32, 0.23, 1, proj)
 				}
 			} else {
-				y -= 4
-				s.gl.DrawQuadColor(centerX-20, y, 40, 4, 0.1, 0, 0, 0.8, proj)
+				s.gl.DrawQuadColor(layout.centerX-20, layout.hpBarY, 40, 4, 0.1, 0, 0, 0.8, proj)
 				if ratio > 0 {
-					s.gl.DrawQuadColor(centerX-20, y, 40*ratio, 4, 0.8, 0, 0, 0.8, proj)
+					s.gl.DrawQuadColor(layout.centerX-20, layout.hpBarY, 40*ratio, 4, 0.8, 0, 0, 0.8, proj)
 				}
 			}
 			if s.text != nil {
-				y -= lineHeight
 				label := a.hpLabelText(hp, maxHP)
-				x := centerX - float32(s.text.MeasureText(label))/2
+				x := layout.centerX - s.text.RenderWidth(label)/2
 				if a.Type == ActorMonster {
-					s.text.DrawTextOutline(label, x, y-1, 0.78, 0.76, 0.71, 1, 0, 0, 0, 0.9, proj)
+					s.text.DrawTextOutline(label, x, layout.hpTextY, 0.78, 0.76, 0.71, 1, 0, 0, 0, 0.9, proj)
 				} else {
-					s.text.DrawTextOutline(label, x, y, 1, 1, 1, 1, 0, 0, 0, 1, proj)
+					s.text.DrawTextOutline(label, x, layout.hpTextY, 1, 1, 1, 1, 0, 0, 0, 1, proj)
 				}
 			}
 		}
 		if s.text != nil && a.UserName != "" && !s.assistOptions.HideNames {
-			x := centerX - float32(s.text.MeasureText(a.UserName))/2
+			x := layout.centerX - s.text.RenderWidth(a.UserName)/2
 			r, g, b := nameColorRGB(a.NameColor)
 			// 普通怪物用灰白字，保留服务端指定的红名和黄名。
 			if a.Type == ActorMonster && (a.NameColor == 0 || a.NameColor == 255) {
 				r, g, b = 0.78, 0.81, 0.78
 			}
-			s.text.DrawTextOutline(a.UserName, x, nameY, r, g, b, 1, 0, 0, 0, 1, proj)
+			s.text.DrawTextOutline(a.UserName, x, layout.nameY, r, g, b, 1, 0, 0, 0, 1, proj)
 		}
-		s.drawChatBubble(a, worldX, y, proj)
+		s.drawChatBubble(a, layout.centerX, layout.chatAnchorY, proj)
 	}
 }
 
 // drawChatBubble 把发言绘制在角色头顶的血量区域上方。
-func (s *PlayScene) drawChatBubble(a *Actor, worldX, sayY float32, proj [16]float32) {
+func (s *PlayScene) drawChatBubble(a *Actor, centerX, sayY float32, proj [16]float32) {
 	if s.text == nil || a.SayLineCount == 0 {
 		return
 	}
@@ -1599,9 +1743,8 @@ func (s *PlayScene) drawChatBubble(a *Actor, worldX, sayY float32, proj [16]floa
 		return
 	}
 	bubbleY := sayY - float32(a.SayLineCount)*16
-	// Delphi SayX = tile 中心（+24），气泡逐行按 SayX - TextWidth/2 居中
+	// Delphi SayX = tile 中心（+24），气泡逐行按中心轴居中
 	// （PlayScn.pas:1232, DrawScrn.pas:338-344）。
-	centerX := worldX + engine.TileWidth/2
 	log.Logf(log.LevelTrace, "Render", "play chat bubble lines=%d centerX=%.0f bubbleY=%.0f", a.SayLineCount, centerX, bubbleY)
 	for i := 0; i < a.SayLineCount && i < 5; i++ {
 		if a.SayingArr[i] != "" {
@@ -1609,7 +1752,7 @@ func (s *PlayScene) drawChatBubble(a *Actor, worldX, sayY float32, proj [16]floa
 			if a.Death {
 				r, g, b = 0.5, 0.5, 0.5
 			}
-			lineX := centerX - float32(s.text.MeasureText(a.SayingArr[i]))/2
+			lineX := centerX - s.text.RenderWidth(a.SayingArr[i])/2
 			s.text.DrawText(a.SayingArr[i], lineX, bubbleY+float32(i)*14, r, g, b, 0.9, proj)
 		}
 	}
@@ -2746,9 +2889,9 @@ func (s *PlayScene) actorHitTest(a *Actor, wx, wy float64) bool {
 		hotX = float64(img.HotX)
 		hotY = float64(img.HotY)
 	} else {
-		// 取图失败时的兜底盒子（约一格宽、成人身高）。
+		// 取图失败时的兜底盒子（约一格宽、成人身高，居中落在格心）。
 		w, h = engine.TileWidth, 70
-		hotX, hotY = -engine.TileWidth/2, -70
+		hotX, hotY = 0, float64(engine.TileHeight)/2-h
 	}
 
 	left, top, w, h := a.spriteBounds(hotX, hotY, w, h)

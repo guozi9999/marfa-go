@@ -1455,13 +1455,20 @@ func (a *Actor) spriteScale() float64 {
 	return 1
 }
 
-// spriteBounds 计算相对地图格锚点的精灵边界。
+// spriteBounds 计算相对地图格锚点的精灵边界，缩放时以格心为基准以保持站位与头顶标签对齐。
 func (a *Actor) spriteBounds(hotX, hotY, width, height float64) (left, top, w, h float64) {
 	scale := a.spriteScale()
-	left = hotX * scale
+	if scale == 1 {
+		return hotX, hotY, width, height
+	}
+	const (
+		anchorX = float64(engine.TileWidth) / 2
+		anchorY = float64(engine.TileHeight) / 2
+	)
+	left = anchorX + (hotX-anchorX)*scale
+	top = anchorY + (hotY-anchorY)*scale
 	w = width * scale
 	h = height * scale
-	top = hotY * scale
 	return left, top, w, h
 }
 
