@@ -518,7 +518,8 @@ func (p *PlayObject) HandleGetDetailItem(msg SendMessage, server *netserver.TCPS
 			// 原版 TClientItem.DuraMax 为 Word，溢出行为与原版一致。
 			DuraMax: uint16(p.calcBuyPrice(npc, def, item)),
 		}
-		sb.WriteString(protocol.EncodeBuffer(append(protocol.EncodeClientItem(&ci), item.LootBonus)))
+		raw := append(protocol.EncodeClientItem(&ci), byte(item.LootBonus), byte(item.LootBonus>>8))
+		sb.WriteString(protocol.EncodeBuffer(raw))
 		sb.WriteByte('/')
 		count++
 	}

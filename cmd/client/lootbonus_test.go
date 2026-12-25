@@ -15,11 +15,13 @@ func TestLootBonusItemSyncAndTooltip(t *testing.T) {
 	gs.ItemDefs = map[int]*ClientItemDef{1: {Name: "长剑", StdMode: 5}}
 	equip := make([]byte, len(gs.UseItems)*protocol.ItemInstanceSize)
 	cases := []struct {
-		roll byte
+		roll uint16
 		hint string
 	}{
 		{10, "小极品  攻击 +10"}, {11, "小极品  魔法 +1"}, {30, "小极品  道术 +10"},
 		{protocol.LootBonusStatFirst + 20, "小极品  攻击 +20"},
+		{protocol.EncodeLootBonusStat(0, 88), "小极品  攻击 +88"},
+		{protocol.EncodeLootBonusStat(1, 100), "小极品  魔法 +100"},
 		{protocol.LootBonusSkillFirst + 1, "小极品  技能：大火球（法师以外职业可用）"},
 	}
 	bag := make([]byte, 2+len(cases)*protocol.ItemInstanceSize)
@@ -56,6 +58,9 @@ func TestLootBonusNameColor(t *testing.T) {
 	if c, ok := lootBonusNameColor(protocol.LootBonusStatFirst + 5); !ok || c != lootBonusStatColor {
 		t.Fatal("小极品属性名称应为橙色")
 	}
+	if c, ok := lootBonusNameColor(protocol.EncodeLootBonusStat(2, 95)); !ok || c != lootBonusStatColor {
+		t.Fatal("扩展小极品属性(+95)名称应为橙色")
+	}
 	if c, ok := lootBonusNameColor(protocol.LootBonusSkillFirst + 1); !ok || c != lootBonusSkillColor {
 		t.Fatal("附带技能装备名称应为紫色")
 	}
@@ -81,13 +86,19 @@ func TestLootBonusTooltipColorsNameLine(t *testing.T) {
 // 验证地面掉落名称携带的小极品编码被解析并用于名称颜色。
 func TestGroundItemLootBonusColor(t *testing.T) {
 	s := &PlayScene{groundItems: make(map[int32]*GroundItemInfo)}
-	bonus := byte(protocol.LootBonusSkillFirst + 1)
-	s.AddGroundItem(9, 1, 2, 3, "裁决之杖\x00"+string([]byte{bonus}))
+	bonus := uint16(protocol.LootBonusSkillFirst + 1)
+	s.AddGroundItem(9, 1, 2, 3, "裁决之杖\x00"+string(protocol.EncodeLootBonusGround(bonus)))
 	gi := s.groundItems[9]
 	if gi == nil || gi.Name != "裁决之杖" || gi.LootBonus != bonus {
 		t.Fatalf("地面物品解析=%+v", gi)
 	}
 	if got := s.groundItemNameColor(gi.Name, gi.LootBonus); got != lootBonusSkillColor {
 		t.Fatal("地面技能小极品名称应为紫色")
+	}
+	ext := protocol.EncodeLootBonusStat(0, 77)
+	s.AddGroundItem(10, 2, 2, 3, "屠龙\x00"+string(protocol.EncodeLootBonusGround(ext)))
+	gi2 := s.groundItems[10]
+	if gi2 == nil || gi2.LootBonus != ext || s.groundItemNameColor(gi2.Name, gi2.LootBonus) != lootBonusStatColor {
+		t.Fatalf("地面扩展小极品解析异常：%+v", gi2)
 	}
 }

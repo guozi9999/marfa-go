@@ -17,6 +17,7 @@ import (
 
 	"github.com/guozi9999/marfago/internal/gmconfig"
 	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 var (
@@ -126,11 +127,24 @@ type gmDropSummary struct {
 	PoolCount int    `json:"poolCount"`
 }
 
+type gmLootBonusSkillEntry struct {
+	ID      int    `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Weight  int    `json:"weight,omitempty"`
+	Enabled *bool  `json:"enabled,omitempty"`
+}
+
 type gmLootBonus struct {
-	Enabled     *bool `json:"enabled,omitempty"`
-	Chance      *int  `json:"chance,omitempty"`
-	SkillWeight int   `json:"skillWeight,omitempty"`
-	StatWeight  int   `json:"statWeight,omitempty"`
+	Enabled     *bool                   `json:"enabled,omitempty"`
+	Chance      *int                    `json:"chance,omitempty"`
+	SkillWeight int                     `json:"skillWeight,omitempty"`
+	StatWeight  int                     `json:"statWeight,omitempty"`
+	MinStat     *int                    `json:"minStat,omitempty"`
+	MaxStat     *int                    `json:"maxStat,omitempty"`
+	AllowDC     *bool                   `json:"allowDC,omitempty"`
+	AllowMC     *bool                   `json:"allowMC,omitempty"`
+	AllowSC     *bool                   `json:"allowSC,omitempty"`
+	Skills      []gmLootBonusSkillEntry `json:"skills,omitempty"`
 }
 
 func (s *app) loadKnownItemNames() []string {
@@ -178,21 +192,46 @@ func (s *app) loadKnownMonsterNames() []string {
 	return names
 }
 
+func defaultLootBonusWeb() gmLootBonus {
+	t := true
+	minS, maxS := 0, 20
+	return gmLootBonus{
+		Enabled: &t, SkillWeight: 1, StatWeight: 1,
+		MinStat: &minS, MaxStat: &maxS,
+		AllowDC: &t, AllowMC: &t, AllowSC: &t,
+	}
+}
+
 func (s *app) loadLootBonusForWeb() (gmLootBonus, bool) {
 	path := filepath.Join(s.configDir, "gameplay", "loot_bonus.jsonc")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		enabled := true
-		return gmLootBonus{Enabled: &enabled, SkillWeight: 1, StatWeight: 1}, false
+		return defaultLootBonusWeb(), false
 	}
 	var cfg gmLootBonus
 	if err := gmconfig.ParseJSONC(data, &cfg); err != nil {
-		enabled := true
-		return gmLootBonus{Enabled: &enabled, SkillWeight: 1, StatWeight: 1}, false
+		return defaultLootBonusWeb(), false
 	}
+	t := true
 	if cfg.Enabled == nil {
-		enabled := true
-		cfg.Enabled = &enabled
+		cfg.Enabled = &t
+	}
+	if cfg.AllowDC == nil {
+		cfg.AllowDC = &t
+	}
+	if cfg.AllowMC == nil {
+		cfg.AllowMC = &t
+	}
+	if cfg.AllowSC == nil {
+		cfg.AllowSC = &t
+	}
+	if cfg.MinStat == nil {
+		v := 0
+		cfg.MinStat = &v
+	}
+	if cfg.MaxStat == nil {
+		v := 20
+		cfg.MaxStat = &v
 	}
 	if cfg.SkillWeight == 0 && cfg.StatWeight == 0 {
 		cfg.SkillWeight, cfg.StatWeight = 1, 1
@@ -234,12 +273,14 @@ func (s *app) handleListDrops(w http.ResponseWriter, r *http.Request) {
 	lootBonus, lootBonusExists := s.loadLootBonusForWeb()
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(struct {
-		Tables          []gmDropSummary `json:"tables"`
-		Monsters        []string        `json:"monsters"`
-		Items           []string        `json:"items"`
-		LootBonus       gmLootBonus     `json:"lootBonus"`
-		LootBonusExists bool            `json:"lootBonusExists"`
-	}{list, s.loadKnownMonsterNames(), s.loadKnownItemNames(), lootBonus, lootBonusExists})
+		Tables          []gmDropSummary               `json:"tables"`
+		Monsters        []string                      `json:"monsters"`
+		Items           []string                      `json:"items"`
+		LootBonus       gmLootBonus                   `json:"lootBonus"`
+		LootBonusExists bool                          `json:"lootBonusExists"`
+		AllLootSkills   []protocol.LootBonusSkillInfo `json:"allLootSkills"`
+		MaxLootStat     int                           `json:"maxLootStat"`
+	}{list, s.loadKnownMonsterNames(), s.loadKnownItemNames(), lootBonus, lootBonusExists, protocol.LootBonusAllSkills(), protocol.LootBonusMaxStat})
 }
 
 func (s *app) handleGetDropFile(w http.ResponseWriter, r *http.Request) {
@@ -376,7 +417,7 @@ func (s *app) handleDeleteDropFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *app) handleSaveLootBonus(w http.ResponseWriter, r *http.Request) {
 	var cfg gmLootBonus
-	if !decodeStrictJSON(w, r, 16<<10, &cfg) {
+	if !decodeStrictJSON(w, r, 64<<10, &cfg) {
 		return
 	}
 	if cfg.Chance != nil && *cfg.Chance < 0 {
@@ -386,6 +427,28 @@ func (s *app) handleSaveLootBonus(w http.ResponseWriter, r *http.Request) {
 	if cfg.SkillWeight < 0 || cfg.StatWeight < 0 {
 		http.Error(w, "权重不能为负数", http.StatusBadRequest)
 		return
+	}
+	if cfg.MinStat != nil && (*cfg.MinStat < 0 || *cfg.MinStat > protocol.LootBonusMaxStat) {
+		http.Error(w, fmt.Sprintf("属性下限必须在 0–%d 之间", protocol.LootBonusMaxStat), http.StatusBadRequest)
+		return
+	}
+	if cfg.MaxStat != nil && (*cfg.MaxStat < 0 || *cfg.MaxStat > protocol.LootBonusMaxStat) {
+		http.Error(w, fmt.Sprintf("属性上限必须在 0–%d 之间", protocol.LootBonusMaxStat), http.StatusBadRequest)
+		return
+	}
+	if cfg.MinStat != nil && cfg.MaxStat != nil && *cfg.MinStat > *cfg.MaxStat {
+		http.Error(w, "属性下限不能大于属性上限", http.StatusBadRequest)
+		return
+	}
+	for i := range cfg.Skills {
+		if cfg.Skills[i].Weight < 0 {
+			http.Error(w, "技能权重不能为负数", http.StatusBadRequest)
+			return
+		}
+		if cfg.Skills[i].ID <= 0 && strings.TrimSpace(cfg.Skills[i].Name) == "" {
+			http.Error(w, "技能池中存在无效条目", http.StatusBadRequest)
+			return
+		}
 	}
 	dropsSaveMu.Lock()
 	defer dropsSaveMu.Unlock()

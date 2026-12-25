@@ -54,11 +54,16 @@
       <p>配置地图在哪里刷怪、刷什么怪、刷多少数量与刷新间隔。支持新增、修改位置/数量、删除与批量调整；保存后游戏服务端自动热重载。</p>
     </div>
     <div class="actions">
-      <a href="/" style="color: var(--accent); align-self: center">GM 操作</a>
-      <a href="/gameplay" style="color: var(--accent); align-self: center">玩法配置</a>
-      <a href="/drops" style="color: var(--accent); align-self: center">爆率配置</a>
-      <a href="/monsters" style="color: var(--accent); align-self: center">怪物配置</a>
-      <a href="/teleports" style="color: var(--accent); align-self: center">传送配置</a>
+      <a href="/" style="color: var(--accent); align-self: center">GM 运营</a>
+      <a href="/gameplay" style="color: var(--accent); align-self: center">玩法倍率</a>
+      <a href="/drops" style="color: var(--accent); align-self: center">爆率/小极品</a>
+      <a href="/items" style="color: var(--accent); align-self: center">物品装备</a>
+      <a href="/magics" style="color: var(--accent); align-self: center">技能数值</a>
+      <a href="/monsters" style="color: var(--accent); align-self: center">怪物属性</a>
+      <a href="/npcs" style="color: var(--accent); align-self: center">NPC/商店</a>
+      <a href="/maps" style="color: var(--accent); align-self: center">地图/传送门</a>
+      <a href="/teleports" style="color: var(--accent); align-self: center">传送员</a>
+      <a href="/server" style="color: var(--accent); align-self: center">核心参数</a>
       <a href="/scripts" style="color: var(--accent); align-self: center">Lua 脚本</a>
       <a href="/login" style="color: var(--accent); align-self: center" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
       <button id="reload">重新加载</button>

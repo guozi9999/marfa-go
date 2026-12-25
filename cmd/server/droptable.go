@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 type DropEntry struct {
@@ -48,12 +49,26 @@ type DropTable struct {
 	pools  map[string][]DropPool
 }
 
+// LootBonusSkillEntry 描述小极品可选技能池中的单个技能及其权重。
+type LootBonusSkillEntry struct {
+	ID      int    `json:"id,omitempty"`      // 技能 MagID（与 Name 任填其一）
+	Name    string `json:"name,omitempty"`    // 技能名称
+	Weight  int    `json:"weight,omitempty"`  // 权重（<=0 按 1 处理）
+	Enabled *bool  `json:"enabled,omitempty"` // nil 或 true 表示启用
+}
+
 // LootBonusConfig 控制怪物掉落装备的小极品生成规则（serverconfig/gameplay/loot_bonus.jsonc）。
 type LootBonusConfig struct {
-	Enabled     *bool `json:"enabled,omitempty"`
-	Chance      *int  `json:"chance,omitempty"`
-	SkillWeight int   `json:"skillWeight,omitempty"`
-	StatWeight  int   `json:"statWeight,omitempty"`
+	Enabled     *bool                 `json:"enabled,omitempty"`
+	Chance      *int                  `json:"chance,omitempty"`
+	SkillWeight int                   `json:"skillWeight,omitempty"`
+	StatWeight  int                   `json:"statWeight,omitempty"`
+	MinStat     *int                  `json:"minStat,omitempty"` // 属性最小增幅（默认 0，范围 0..100）
+	MaxStat     *int                  `json:"maxStat,omitempty"` // 属性最大增幅（默认 20，范围 0..100）
+	AllowDC     *bool                 `json:"allowDC,omitempty"` // 是否允许随机攻击（默认 true）
+	AllowMC     *bool                 `json:"allowMC,omitempty"` // 是否允许随机魔法（默认 true）
+	AllowSC     *bool                 `json:"allowSC,omitempty"` // 是否允许随机道术（默认 true）
+	Skills      []LootBonusSkillEntry `json:"skills,omitempty"`  // 自定义附带技能池；为空则沿用默认 5 项经典技能
 }
 
 func (c *LootBonusConfig) isEnabled() bool {
@@ -88,6 +103,55 @@ func (c *LootBonusConfig) weights() (skillWeight, statWeight int) {
 		stw = 0
 	}
 	return sw, stw
+}
+
+func (c *LootBonusConfig) statRange() (minPts, maxPts int) {
+	minPts, maxPts = 0, 20
+	if c == nil {
+		return minPts, maxPts
+	}
+	if c.MinStat != nil {
+		minPts = *c.MinStat
+	}
+	if c.MaxStat != nil {
+		maxPts = *c.MaxStat
+	}
+	if minPts < 0 {
+		minPts = 0
+	}
+	if minPts > protocol.LootBonusMaxStat {
+		minPts = protocol.LootBonusMaxStat
+	}
+	if maxPts < 0 {
+		maxPts = 0
+	}
+	if maxPts > protocol.LootBonusMaxStat {
+		maxPts = protocol.LootBonusMaxStat
+	}
+	if maxPts < minPts {
+		maxPts = minPts
+	}
+	return minPts, maxPts
+}
+
+func (c *LootBonusConfig) allowedStatKinds() []int {
+	if c == nil {
+		return []int{0, 1, 2}
+	}
+	kinds := make([]int, 0, 3)
+	if c.AllowDC == nil || *c.AllowDC {
+		kinds = append(kinds, 0)
+	}
+	if c.AllowMC == nil || *c.AllowMC {
+		kinds = append(kinds, 1)
+	}
+	if c.AllowSC == nil || *c.AllowSC {
+		kinds = append(kinds, 2)
+	}
+	if len(kinds) == 0 {
+		return []int{0, 1, 2}
+	}
+	return kinds
 }
 
 // LoadLootBonusConfig 读取可选的小极品配置文件；文件缺失时返回 nil（沿用默认规则）。

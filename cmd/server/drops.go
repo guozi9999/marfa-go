@@ -84,8 +84,7 @@ func applyLootBonusToItem(ui *protocol.UserItem, def *ItemDef, itemDB *ItemDB, c
 	}
 	chance := bonusCfg.effectiveChance(cfg)
 	if chance > 0 && isMonsterDropEquipment(def) && rand.Intn(chance) == 0 {
-		skillW, statW := bonusCfg.weights()
-		ui.LootBonus = rollLootBonusWeighted(def, itemDB.lootSkillBonuses, skillW, statW)
+		ui.LootBonus = rollLootBonusConfigured(def, itemDB, bonusCfg)
 	}
 }
 
@@ -131,29 +130,103 @@ func poolDropWeight(pool DropPool, multiplier int) int {
 	return min(num*mult, pool.Chance)
 }
 
+type weightedLootSkill struct {
+	code   uint16
+	weight int
+}
+
 // rollLootBonus 先等概率选择属性或技能，再从对应候选项抽取。
-func rollLootBonus(def *ItemDef, skills []byte) byte {
+func rollLootBonus(def *ItemDef, skills []uint16) uint16 {
 	return rollLootBonusWeighted(def, skills, 1, 1)
 }
 
-func rollLootBonusWeighted(def *ItemDef, skills []byte, skillWeight, statWeight int) byte {
-	totalWeight := skillWeight + statWeight
-	if len(skills) > 0 && skillWeight > 0 && (totalWeight <= 0 || rand.Intn(totalWeight) < skillWeight) {
-		var eligible [protocol.LootBonusSkillCount]byte
-		count := 0
-		for _, code := range skills {
-			_, job, _ := protocol.LootBonusSkill(code)
-			if def.Need >= 10 && def.Need <= 13 && uint16(def.NeedLevel) == uint16(job) {
+func rollLootBonusWeighted(def *ItemDef, skills []uint16, skillWeight, statWeight int) uint16 {
+	return rollLootBonusConfigured(def, &ItemDB{lootSkillBonuses: skills}, &LootBonusConfig{
+		SkillWeight: skillWeight,
+		StatWeight:  statWeight,
+	})
+}
+
+func resolveLootSkillCandidates(def *ItemDef, itemDB *ItemDB, cfg *LootBonusConfig) []weightedLootSkill {
+	var out []weightedLootSkill
+	canUse := func(code uint16) bool {
+		_, job, name := protocol.LootBonusSkill(code)
+		if name == "" {
+			return false
+		}
+		if def != nil && def.Need >= 10 && def.Need <= 13 && uint16(def.NeedLevel) == uint16(job) {
+			return false
+		}
+		return true
+	}
+	if cfg != nil && len(cfg.Skills) > 0 {
+		for _, entry := range cfg.Skills {
+			if entry.Enabled != nil && !*entry.Enabled {
 				continue
 			}
-			eligible[count] = code
-			count++
+			var code uint16
+			var ok bool
+			if entry.ID > 0 {
+				code, ok = protocol.LootBonusSkillByID(entry.ID)
+			} else if entry.Name != "" {
+				code, ok = protocol.LootBonusSkillByName(entry.Name)
+			}
+			if !ok || !canUse(code) {
+				continue
+			}
+			// 若 ItemDB 已加载技能表，校验该技能确实存在于当前技能配置中。
+			if itemDB != nil && len(itemDB.allLootSkillCodes) > 0 {
+				magID, _, _ := protocol.LootBonusSkill(code)
+				if _, exists := itemDB.allLootSkillCodes[magID]; !exists {
+					continue
+				}
+			}
+			w := entry.Weight
+			if w <= 0 {
+				w = 1
+			}
+			out = append(out, weightedLootSkill{code: code, weight: w})
 		}
-		if count > 0 {
-			return eligible[rand.Intn(count)]
+		return out
+	}
+	if itemDB != nil {
+		for _, code := range itemDB.lootSkillBonuses {
+			if canUse(code) {
+				out = append(out, weightedLootSkill{code: code, weight: 1})
+			}
 		}
 	}
-	return byte(protocol.LootBonusStatFirst + rand.Intn(protocol.LootBonusStatRolls))
+	return out
+}
+
+func rollLootBonusConfigured(def *ItemDef, itemDB *ItemDB, cfg *LootBonusConfig) uint16 {
+	skillWeight, statWeight := cfg.weights()
+	candidates := resolveLootSkillCandidates(def, itemDB, cfg)
+	totalWeight := skillWeight + statWeight
+	if len(candidates) > 0 && skillWeight > 0 && (totalWeight <= 0 || rand.Intn(totalWeight) < skillWeight) {
+		sumW := 0
+		for _, c := range candidates {
+			sumW += c.weight
+		}
+		if sumW > 0 {
+			pick := rand.Intn(sumW)
+			acc := 0
+			for _, c := range candidates {
+				acc += c.weight
+				if pick < acc {
+					return c.code
+				}
+			}
+		}
+	}
+	kinds := cfg.allowedStatKinds()
+	minPts, maxPts := cfg.statRange()
+	kind := kinds[rand.Intn(len(kinds))]
+	pts := minPts
+	if maxPts > minPts {
+		pts = minPts + rand.Intn(maxPts-minPts+1)
+	}
+	return protocol.EncodeLootBonusStat(kind, pts)
 }
 
 // plannedDrop 是实际落地前的待生成掉落项，便于掉落池与 Lua 钩子统一增删修改。

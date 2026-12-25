@@ -295,6 +295,32 @@ func (o *NpcObject) InitGoodsFromScript(script *NpcScript, itemDB *ItemDB, engin
 	}
 }
 
+// syncGoodsFromScript 在热重载 NPC 脚本后按新脚本重建补货表，并清理已下架的旧库存。
+func (o *NpcObject) syncGoodsFromScript(script *NpcScript, itemDB *ItemDB, engine *UserEngine) {
+	if !o.IsMerchant || script == nil {
+		return
+	}
+	o.mu.Lock()
+	o.RefillConfig = nil
+	if len(script.ItemTypes) > 0 {
+		o.ItemTypes = script.ItemTypes
+	}
+	o.mu.Unlock()
+	o.InitGoodsFromScript(script, itemDB, engine)
+	o.mu.Lock()
+	allowed := make(map[string]bool, len(o.RefillConfig))
+	for _, cfg := range o.RefillConfig {
+		allowed[cfg.ItemName] = true
+	}
+	for name := range o.GoodsList {
+		if !allowed[name] {
+			delete(o.GoodsList, name)
+			o.dirty = true
+		}
+	}
+	o.mu.Unlock()
+}
+
 func (o *NpcObject) RefillGoods(itemDB *ItemDB, engine *UserEngine) {
 	if itemDB == nil {
 		return

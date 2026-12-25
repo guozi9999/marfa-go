@@ -1,0 +1,297 @@
+<!doctype html>
+<!-- 本页面用于可视化管理地图属性（map_info.jsonc）、地图间传送门路线（map_routes.jsonc）与安全区（start_points.jsonc）。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>地图与传送门配置 · 游戏管理面板</title>
+<style>
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; --danger: #ffac9e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  main { max-width: 1420px; margin: auto; padding: 28px 22px; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 30px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px; }
+  nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; }
+  nav a[aria-current] { background: #2b3829; border-color: #53634c; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tab { padding: 8px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
+  .tab.active { background: #2b3829; border-color: var(--accent); color: var(--accent); font-weight: 700; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  input, select, button { min-height: 34px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 5px 8px; font: inherit; }
+  input[type=checkbox] { min-height: auto; width: 15px; height: 15px; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #182013; font-weight: 700; }
+  button.danger { border-color: #6b3b36; color: var(--danger); }
+  .scroll { overflow: auto; max-height: 68vh; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--muted); font-weight: 500; background: #1d272b; position: sticky; top: 0; }
+  td input[type=number] { width: 76px; }
+  .flag-chip { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #status { margin-top: 12px; min-height: 24px; color: var(--muted); }
+  #status.error { color: var(--danger); }
+</style>
+<main>
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+    <h1>地图属性、传送门与安全区</h1>
+    <div class="tools">
+      <button type="button" id="reloadBtn">重新加载</button>
+      <button type="button" class="primary" id="saveBtn" disabled>保存全部并热重载</button>
+    </div>
+  </div>
+  <nav aria-label="管理功能">
+    <a href="/">GM 运营</a>
+    <a href="/gameplay">玩法倍率</a>
+    <a href="/drops">爆率/小极品</a>
+    <a href="/items">物品装备</a>
+    <a href="/magics">技能数值</a>
+    <a href="/monsters">怪物属性</a>
+    <a href="/spawns">地图刷怪</a>
+    <a href="/npcs">NPC/商店</a>
+    <a href="/maps" aria-current="page">地图/传送门</a>
+    <a href="/teleports">传送员</a>
+    <a href="/server">核心参数</a>
+    <a href="/scripts">Lua 脚本</a>
+    <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
+  </nav>
+
+  <div class="tabs">
+    <button type="button" class="tab active" data-tab="maps">地图属性 (map_info)</button>
+    <button type="button" class="tab" data-tab="routes">踩点传送门 (map_routes)</button>
+    <button type="button" class="tab" data-tab="safe">安全区出生点 (start_points)</button>
+  </div>
+
+  <section class="panel" id="tab-maps">
+    <div class="toolbar">
+      <input id="mapSearch" type="search" placeholder="搜索地图编号、名称或属性" style="width:260px;">
+      <div class="tools">
+        <span id="mapCount" class="muted"></span>
+        <button type="button" id="addMapBtn">+ 新增地图定义</button>
+      </div>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th>编号</th><th>中文名</th><th>常用标志快捷开关</th><th>完整 Props（空格分隔）</th><th>复用地形 Source</th><th>操作</th></tr>
+        </thead>
+        <tbody id="mapsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-routes" hidden>
+    <div class="toolbar">
+      <input id="routeSearch" type="search" placeholder="搜索源地图或目标地图编号" style="width:260px;">
+      <div class="tools">
+        <span id="routeCount" class="muted"></span>
+        <button type="button" id="addRouteBtn">+ 新增传送门</button>
+      </div>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th>源地图</th><th>源 X</th><th>源 Y</th><th>目标地图</th><th>目标 X</th><th>目标 Y</th><th>操作</th></tr>
+        </thead>
+        <tbody id="routesBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-safe" hidden>
+    <div class="toolbar">
+      <span class="muted">安全区（进入该半径内禁止 PK，且为默认回城复活点候选）</span>
+      <button type="button" id="addSafeBtn">+ 新增安全区</button>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th>地图编号</th><th>中心 X</th><th>中心 Y</th><th>安全半径</th><th>操作</th></tr>
+        </thead>
+        <tbody id="safeBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const COMMON_FLAGS = ['SAFE', 'FIGHT', 'NORANDOMMOVE', 'NOPOSITIONMOVE', 'NORECALL', 'MINE', 'DARK', 'DAY'];
+  let version = '', maps = [], routes = [], startPoints = [], dirty = false;
+
+  function setStatus(msg, err = false) {
+    const el = byId('status');
+    el.textContent = msg;
+    el.classList.toggle('error', err);
+  }
+
+  function markDirty() { dirty = true; byId('saveBtn').disabled = false; }
+
+  function renderMaps() {
+    const q = byId('mapSearch').value.trim().toLowerCase();
+    const tbody = byId('mapsBody');
+    tbody.replaceChildren();
+    let shown = 0;
+    maps.forEach((m, idx) => {
+      const props = m.props || [];
+      const hay = ((m.index || '') + ' ' + (m.name || '') + ' ' + props.join(' ')).toLowerCase();
+      if (q && !hay.includes(q)) return;
+      if (shown >= 150 && !q) return; // 未搜索时限制渲染条数保持流畅
+      shown++;
+      const tr = tbody.insertRow();
+      const idxInp = document.createElement('input');
+      idxInp.value = m.index || ''; idxInp.style.width = '90px';
+      idxInp.addEventListener('input', () => { m.index = idxInp.value; markDirty(); });
+      tr.insertCell().appendChild(idxInp);
+
+      const nameInp = document.createElement('input');
+      nameInp.value = m.name || ''; nameInp.style.width = '140px';
+      nameInp.addEventListener('input', () => { m.name = nameInp.value; markDirty(); });
+      tr.insertCell().appendChild(nameInp);
+
+      const flagCell = tr.insertCell();
+      const propsInp = document.createElement('input');
+      propsInp.value = props.join(' '); propsInp.style.width = '240px';
+      const upperSet = () => new Set((m.props || []).map(p => p.toUpperCase()));
+      for (const fl of COMMON_FLAGS) {
+        const lb = document.createElement('label');
+        lb.className = 'flag-chip';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = upperSet().has(fl);
+        cb.addEventListener('change', () => {
+          let list = (m.props || []).filter(p => p.toUpperCase() !== fl);
+          if (cb.checked) list.push(fl);
+          m.props = list;
+          propsInp.value = list.join(' ');
+          markDirty();
+        });
+        lb.append(cb, fl);
+        flagCell.appendChild(lb);
+      }
+      propsInp.addEventListener('input', () => {
+        m.props = propsInp.value.trim() ? propsInp.value.trim().split(/\s+/) : [];
+        markDirty();
+      });
+      tr.insertCell().appendChild(propsInp);
+
+      const srcInp = document.createElement('input');
+      srcInp.value = m.source || ''; srcInp.style.width = '90px'; srcInp.placeholder = '可选';
+      srcInp.addEventListener('input', () => { m.source = srcInp.value.trim() || undefined; markDirty(); });
+      tr.insertCell().appendChild(srcInp);
+
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'danger'; del.textContent = '删';
+      del.addEventListener('click', () => { maps.splice(idx, 1); markDirty(); renderMaps(); });
+      tr.insertCell().appendChild(del);
+    });
+    byId('mapCount').textContent = q ? `匹配 ${shown} / 共 ${maps.length} 张图` : `显示前 ${shown} / 共 ${maps.length} 张图（可输入关键词筛选）`;
+  }
+
+  function renderRoutes() {
+    const q = byId('routeSearch').value.trim().toLowerCase();
+    const tbody = byId('routesBody');
+    tbody.replaceChildren();
+    let shown = 0;
+    routes.forEach((r, idx) => {
+      const hay = ((r.srcMap || '') + ' ' + (r.dstMap || '')).toLowerCase();
+      if (q && !hay.includes(q)) return;
+      if (shown >= 150 && !q) return;
+      shown++;
+      const tr = tbody.insertRow();
+      const mk = (key, type = 'text') => {
+        const inp = document.createElement('input');
+        inp.type = type; inp.value = r[key] ?? '';
+        if (type === 'text') inp.style.width = '100px';
+        inp.addEventListener('input', () => { r[key] = type === 'number' ? (Number(inp.value) || 0) : inp.value; markDirty(); });
+        tr.insertCell().appendChild(inp);
+      };
+      mk('srcMap'); mk('srcX', 'number'); mk('srcY', 'number');
+      mk('dstMap'); mk('dstX', 'number'); mk('dstY', 'number');
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'danger'; del.textContent = '删';
+      del.addEventListener('click', () => { routes.splice(idx, 1); markDirty(); renderRoutes(); });
+      tr.insertCell().appendChild(del);
+    });
+    byId('routeCount').textContent = q ? `匹配 ${shown} / 共 ${routes.length} 条` : `显示前 ${shown} / 共 ${routes.length} 条（可搜索筛选）`;
+  }
+
+  function renderSafe() {
+    const tbody = byId('safeBody');
+    tbody.replaceChildren();
+    startPoints.forEach((sp, idx) => {
+      const tr = tbody.insertRow();
+      const mk = (key, type = 'text') => {
+        const inp = document.createElement('input');
+        inp.type = type; inp.value = sp[key] ?? '';
+        if (type === 'text') inp.style.width = '110px';
+        inp.addEventListener('input', () => { sp[key] = type === 'number' ? (Number(inp.value) || 0) : inp.value; markDirty(); });
+        tr.insertCell().appendChild(inp);
+      };
+      mk('mapName'); mk('x', 'number'); mk('y', 'number'); mk('range', 'number');
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'danger'; del.textContent = '删';
+      del.addEventListener('click', () => { startPoints.splice(idx, 1); markDirty(); renderSafe(); });
+      tr.insertCell().appendChild(del);
+    });
+  }
+
+  async function loadAll() {
+    try {
+      const resp = await fetch('/api/maps');
+      if (!resp.ok) throw new Error(await resp.text());
+      const data = await resp.json();
+      version = data.version || '';
+      maps = data.maps || [];
+      routes = data.routes || [];
+      startPoints = data.startPoints || [];
+      dirty = false;
+      byId('saveBtn').disabled = true;
+      renderMaps(); renderRoutes(); renderSafe();
+      setStatus(`已加载 ${maps.length} 张地图、${routes.length} 条传送门、${startPoints.length} 个安全区。`);
+    } catch (e) {
+      setStatus('加载地图配置失败：' + e.message, true);
+    }
+  }
+
+  for (const btn of document.querySelectorAll('.tab')) {
+    btn.addEventListener('click', () => {
+      for (const b of document.querySelectorAll('.tab')) b.classList.toggle('active', b === btn);
+      for (const id of ['maps', 'routes', 'safe']) byId('tab-' + id).hidden = btn.dataset.tab !== id;
+    });
+  }
+
+  byId('addMapBtn').addEventListener('click', () => { maps.unshift({ index: '', name: '新地图', props: [] }); markDirty(); renderMaps(); });
+  byId('addRouteBtn').addEventListener('click', () => { routes.unshift({ srcMap: '0', srcX: 330, srcY: 270, dstMap: '3', dstX: 330, dstY: 330 }); markDirty(); renderRoutes(); });
+  byId('addSafeBtn').addEventListener('click', () => { startPoints.push({ mapName: '0', x: 330, y: 270, range: 10 }); markDirty(); renderSafe(); });
+
+  byId('saveBtn').addEventListener('click', async () => {
+    try {
+      const resp = await fetch('/api/maps', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version, maps, routes, startPoints })
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      const res = await resp.json();
+      version = res.version;
+      dirty = false;
+      byId('saveBtn').disabled = true;
+      setStatus(res.applied ? '地图/传送门/安全区已保存并热重载生效！' : '已保存（游戏服务端未启动）。');
+    } catch (e) {
+      setStatus('保存失败：' + e.message, true);
+    }
+  });
+
+  byId('mapSearch').addEventListener('input', renderMaps);
+  byId('routeSearch').addEventListener('input', renderRoutes);
+  byId('reloadBtn').addEventListener('click', () => { if (!dirty || confirm('丢弃未保存修改并重新加载？')) loadAll(); });
+  loadAll();
+</script>
+</html>

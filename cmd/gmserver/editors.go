@@ -181,7 +181,7 @@ func (s *app) handleSaveSpawns(w http.ResponseWriter, r *http.Request) {
 func (s *app) handleReloadConfig(w http.ResponseWriter, r *http.Request) {
 	target := strings.TrimSpace(r.PathValue("target"))
 	switch target {
-	case "all", "drops", "monsters", "items", "teleports", "scripts", "gameplay", "spawns":
+	case "all", "drops", "monsters", "items", "magics", "npcs", "maps", "server", "teleports", "scripts", "gameplay", "spawns":
 	default:
 		http.Error(w, "不支持的重载项", http.StatusBadRequest)
 		return

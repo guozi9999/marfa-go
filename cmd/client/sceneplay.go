@@ -35,7 +35,7 @@ type GroundItemInfo struct {
 	X, Y       int
 	Looks      int
 	Name       string
-	LootBonus  byte // 怪物掉落的小极品属性/技能编码
+	LootBonus  uint16 // 怪物掉落的小极品属性/技能编码
 	// FlashTime 记录落地时刻，驱动每物品独立的闪光相位
 	// （Delphi DropItem.FlashTime，PlayScn.pas:1352-1357）。
 	FlashTime int64
@@ -623,10 +623,10 @@ func (s *PlayScene) toggleMinimap() {
 
 func (s *PlayScene) AddGroundItem(id int32, x, y, looks int, name string) {
 	// 服务端在名称后以 NUL 分隔附加小极品编码，用于名称着色。
-	var lootBonus byte
+	var lootBonus uint16
 	if i := strings.IndexByte(name, 0); i >= 0 {
 		if i+1 < len(name) {
-			lootBonus = name[i+1]
+			lootBonus = protocol.DecodeLootBonusGround([]byte(name[i+1:]))
 		}
 		name = name[:i]
 	}
@@ -1394,7 +1394,7 @@ func (s *PlayScene) drawGroundItemIcon(gi *GroundItemInfo, proj [16]float32) {
 
 // groundItemNameColor 为小极品装备着品质色；普通掉落用柔和白字，
 // 标绿 GeeM2 特殊物品和角色标记的优先拾取物品。
-func (s *PlayScene) groundItemNameColor(name string, lootBonus byte) [4]float32 {
+func (s *PlayScene) groundItemNameColor(name string, lootBonus uint16) [4]float32 {
 	if color, ok := lootBonusNameColor(lootBonus); ok {
 		return color
 	}
@@ -2354,7 +2354,7 @@ func (s *PlayScene) OnMouseMove(x, y float64) {
 	// s.Pixels[dx,dy]<>0；ClMain.pas:2098-2107），同格多物品名以 '\' 聚合。
 	hoverItem := ""
 	s.focusItemID = 0
-	var hoverLoot byte
+	var hoverLoot uint16
 	var hoverNames []string
 	for _, gi := range s.sortedGroundItems() {
 		if gi.X != tx || gi.Y != ty || !s.groundItemVisible(gi) {

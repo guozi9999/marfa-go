@@ -177,7 +177,7 @@ type UserItem struct {
 	Dura      uint16   // 当前耐久
 	DuraMax   uint16   // 最大耐久
 	BtValue   [14]byte // 自定义数值（升级属性等）
-	LootBonus byte     // 怪物掉落的小极品属性，编码见 LootBonusStats
+	LootBonus uint16   // 怪物掉落的小极品属性，编码见 LootBonusStats / LootBonusSkill
 }
 
 // ClientItem 是带完整定义的客户端物品。

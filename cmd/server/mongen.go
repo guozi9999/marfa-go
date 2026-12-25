@@ -189,6 +189,37 @@ func (e *UserEngine) LoadNpcs() {
 	log.Logf(log.LevelInfo, "MonGen", "spawned %d NPCs + %d merchants from config", npcCount, merchantCount)
 }
 
+// ReloadNpcs 热重载 NPC 列表、商人列表与商店商品脚本：
+// 先保存脏数据并移除旧 NPC（通知视野内玩家消失），重新加载后再同步商人货架并通知视野出现。
+func (e *UserEngine) ReloadNpcs() {
+	if e.npcConfigDir == "" {
+		return
+	}
+	e.ProcessNpcs()
+	for _, old := range e.Npcs {
+		if old == nil || old.envir == nil {
+			continue
+		}
+		old.SendRefMsg(RM_DISAPPEAR, 0, 0, 0, "")
+		old.envir.RemoveObject(old.CurrX, old.CurrY, OS_MOVINGOBJECT, old)
+	}
+	e.Npcs = nil
+	e.LoadNpcs()
+	for _, npc := range e.Npcs {
+		if npc == nil {
+			continue
+		}
+		if npc.IsMerchant {
+			if script := npc.GetScript(); script != nil {
+				npc.syncGoodsFromScript(script, e.ItemDB, e)
+			}
+		}
+		if npc.envir != nil {
+			npc.SendRefMsg(RM_TURN, npc.Dir, npc.CurrX, npc.CurrY, "")
+		}
+	}
+}
+
 // buildShopBuyableCatalog 汇总所有可购买商店实际出售的商品索引。
 // 商人初始化是惰性的，这里按与 InitGoodsFromScript 相同的规则预扫描脚本，
 // 让客户端内挂能把商店可买装备归入初级，其余装备归入中高级。

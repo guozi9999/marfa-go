@@ -1,0 +1,475 @@
+<!doctype html>
+<!-- 本页面用于增删改 NPC / 商人，并可视化编辑各商店出售道具、价格倍率、能力开关与对话脚本。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NPC 与商店配置 · 游戏管理面板</title>
+<style>
+  :root { color-scheme: dark; --bg: #111619; --panel: #192125; --line: #364247; --text: #f0f3ee; --muted: #aebdb8; --accent: #d9eea1; --danger: #ffac9e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  main { max-width: 1420px; margin: auto; padding: 28px 22px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 30px; }
+  h2 { font-size: 18px; }
+  h3 { font-size: 15px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px; }
+  nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; }
+  nav a[aria-current] { background: #2b3829; border-color: #53634c; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tab { padding: 8px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
+  .tab.active { background: #2b3829; border-color: var(--accent); color: var(--accent); font-weight: 700; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(420px, 1fr); gap: 16px; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .form-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 12px 16px; border-bottom: 1px solid var(--line); background: #151d20; }
+  label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+  label.inline { display: inline-flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; font-size: 14px; }
+  input, select, button, textarea { min-height: 34px; border-radius: 6px; border: 1px solid var(--line); background: #11191c; color: var(--text); padding: 5px 9px; font: inherit; }
+  textarea { width: 100%; min-height: 170px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; resize: vertical; }
+  input[type=checkbox] { min-height: auto; width: 16px; height: 16px; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #182013; font-weight: 700; }
+  button.danger { border-color: #6b3b36; color: var(--danger); }
+  .scroll { overflow: auto; max-height: 66vh; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
+  th, td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--muted); font-weight: 500; background: #1d272b; position: sticky; top: 0; }
+  tr.active { background: #263329; }
+  td input { width: 100%; min-width: 58px; }
+  td input.num { width: 66px; }
+  .script-body { padding: 16px; display: grid; gap: 14px; }
+  .caps-grid { display: flex; flex-wrap: wrap; gap: 10px 14px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #status { margin-top: 12px; min-height: 24px; color: var(--muted); }
+  #status.error { color: var(--danger); }
+  @media (max-width: 1080px) { .layout { grid-template-columns: 1fr; } }
+</style>
+<main>
+  <h1>NPC 与商店配置</h1>
+  <nav aria-label="管理功能">
+    <a href="/">GM 运营</a>
+    <a href="/gameplay">玩法倍率</a>
+    <a href="/drops">爆率/小极品</a>
+    <a href="/items">物品装备</a>
+    <a href="/magics">技能数值</a>
+    <a href="/monsters">怪物属性</a>
+    <a href="/spawns">地图刷怪</a>
+    <a href="/npcs" aria-current="page">NPC/商店</a>
+    <a href="/maps">地图/传送门</a>
+    <a href="/teleports">传送员</a>
+    <a href="/server">核心参数</a>
+    <a href="/scripts">Lua 脚本</a>
+    <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
+  </nav>
+
+  <div class="tabs">
+    <button type="button" class="tab active" data-tab="merchant">商人 NPC（商店）</button>
+    <button type="button" class="tab" data-tab="npc">普通 NPC（功能/任务）</button>
+    <div style="flex:1"></div>
+    <button type="button" id="reloadBtn">重新加载</button>
+    <button type="button" class="primary" id="saveListBtn" disabled>保存 NPC 列表并热重载</button>
+  </div>
+
+  <div class="layout">
+    <section class="panel" aria-label="NPC 列表">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="搜索名称、脚本ID或地图" style="flex:1; min-width:160px;">
+        <span id="countInfo" class="muted"></span>
+      </div>
+      <form class="form-bar" id="addForm">
+        <label>名称<input id="addName" required placeholder="例如 新手药店" style="width:120px"></label>
+        <label id="addIdWrap">脚本ID<input id="addId" placeholder="留空同名称" style="width:110px"></label>
+        <label>地图<input id="addMap" list="mapChoices" required placeholder="如 0" style="width:88px"></label>
+        <label>X<input id="addX" type="number" min="0" value="330" required style="width:74px"></label>
+        <label>Y<input id="addY" type="number" min="0" value="270" required style="width:74px"></label>
+        <label>外观 Body<input id="addBody" type="number" min="0" value="0" style="width:74px"></label>
+        <button type="submit" class="primary">+ 新增</button>
+      </form>
+      <div class="scroll">
+        <table>
+          <thead id="listHead"></thead>
+          <tbody id="listBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="商店与脚本编辑器">
+      <div class="toolbar">
+        <h2 id="scriptTitle">点击左侧「商店/脚本」编辑出售道具与对话</h2>
+        <div class="tools">
+          <label class="inline"><input id="rawMode" type="checkbox"> 源码模式</label>
+          <button type="button" class="primary" id="saveScriptBtn" disabled>保存脚本并热重载</button>
+        </div>
+      </div>
+      <div class="script-body" id="scriptBody" hidden>
+        <div id="merchantSettings" style="display:grid; gap:12px;">
+          <div style="display:flex; flex-wrap:wrap; gap:12px;">
+            <label>价格比率（%100 为原价，最低 55）
+              <input id="priceRate" type="number" min="55" max="500" value="100" style="width:110px">
+            </label>
+            <label style="flex:1; min-width:180px;">可收购/修理的物品 StdMode（逗号分隔，如 5,6 为武器，0 为药品）
+              <input id="itemTypes" type="text" placeholder="例如 0,3,4,5,6">
+            </label>
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:6px;">商人功能开关（对应脚本顶部能力声明）</div>
+            <div class="caps-grid" id="capsGrid"></div>
+          </div>
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <h3>商店出售道具列表（[goods]）</h3>
+              <button type="button" id="addGoodBtn">+ 添加出售道具</button>
+            </div>
+            <div class="scroll" style="max-height:240px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>道具名称</th>
+                    <th style="width:82px">库存上限</th>
+                    <th style="width:88px">补货(小时)</th>
+                    <th style="width:58px">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="goodsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="dialogSection">
+          <label>NPC 对话脚本（[@main] 等段落）
+            <textarea id="dialogText"></textarea>
+          </label>
+        </div>
+
+        <div id="rawSection" hidden>
+          <label>脚本原文（.txt）
+            <textarea id="rawText" style="min-height:360px;"></textarea>
+          </label>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <p id="status" role="status" aria-live="polite"></p>
+  <datalist id="mapChoices"></datalist>
+  <datalist id="itemChoices"></datalist>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const CAPS = [
+    ['buy', '出售商品 (@buy)'],
+    ['sell', '回收物品 (@sell)'],
+    ['repair', '普通修理 (@repair)'],
+    ['s_repair', '特殊修理 (@s_repair)'],
+    ['storage', '仓库存入 (@storage)'],
+    ['getback', '仓库取出 (@getback)'],
+    ['makedrug', '炼药 (@makedrug)'],
+    ['upgradenow', '武器升级 (@upgradenow)'],
+    ['getbackupgnow', '取回升级武器 (@getbackupgnow)']
+  ];
+  let tab = 'merchant', version = '', npcs = [], merchants = [], mapNames = {}, dirty = false;
+  let currentScript = null; // { kind, key, label, goods, ... }
+
+  function setStatus(msg, err = false) {
+    const el = byId('status');
+    el.textContent = msg;
+    el.classList.toggle('error', err);
+  }
+
+  function mapTitle(id) {
+    const k = (id || '').toLowerCase();
+    return mapNames[k] ? mapNames[k] + ' (' + id + ')' : id;
+  }
+
+  function markDirty() {
+    dirty = true;
+    byId('saveListBtn').disabled = false;
+  }
+
+  function initCaps() {
+    const box = byId('capsGrid');
+    box.replaceChildren();
+    for (const [key, label] of CAPS) {
+      const lb = document.createElement('label');
+      lb.className = 'inline';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.dataset.cap = key;
+      lb.append(cb, label);
+      box.appendChild(lb);
+    }
+  }
+
+  function renderList() {
+    const q = byId('search').value.trim().toLowerCase();
+    const head = byId('listHead');
+    const body = byId('listBody');
+    head.replaceChildren();
+    body.replaceChildren();
+    byId('addIdWrap').hidden = tab !== 'merchant';
+
+    const trH = head.insertRow();
+    const cols = tab === 'merchant'
+      ? ['名称', '脚本ID', '地图', 'X', 'Y', '外观', '操作']
+      : ['名称', 'Race', '地图', 'X', 'Y', '外观', '操作'];
+    for (const c of cols) {
+      const th = document.createElement('th');
+      th.textContent = c;
+      trH.appendChild(th);
+    }
+
+    const list = tab === 'merchant' ? merchants : npcs;
+    let shown = 0;
+    list.forEach((item, idx) => {
+      const hay = ((item.name || '') + ' ' + (item.id || '') + ' ' + (item.mapName || '') + ' ' + (mapNames[(item.mapName || '').toLowerCase()] || '')).toLowerCase();
+      if (q && !hay.includes(q)) return;
+      shown++;
+      const tr = body.insertRow();
+      const scriptKey = tab === 'merchant' ? (item.id + '-' + item.mapName) : (item.name + '-' + item.mapName);
+      if (currentScript && currentScript.kind === tab && currentScript.key === scriptKey) tr.className = 'active';
+
+      const makeInput = (val, onChange, type = 'text', cls = '') => {
+        const inp = document.createElement('input');
+        inp.type = type;
+        if (cls) inp.className = cls;
+        inp.value = val ?? '';
+        inp.addEventListener('input', () => { onChange(type === 'number' ? (Number(inp.value) || 0) : inp.value); markDirty(); });
+        return inp;
+      };
+      tr.insertCell().appendChild(makeInput(item.name, v => { item.name = v; }));
+      if (tab === 'merchant') {
+        tr.insertCell().appendChild(makeInput(item.id, v => { item.id = v; }));
+      } else {
+        tr.insertCell().appendChild(makeInput(item.race, v => { item.race = v; }, 'number', 'num'));
+      }
+      const mapInp = makeInput(item.mapName, v => { item.mapName = v; }, 'text', 'num');
+      mapInp.setAttribute('list', 'mapChoices');
+      mapInp.title = mapTitle(item.mapName);
+      tr.insertCell().appendChild(mapInp);
+      tr.insertCell().appendChild(makeInput(item.x, v => { item.x = v; }, 'number', 'num'));
+      tr.insertCell().appendChild(makeInput(item.y, v => { item.y = v; }, 'number', 'num'));
+      tr.insertCell().appendChild(makeInput(item.body, v => { item.body = v; }, 'number', 'num'));
+
+      const act = tr.insertCell();
+      act.style.display = 'flex';
+      act.style.gap = '6px';
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.textContent = tab === 'merchant' ? '商店/脚本' : '脚本';
+      editBtn.addEventListener('click', () => openScript(tab, scriptKey, item.name + ' (' + mapTitle(item.mapName) + ')'));
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'danger';
+      delBtn.textContent = '删';
+      delBtn.addEventListener('click', () => {
+        list.splice(idx, 1);
+        markDirty();
+        renderList();
+      });
+      act.append(editBtn, delBtn);
+    });
+    byId('countInfo').textContent = `显示 ${shown} / 共 ${list.length} 个`;
+  }
+
+  function renderGoods() {
+    const tbody = byId('goodsBody');
+    tbody.replaceChildren();
+    if (!currentScript) return;
+    currentScript.goods.forEach((g, idx) => {
+      const tr = tbody.insertRow();
+      const nameInp = document.createElement('input');
+      nameInp.value = g.itemName || '';
+      nameInp.setAttribute('list', 'itemChoices');
+      nameInp.placeholder = '输入道具名称';
+      nameInp.addEventListener('input', () => { g.itemName = nameInp.value; });
+      tr.insertCell().appendChild(nameInp);
+
+      const cntInp = document.createElement('input');
+      cntInp.type = 'number'; cntInp.min = '1'; cntInp.value = g.count || 10;
+      cntInp.addEventListener('input', () => { g.count = Number(cntInp.value) || 1; });
+      tr.insertCell().appendChild(cntInp);
+
+      const refInp = document.createElement('input');
+      refInp.type = 'number'; refInp.min = '1'; refInp.value = g.refillTime || 1;
+      refInp.addEventListener('input', () => { g.refillTime = Number(refInp.value) || 1; });
+      tr.insertCell().appendChild(refInp);
+
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'danger'; del.textContent = '删';
+      del.addEventListener('click', () => { currentScript.goods.splice(idx, 1); renderGoods(); });
+      tr.insertCell().appendChild(del);
+    });
+  }
+
+  async function openScript(kind, key, label) {
+    try {
+      const resp = await fetch(`/api/npcs/script?kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(key)}`);
+      if (!resp.ok) throw new Error(await resp.text());
+      const data = await resp.json();
+      currentScript = {
+        kind, key, label,
+        goods: data.goods || [],
+        raw: data.raw || ''
+      };
+      byId('scriptTitle').textContent = (kind === 'merchant' ? '商店配置：' : 'NPC 脚本：') + label + (data.exists ? '' : '（新建脚本）');
+      byId('scriptBody').hidden = false;
+      byId('saveScriptBtn').disabled = false;
+      byId('merchantSettings').hidden = kind !== 'merchant' || byId('rawMode').checked;
+      byId('dialogSection').hidden = byId('rawMode').checked;
+      byId('rawSection').hidden = !byId('rawMode').checked;
+
+      byId('priceRate').value = data.priceRate || 100;
+      byId('itemTypes').value = (data.itemTypes || []).join(',');
+      const caps = new Set(data.capabilities || []);
+      for (const cb of document.querySelectorAll('#capsGrid input[type=checkbox]')) {
+        cb.checked = caps.has(cb.dataset.cap);
+      }
+      byId('dialogText').value = data.dialog || '';
+      byId('rawText').value = data.raw || '';
+      renderGoods();
+      renderList();
+      setStatus('正在编辑：' + key + '.txt');
+    } catch (e) {
+      setStatus('读取脚本失败：' + e.message, true);
+    }
+  }
+
+  async function loadAll() {
+    try {
+      const resp = await fetch('/api/npcs');
+      if (!resp.ok) throw new Error(await resp.text());
+      const data = await resp.json();
+      version = data.version || '';
+      npcs = data.npcs || [];
+      merchants = data.merchants || [];
+      mapNames = data.mapNames || {};
+      dirty = false;
+      byId('saveListBtn').disabled = true;
+
+      const mapDL = byId('mapChoices');
+      mapDL.replaceChildren();
+      for (const [id, title] of Object.entries(mapNames)) {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.label = title + ' (' + id + ')';
+        mapDL.appendChild(opt);
+      }
+      const itemDL = byId('itemChoices');
+      itemDL.replaceChildren();
+      for (const it of (data.items || [])) {
+        const opt = document.createElement('option');
+        opt.value = it;
+        itemDL.appendChild(opt);
+      }
+      renderList();
+      setStatus(`已加载 ${merchants.length} 个商人、${npcs.length} 个普通 NPC。`);
+    } catch (e) {
+      setStatus('加载 NPC 列表失败：' + e.message, true);
+    }
+  }
+
+  for (const btn of document.querySelectorAll('.tab')) {
+    btn.addEventListener('click', () => {
+      tab = btn.dataset.tab;
+      for (const b of document.querySelectorAll('.tab')) b.classList.toggle('active', b === btn);
+      renderList();
+    });
+  }
+
+  byId('addForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = byId('addName').value.trim();
+    const mapName = byId('addMap').value.trim();
+    const x = Number(byId('addX').value) || 0;
+    const y = Number(byId('addY').value) || 0;
+    const body = Number(byId('addBody').value) || 0;
+    if (!name || !mapName) return;
+    if (tab === 'merchant') {
+      const id = byId('addId').value.trim() || name;
+      merchants.unshift({ id, mapName, x, y, name, face: 0, body, castle: 0 });
+    } else {
+      npcs.unshift({ name, race: 0, mapName, x, y, face: 0, body });
+    }
+    byId('addName').value = '';
+    byId('addId').value = '';
+    markDirty();
+    renderList();
+    setStatus(`已添加「${name}」，请点击「保存 NPC 列表并热重载」。`);
+  });
+
+  byId('saveListBtn').addEventListener('click', async () => {
+    try {
+      const resp = await fetch('/api/npcs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version, npcs, merchants })
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      const res = await resp.json();
+      version = res.version;
+      dirty = false;
+      byId('saveListBtn').disabled = true;
+      setStatus(res.applied ? 'NPC 列表已保存并热重载生效！' : 'NPC 列表已保存（游戏服务端未启动）。');
+    } catch (e) {
+      setStatus('保存 NPC 列表失败：' + e.message, true);
+    }
+  });
+
+  byId('addGoodBtn').addEventListener('click', () => {
+    if (!currentScript) return;
+    currentScript.goods.push({ itemName: '', count: 20, refillTime: 1 });
+    renderGoods();
+  });
+
+  byId('rawMode').addEventListener('change', () => {
+    if (!currentScript) return;
+    const raw = byId('rawMode').checked;
+    byId('merchantSettings').hidden = raw || currentScript.kind !== 'merchant';
+    byId('dialogSection').hidden = raw;
+    byId('rawSection').hidden = !raw;
+  });
+
+  byId('saveScriptBtn').addEventListener('click', async () => {
+    if (!currentScript) return;
+    const rawMode = byId('rawMode').checked;
+    const caps = [...document.querySelectorAll('#capsGrid input:checked')].map(cb => cb.dataset.cap);
+    const itemTypes = byId('itemTypes').value.split(/[,，\s]+/).map(s => Number(s)).filter(n => Number.isInteger(n) && n >= 0 && String(n) !== 'NaN');
+    const payload = {
+      kind: currentScript.kind,
+      key: currentScript.key,
+      rawMode,
+      raw: byId('rawText').value,
+      priceRate: Number(byId('priceRate').value) || 100,
+      itemTypes,
+      capabilities: caps,
+      goods: currentScript.goods.filter(g => (g.itemName || '').trim() !== ''),
+      dialog: byId('dialogText').value
+    };
+    try {
+      const resp = await fetch('/api/npcs/script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      const res = await resp.json();
+      byId('rawText').value = res.raw || '';
+      setStatus(res.applied ? '商店商品与脚本已保存并立即热生效！' : '商店商品与脚本已保存（游戏服务端未启动）。');
+    } catch (e) {
+      setStatus('保存脚本失败：' + e.message, true);
+    }
+  });
+
+  byId('search').addEventListener('input', renderList);
+  byId('reloadBtn').addEventListener('click', () => {
+    if (!dirty || confirm('有未保存的 NPC 列表修改，确定重新加载吗？')) loadAll();
+  });
+  initCaps();
+  loadAll();
+</script>
+</html>

@@ -2359,8 +2359,10 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 				MakeIndex: item.MakeIndex,
 				Def:       stdItemToDef(&item.S),
 			}
-			if len(raw) > protocol.ClientItemSize {
-				bag.LootBonus = raw[protocol.ClientItemSize]
+			if len(raw) >= protocol.ClientItemSize+2 {
+				bag.LootBonus = binary.LittleEndian.Uint16(raw[protocol.ClientItemSize : protocol.ClientItemSize+2])
+			} else if len(raw) > protocol.ClientItemSize {
+				bag.LootBonus = uint16(raw[protocol.ClientItemSize])
 			}
 			st.ShopGoods = append(st.ShopGoods, ShopItem{
 				Name:    item.S.GetName(),

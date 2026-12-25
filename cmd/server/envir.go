@@ -88,7 +88,7 @@ func encodeGroundItemName(item *GroundItem) string {
 	}
 	name := item.Name
 	if item.UserItem != nil && item.UserItem.LootBonus != 0 {
-		name += "\x00" + string([]byte{item.UserItem.LootBonus})
+		name += "\x00" + string(protocol.EncodeLootBonusGround(item.UserItem.LootBonus))
 	}
 	return protocol.EncodeString(name)
 }

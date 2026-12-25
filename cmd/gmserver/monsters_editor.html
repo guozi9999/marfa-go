@@ -45,12 +45,17 @@
 <main>
   <h1>怪物配置（monster_db.jsonc）</h1>
   <nav aria-label="管理功能">
-    <a href="/">GM 操作</a>
-    <a href="/gameplay">玩法配置</a>
-    <a href="/drops">爆率配置</a>
-    <a href="/monsters" aria-current="page">怪物配置</a>
-    <a href="/spawns">怪物刷新</a>
-    <a href="/teleports">传送配置</a>
+    <a href="/">GM 运营</a>
+    <a href="/gameplay">玩法倍率</a>
+    <a href="/drops">爆率/小极品</a>
+    <a href="/items">物品装备</a>
+    <a href="/magics">技能数值</a>
+    <a href="/monsters" aria-current="page">怪物属性</a>
+    <a href="/spawns">地图刷怪</a>
+    <a href="/npcs">NPC/商店</a>
+    <a href="/maps">地图/传送门</a>
+    <a href="/teleports">传送员</a>
+    <a href="/server">核心参数</a>
     <a href="/scripts">Lua 脚本</a>
     <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
   </nav>

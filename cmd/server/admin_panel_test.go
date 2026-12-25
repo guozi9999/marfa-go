@@ -186,3 +186,97 @@ func TestAdminControlReloadConfig(t *testing.T) {
 		t.Fatalf("无效配置覆盖了在线刷新点：%d", got)
 	}
 }
+
+func TestAdminExtendedOpsAndReloads(t *testing.T) {
+	configDir := t.TempDir()
+	env := newTestEnv(10, 10)
+	env.Name = "0"
+	maps := NewMapManager("")
+	maps.maps["0"] = env
+	engine := NewUserEngine(nil, maps)
+	engine.Config = &ServerConfig{}
+	engine.ItemDB = newTestItemDB(ItemDef{Idx: 1, Name: "裁决之杖", StdMode: 5, Price: 1000})
+	engine.MagicDB = &MagicDB{
+		byID:   map[int]*MagicDef{26: {MagID: 26, MagName: "烈火剑法", Job: 0}},
+		byName: map[string]*MagicDef{"烈火剑法": {MagID: 26, MagName: "烈火剑法", Job: 0}},
+	}
+	engine.Castle = NewCastleObject(*DefaultCastleConfig())
+
+	p, server := newTestPlayer()
+	p.ID = 77
+	p.Name = "测试勇士"
+	p.Engine = engine
+	p.ItemDB = engine.ItemDB
+	p.MagicDB = engine.MagicDB
+	p.envir = env
+	p.MapName = "0"
+	p.WAbil.Level = 10
+	engine.AddPlayer(p)
+
+	panel := startTestAdminControl(t, configDir, engine, server)
+
+	// 1. 调等级与授予技能
+	if rec := controlRequest(panel, http.MethodPost, "/api/gm/actions", `{"action":"set-level","player":77,"amount":45}`, testAdminToken); rec.Code != http.StatusOK {
+		t.Fatalf("set-level 失败：%d %s", rec.Code, rec.Body)
+	}
+	if p.WAbil.Level != 45 {
+		t.Fatalf("等级期望 45，实际 %d", p.WAbil.Level)
+	}
+	if rec := controlRequest(panel, http.MethodPost, "/api/gm/actions", `{"action":"set-skill","player":77,"item":"烈火剑法","amount":3}`, testAdminToken); rec.Code != http.StatusOK {
+		t.Fatalf("set-skill 失败：%d %s", rec.Code, rec.Body)
+	}
+	if pm := p.findMagic(26); pm == nil || pm.Level != 3 {
+		t.Fatalf("技能未授予或等级不对：%+v", pm)
+	}
+
+	// 2. 全服公告、封禁/解封与沙巴克攻城
+	if rec := controlRequest(panel, http.MethodPost, "/api/gm/actions", `{"action":"broadcast","message":"系统维护通知"}`, testAdminToken); rec.Code != http.StatusOK {
+		t.Fatalf("broadcast 失败：%d %s", rec.Code, rec.Body)
+	}
+	if rec := controlRequest(panel, http.MethodPost, "/api/gm/actions", `{"action":"ban-char","target":"外挂号","permanent":false}`, testAdminToken); rec.Code != http.StatusOK {
+		t.Fatalf("ban-char 失败：%d %s", rec.Code, rec.Body)
+	}
+	if rec := controlRequest(panel, http.MethodPost, "/api/gm/actions", `{"action":"castle-start-war"}`, testAdminToken); rec.Code != http.StatusOK || !engine.Castle.IsAtWar() {
+		t.Fatalf("castle-start-war 失败：%d %s", rec.Code, rec.Body)
+	}
+	if rec := controlRequest(panel, http.MethodGet, "/api/gm/ops", "", testAdminToken); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "外挂号") {
+		t.Fatalf("GET /api/gm/ops 异常：%d %s", rec.Code, rec.Body)
+	}
+	if rec := controlRequest(panel, http.MethodPost, "/api/gm/actions", `{"action":"unban-char","target":"外挂号"}`, testAdminToken); rec.Code != http.StatusOK {
+		t.Fatalf("unban-char 失败：%d %s", rec.Code, rec.Body)
+	}
+	if rec := controlRequest(panel, http.MethodPost, "/api/gm/actions", `{"action":"castle-end-war"}`, testAdminToken); rec.Code != http.StatusOK || engine.Castle.IsAtWar() {
+		t.Fatalf("castle-end-war 失败：%d %s", rec.Code, rec.Body)
+	}
+
+	// 3. 经验表热重载生效
+	if err := os.WriteFile(filepath.Join(configDir, "exp_table.jsonc"), []byte(`{"levels":{"Level45":123456}}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := controlRequest(panel, http.MethodPost, "/api/reload/server", "", testAdminToken); rec.Code != http.StatusOK {
+		t.Fatalf("重载 /api/reload/server 失败：%d %s", rec.Code, rec.Body)
+	}
+	if got := p.GetMaxExp(); got != 123456 {
+		t.Fatalf("经验表热重载未生效：GetMaxExp=%d want=123456", got)
+	}
+
+	// 4. NPC 与商店货架热重载生效
+	if err := os.MkdirAll(filepath.Join(configDir, "npcs", "merchant_scripts"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(configDir, "npcs", "npc_list.jsonc"), []byte(`{"npcs":[]}`), 0644)
+	_ = os.WriteFile(filepath.Join(configDir, "npcs", "merchant_list.jsonc"), []byte(`{"merchants":[{"id":"shop1","mapName":"0","x":3,"y":3,"name":"神兵店","body":1}]}`), 0644)
+	_ = os.WriteFile(filepath.Join(configDir, "npcs", "merchant_scripts", "shop1-0.txt"), []byte("(@buy @sell)\n%100\n+5\n[@main]\n欢迎\\\n<买/@buy>\n[goods]\n裁决之杖 3 1\n"), 0644)
+	if rec := controlRequest(panel, http.MethodPost, "/api/reload/npcs", "", testAdminToken); rec.Code != http.StatusOK {
+		t.Fatalf("重载 /api/reload/npcs 失败：%d %s", rec.Code, rec.Body)
+	}
+	foundShop := false
+	for _, npc := range engine.Npcs {
+		if npc.IsMerchant && npc.Name == "神兵店" && npc.GoodsList["裁决之杖"] != nil && len(npc.GoodsList["裁决之杖"].Items) == 3 {
+			foundShop = true
+		}
+	}
+	if !foundShop {
+		t.Fatal("热重载 NPC 后未找到新商人或未同步裁决之杖库存")
+	}
+}

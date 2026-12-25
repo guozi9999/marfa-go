@@ -2092,6 +2092,11 @@ func (p *PlayObject) GetMaxExp() uint32 {
 	if level <= 0 {
 		level = 1
 	}
+	if p.Engine != nil {
+		if exp, ok := p.Engine.getExpForLevel(level); ok {
+			return exp
+		}
+	}
 	return uint32(level * level * 100)
 }
 

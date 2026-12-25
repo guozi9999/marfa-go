@@ -41,10 +41,11 @@ type ItemDef struct {
 }
 
 type ItemDB struct {
-	Items            []ItemDef
-	byName           map[string]*ItemDef
-	byIdx            map[int]*ItemDef
-	lootSkillBonuses []byte // 当前技能配置可用的小极品技能编码。
+	Items             []ItemDef
+	byName            map[string]*ItemDef
+	byIdx             map[int]*ItemDef
+	lootSkillBonuses  []uint16       // 默认 5 项可用小极品技能编码。
+	allLootSkillCodes map[int]uint16 // 全部已配置可用小极品技能（MagID -> 编码）。
 
 	// UnbindList 解包表（Shape→物品名，Envir/UnbindList.txt，
 	// Delphi g_UnbindList，LocalDB.pas:1617-1649）。
@@ -57,10 +58,15 @@ type ItemDB struct {
 // loadLootSkills 在加载技能配置后为怪物掉落准备可施放的候选技能。
 func (db *ItemDB) loadLootSkills(magicDB *MagicDB) {
 	db.lootSkillBonuses = nil
-	for code := byte(protocol.LootBonusSkillFirst); int(code) < protocol.LootBonusSkillFirst+protocol.LootBonusSkillCount; code++ {
+	db.allLootSkillCodes = make(map[int]uint16)
+	for i := range protocol.LootBonusSkillCount {
+		code := uint16(protocol.LootBonusSkillFirst + i)
 		id, job, _ := protocol.LootBonusSkill(code)
 		if def := magicDB.GetByID(id); def != nil && def.Job == int(job) {
-			db.lootSkillBonuses = append(db.lootSkillBonuses, code)
+			db.allLootSkillCodes[id] = code
+			if i < protocol.LootBonusDefaultSkillsN {
+				db.lootSkillBonuses = append(db.lootSkillBonuses, code)
+			}
 		}
 	}
 }

@@ -13,7 +13,7 @@ func TestWebEditorPagesRequireAuthAndRender(t *testing.T) {
 	env := newTestEnvironment(t)
 	cookie := env.sessionCookie(t)
 
-	for _, path := range []string{"/drops", "/monsters", "/teleports", "/scripts"} {
+	for _, path := range []string{"/drops", "/items", "/magics", "/monsters", "/npcs", "/maps", "/teleports", "/server", "/scripts"} {
 		unauth := env.request(http.MethodGet, path, "", nil)
 		if unauth.Code != http.StatusSeeOther && unauth.Code != http.StatusUnauthorized {
 			t.Fatalf("未登录访问 %s 期望重定向或 401，实际 %d", path, unauth.Code)
@@ -278,5 +278,106 @@ func TestWebSpawnsAddEditLocationDelete(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "// 刷新点") || !strings.Contains(string(raw), "// 比奇") {
 		t.Fatalf("增删改后丢失了 JSONC 注释：\n%s", raw)
+	}
+}
+
+func TestWebNpcsAndShopGoodsCRUD(t *testing.T) {
+	env := newTestEnvironment(t)
+	cookie := env.sessionCookie(t)
+
+	rec := env.request(http.MethodPost, "/api/npcs", `{
+		"npcs":[{"name":"新手向导","race":0,"mapName":"0","x":330,"y":270,"face":0,"body":2}],
+		"merchants":[{"id":"custom_shop","name":"自定义神兵店","mapName":"0","x":332,"y":270,"face":0,"body":1,"castle":0}]
+	}`, cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("保存 NPC 列表失败 %d: %s", rec.Code, rec.Body)
+	}
+	if !env.control.called(http.MethodPost, "/api/reload/npcs") {
+		t.Fatal("保存 NPC 列表后未通知 /api/reload/npcs")
+	}
+
+	// 保存商人商店货架与能力脚本
+	rec = env.request(http.MethodPost, "/api/npcs/script", `{
+		"kind":"merchant","key":"custom_shop-0","priceRate":110,
+		"itemTypes":[5,6],"capabilities":["buy","sell","repair"],
+		"goods":[{"itemName":"裁决之杖","count":5,"refillTime":2},{"itemName":"金创药(小量)","count":99,"refillTime":1}],
+		"dialog":"[@main]\n欢迎选购神兵！\\\n<买东西/@buy> <卖东西/@sell>"
+	}`, cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("保存商店脚本失败 %d: %s", rec.Code, rec.Body)
+	}
+
+	// 读取解析结果
+	rec = env.request(http.MethodGet, "/api/npcs/script?kind=merchant&key=custom_shop-0", "", cookie)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "裁决之杖") || !strings.Contains(rec.Body.String(), `"priceRate":110`) {
+		t.Fatalf("读取商店脚本解析异常 %d: %s", rec.Code, rec.Body)
+	}
+
+	// 路径穿越拦截
+	if bad := env.request(http.MethodGet, "/api/npcs/script?kind=merchant&key=..%2Fserver", "", cookie); bad.Code != http.StatusBadRequest {
+		t.Fatalf("NPC 脚本路径穿越应返回 400，实际 %d", bad.Code)
+	}
+}
+
+func TestWebItemsMagicsAndExtendedLootBonus(t *testing.T) {
+	env := newTestEnvironment(t)
+	cookie := env.sessionCookie(t)
+
+	rec := env.request(http.MethodPost, "/api/items", `{"items":[{"idx":1,"name":"测试屠龙","stdMode":5,"dc":20,"dcMax":80,"price":99999}]}`, cookie)
+	if rec.Code != http.StatusOK || !env.control.called(http.MethodPost, "/api/reload/items") {
+		t.Fatalf("保存物品表失败 %d: %s", rec.Code, rec.Body)
+	}
+
+	rec = env.request(http.MethodPost, "/api/magics", `{"magic":[{"magId":26,"magName":"烈火剑法","job":0,"needL1":35,"power":50,"maxPower":120,"delay":3000}]}`, cookie)
+	if rec.Code != http.StatusOK || !env.control.called(http.MethodPost, "/api/reload/magics") {
+		t.Fatalf("保存技能表失败 %d: %s", rec.Code, rec.Body)
+	}
+
+	// 保存扩展小极品（最高 +100 与自定义技能池）
+	rec = env.request(http.MethodPost, "/api/loot-bonus", `{
+		"enabled":true,"chance":3,"skillWeight":2,"statWeight":3,
+		"minStat":30,"maxStat":100,"allowDC":true,"allowMC":false,"allowSC":true,
+		"skills":[{"id":33,"name":"冰咆哮","weight":5,"enabled":true},{"id":30,"name":"召唤神兽","weight":2,"enabled":true}]
+	}`, cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("保存扩展小极品失败 %d: %s", rec.Code, rec.Body)
+	}
+	// 非法属性范围应拒绝
+	if bad := env.request(http.MethodPost, "/api/loot-bonus", `{"minStat":80,"maxStat":20}`, cookie); bad.Code != http.StatusBadRequest {
+		t.Fatalf("minStat > maxStat 应返回 400，实际 %d", bad.Code)
+	}
+	if bad := env.request(http.MethodPost, "/api/loot-bonus", `{"maxStat":101}`, cookie); bad.Code != http.StatusBadRequest {
+		t.Fatalf("maxStat > 100 应返回 400，实际 %d", bad.Code)
+	}
+}
+
+func TestWebMapsAndServerConfigCRUD(t *testing.T) {
+	env := newTestEnvironment(t)
+	cookie := env.sessionCookie(t)
+
+	rec := env.request(http.MethodPost, "/api/maps", `{
+		"maps":[{"index":"0","name":"比奇省","props":["DAY","SAFE"]}],
+		"routes":[{"srcMap":"0","srcX":100,"srcY":100,"dstMap":"3","dstX":330,"dstY":330}],
+		"startPoints":[{"mapName":"0","x":330,"y":270,"range":12}]
+	}`, cookie)
+	if rec.Code != http.StatusOK || !env.control.called(http.MethodPost, "/api/reload/maps") {
+		t.Fatalf("保存地图配置失败 %d: %s", rec.Code, rec.Body)
+	}
+
+	rec = env.request(http.MethodPost, "/api/server-config", `{
+		"server":{"player":{"startingGold":8888,"startingItems":["乌木剑"]},"economy":{"upgradeFee":5000}},
+		"expTable":{"highLevel":100,"killMonExpMultiple":1,"baseExp":100,"levels":{"Level1":50,"Level2":200}},
+		"notice":"欢迎来到自定义服务器！",
+		"wordFilter":"违禁词A\n违禁词B\n",
+		"admins":[{"name":"GM老大","level":10,"ip":"*"}]
+	}`, cookie)
+	if rec.Code != http.StatusOK || !env.control.called(http.MethodPost, "/api/reload/server") {
+		t.Fatalf("保存核心参数失败 %d: %s", rec.Code, rec.Body)
+	}
+
+	// 验证原 server.jsonc 的 database 字段未被覆盖丢失
+	rawSrv, err := os.ReadFile(filepath.Join(env.configDir, "server.jsonc"))
+	if err != nil || !strings.Contains(string(rawSrv), `"database"`) || !strings.Contains(string(rawSrv), "8888") {
+		t.Fatalf("server.jsonc 合并保存异常：%s", rawSrv)
 	}
 }

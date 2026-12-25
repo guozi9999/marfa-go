@@ -52,12 +52,17 @@
 <main>
   <h1>爆率与小极品配置</h1>
   <nav aria-label="管理功能">
-    <a href="/">GM 操作</a>
-    <a href="/gameplay">玩法配置</a>
-    <a href="/drops" aria-current="page">爆率配置</a>
-    <a href="/monsters">怪物配置</a>
-    <a href="/spawns">怪物刷新</a>
-    <a href="/teleports">传送配置</a>
+    <a href="/">GM 运营</a>
+    <a href="/gameplay">玩法倍率</a>
+    <a href="/drops" aria-current="page">爆率/小极品</a>
+    <a href="/items">物品装备</a>
+    <a href="/magics">技能数值</a>
+    <a href="/monsters">怪物属性</a>
+    <a href="/spawns">地图刷怪</a>
+    <a href="/npcs">NPC/商店</a>
+    <a href="/maps">地图/传送门</a>
+    <a href="/teleports">传送员</a>
+    <a href="/server">核心参数</a>
     <a href="/scripts">Lua 脚本</a>
     <a href="/login" onclick="fetch('/logout',{method:'POST'}).then(()=>location.href='/login');return false">退出</a>
   </nav>
@@ -65,14 +70,31 @@
   <section class="panel" aria-label="小极品规则">
     <div class="toolbar">
       <h2>全局小极品规则（gameplay/loot_bonus.jsonc）</h2>
-      <span class="muted">保存后立即热重载爆率与小极品配置</span>
+      <span class="muted">支持最高 +100 属性增幅与自定义跨职业技能池，保存后立即热重载</span>
     </div>
-    <form id="bonusForm" class="bonus-bar">
-      <label class="inline"><input id="bonusEnabled" type="checkbox" checked> 启用小极品掉落</label>
-      <label>触发概率分母（1/N，留空沿用 server.jsonc）<input id="bonusChance" type="number" min="0" step="1" style="width:150px" placeholder="默认"></label>
-      <label>附加技能权重<input id="bonusSkillWeight" type="number" min="0" step="1" style="width:110px" value="1"></label>
-      <label>附加属性权重<input id="bonusStatWeight" type="number" min="0" step="1" style="width:110px" value="1"></label>
-      <button type="submit" class="primary">保存小极品配置</button>
+    <form id="bonusForm" style="display:grid; gap:12px; padding:12px 16px;">
+      <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:end;">
+        <label class="inline"><input id="bonusEnabled" type="checkbox" checked> 启用小极品</label>
+        <label>触发分母（1/N，留空默认）<input id="bonusChance" type="number" min="0" step="1" style="width:120px" placeholder="默认"></label>
+        <label>技能权重<input id="bonusSkillWeight" type="number" min="0" step="1" style="width:90px" value="1"></label>
+        <label>属性权重<input id="bonusStatWeight" type="number" min="0" step="1" style="width:90px" value="1"></label>
+        <label>属性下限 (0–100)<input id="bonusMinStat" type="number" min="0" max="100" step="1" style="width:96px" value="0"></label>
+        <label>属性上限 (0–100)<input id="bonusMaxStat" type="number" min="0" max="100" step="1" style="width:96px" value="20"></label>
+        <label class="inline"><input id="bonusAllowDC" type="checkbox" checked> 攻击</label>
+        <label class="inline"><input id="bonusAllowMC" type="checkbox" checked> 魔法</label>
+        <label class="inline"><input id="bonusAllowSC" type="checkbox" checked> 道术</label>
+        <button type="submit" class="primary">保存小极品配置</button>
+      </div>
+      <details style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:#141c20;">
+        <summary style="cursor:pointer; color:var(--accent); font-weight:600;">附带技能池配置（点击展开勾选哪些技能可作为小极品词条及各自权重）</summary>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin:10px 0;">
+          <button type="button" id="skillsDefaultBtn">仅选经典 5 技能</button>
+          <button type="button" id="skillsAllBtn">全选全部技能</button>
+          <button type="button" id="skillsClearBtn">全部取消</button>
+          <span class="muted" style="align-self:center;">（取消全部时默认沿用经典 5 技能；勾选后仅从已勾选技能按权重抽取）</span>
+        </div>
+        <div id="lootSkillsGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:8px;"></div>
+      </details>
     </form>
   </section>
 
@@ -390,16 +412,72 @@
         const opt = document.createElement('option'); opt.value = it; itemDL.appendChild(opt);
       }
       const lb = data.lootBonus || {};
+      const maxStat = data.maxLootStat || 100;
       byId('bonusEnabled').checked = lb.enabled !== false;
       byId('bonusChance').value = lb.chance != null ? lb.chance : '';
       byId('bonusSkillWeight').value = lb.skillWeight ?? 1;
       byId('bonusStatWeight').value = lb.statWeight ?? 1;
+      byId('bonusMinStat').max = String(maxStat);
+      byId('bonusMaxStat').max = String(maxStat);
+      byId('bonusMinStat').value = lb.minStat ?? 0;
+      byId('bonusMaxStat').value = lb.maxStat ?? 20;
+      byId('bonusAllowDC').checked = lb.allowDC !== false;
+      byId('bonusAllowMC').checked = lb.allowMC !== false;
+      byId('bonusAllowSC').checked = lb.allowSC !== false;
+      renderLootSkillsGrid(data.allLootSkills || [], lb.skills || []);
       renderList();
       setStatus('已加载 ' + tables.length + ' 份怪物爆率表。');
     } catch (e) {
       setStatus('加载爆率列表失败：' + e.message, true);
     }
   }
+
+  let allLootSkills = [];
+  function renderLootSkillsGrid(catalog, configured) {
+    allLootSkills = catalog;
+    const grid = byId('lootSkillsGrid');
+    grid.replaceChildren();
+    const cfgById = new Map();
+    const cfgByName = new Map();
+    for (const c of configured) {
+      if (c.id) cfgById.set(c.id, c);
+      if (c.name) cfgByName.set(c.name, c);
+    }
+    const useCustom = configured.length > 0;
+    const jobNames = ['战士', '法师', '道士'];
+    catalog.forEach((s, idx) => {
+      const match = cfgById.get(s.id) || cfgByName.get(s.name);
+      const checked = useCustom ? (match != null && match.enabled !== false) : idx < 5;
+      const weight = (match && match.weight > 0) ? match.weight : 1;
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:6px; border:1px solid var(--line); border-radius:6px; padding:5px 8px; background:#11191c;';
+      const lb = document.createElement('label');
+      lb.className = 'inline';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = checked;
+      cb.dataset.skillId = s.id;
+      cb.dataset.skillName = s.name;
+      lb.append(cb, `[${jobNames[s.job] || s.job}] ${s.name}`);
+      const wInp = document.createElement('input');
+      wInp.type = 'number'; wInp.min = '1'; wInp.value = weight; wInp.title = '抽取权重';
+      wInp.style.cssText = 'width:58px; min-height:26px; padding:2px 6px;';
+      wInp.dataset.weightFor = s.id;
+      row.append(lb, wInp);
+      grid.appendChild(row);
+    });
+  }
+
+  byId('skillsDefaultBtn').addEventListener('click', () => {
+    const boxes = document.querySelectorAll('#lootSkillsGrid input[type=checkbox]');
+    boxes.forEach((cb, i) => { cb.checked = i < 5; });
+  });
+  byId('skillsAllBtn').addEventListener('click', () => {
+    for (const cb of document.querySelectorAll('#lootSkillsGrid input[type=checkbox]')) cb.checked = true;
+  });
+  byId('skillsClearBtn').addEventListener('click', () => {
+    for (const cb of document.querySelectorAll('#lootSkillsGrid input[type=checkbox]')) cb.checked = false;
+  });
 
   async function openDropFile(file) {
     try {
@@ -502,10 +580,23 @@
   byId('bonusForm').addEventListener('submit', async e => {
     e.preventDefault();
     const chanceRaw = byId('bonusChance').value.trim();
+    const skills = [];
+    for (const cb of document.querySelectorAll('#lootSkillsGrid input[type=checkbox]')) {
+      if (!cb.checked) continue;
+      const id = Number(cb.dataset.skillId);
+      const wInp = document.querySelector(`#lootSkillsGrid input[data-weight-for="${id}"]`);
+      skills.push({ id, name: cb.dataset.skillName, weight: Math.max(1, Number(wInp ? wInp.value : 1) || 1), enabled: true });
+    }
     const body = {
       enabled: byId('bonusEnabled').checked,
       skillWeight: Number(byId('bonusSkillWeight').value) || 0,
-      statWeight: Number(byId('bonusStatWeight').value) || 0
+      statWeight: Number(byId('bonusStatWeight').value) || 0,
+      minStat: Number(byId('bonusMinStat').value) || 0,
+      maxStat: Number(byId('bonusMaxStat').value) || 0,
+      allowDC: byId('bonusAllowDC').checked,
+      allowMC: byId('bonusAllowMC').checked,
+      allowSC: byId('bonusAllowSC').checked,
+      skills
     };
     if (chanceRaw !== '') body.chance = Number(chanceRaw);
     try {
@@ -516,7 +607,7 @@
       });
       if (!resp.ok) throw new Error((await resp.text()).trim());
       const res = await resp.json();
-      setStatus(res.applied ? '小极品规则已保存并热生效！' : '小极品规则已保存（游戏服务端未启动）。');
+      setStatus(res.applied ? '小极品规则（含属性范围与技能池）已保存并热生效！' : '小极品规则已保存（游戏服务端未启动）。');
     } catch (err) {
       setStatus('保存小极品规则失败：' + err.message, true);
     }
