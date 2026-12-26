@@ -64,6 +64,7 @@ func (s *PlayScene) buildAssistBasics(basic, view, help *UIControl) {
 			"Esc / 点击地图　停止挂机",
 			"魔法锁定　指向目标施法后可继续锁定，Esc 解除。",
 			"物品页可分别设置显示、普通拾取和挂机拾取。",
+			"物品页底部可开关小极品单独展示、仅看小极品与必捡。",
 			"设置按角色保存，挂机每次上线需手动开始。",
 		} {
 			s.text.DrawText(line, float32(c.AbsX()+12), float32(c.AbsY()+8+i*26), 0.91, 0.83, 0.68, 1, proj)

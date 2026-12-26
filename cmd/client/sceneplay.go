@@ -1373,11 +1373,20 @@ func (s *PlayScene) drawWorldActor(a *Actor, proj [16]float32) {
 // renderGroundItemFlash 绘制可视范围内地面物品的闪光圈与名称。
 // Delphi 中物品闪光画在 m_EffectList 之后（PlayScn.pas:1347-1396），
 // 故从 renderFrontWithActors 移出，由 Render 在晚层特效之后调用。
+// 小极品在普通掉落之后绘制，确保同格或邻格叠放时小极品名称始终压在最上层。
 func (s *PlayScene) renderGroundItemFlash(fStartX, fStartY, fEndX, fEndY int, proj [16]float32, groundItems []*GroundItemInfo) {
+	var bonusItems []*GroundItemInfo
 	for _, gi := range groundItems {
 		if gi.X < fStartX || gi.X > fEndX || gi.Y < fStartY || gi.Y > fEndY || !s.groundItemVisible(gi) {
 			continue
 		}
+		if isLootBonusItem(gi.LootBonus) {
+			bonusItems = append(bonusItems, gi)
+			continue
+		}
+		s.drawGroundItemFlashName(gi, proj)
+	}
+	for _, gi := range bonusItems {
 		s.drawGroundItemFlashName(gi, proj)
 	}
 }
@@ -1418,6 +1427,18 @@ func (s *PlayScene) groundItemNameColor(name string, lootBonus uint16) [4]float3
 	return [4]float32{0.84, 0.83, 0.80, 1}
 }
 
+// groundItemNameVisible 判断地面物品名称是否应常驻显示。
+// 开启「小极品单独展示」或「仅看小极品」时，小极品即使关闭全局物品名称仍常驻显名。
+func (s *PlayScene) groundItemNameVisible(gi *GroundItemInfo) bool {
+	if gi == nil || gi.Name == "" {
+		return false
+	}
+	if isLootBonusItem(gi.LootBonus) && (s.assistItems.showLootBonus || s.assistItems.onlyLootBonus) {
+		return true
+	}
+	return s.showAllItemNames
+}
+
 // drawGroundItemFlashName 绘制地面掉落物的闪光和名称。
 func (s *PlayScene) drawGroundItemFlashName(gi *GroundItemInfo, proj [16]float32) {
 	// 格子左上角与中心。
@@ -1455,7 +1476,7 @@ func (s *PlayScene) drawGroundItemFlashName(gi *GroundItemInfo, proj [16]float32
 	if gi.ID == s.focusItemID {
 		return
 	}
-	if s.showAllItemNames && s.text != nil && gi.Name != "" {
+	if s.groundItemNameVisible(gi) && s.text != nil {
 		nameW := float32(s.text.MeasureText(gi.Name))
 		nameX := tileX + engine.TileWidth/2 - nameW/2
 		// Delphi: iy + HALFY - TextHeight*2（PlayScn.pas:1383-1388），
@@ -1463,6 +1484,14 @@ func (s *PlayScene) drawGroundItemFlashName(gi *GroundItemInfo, proj [16]float32
 		nameY := tileY + engine.TileHeight/2 - 2*12
 		log.Logf(log.LevelTrace, "Render", "play item name '%s' pos=(%.0f,%.0f)", gi.Name, nameX, nameY)
 		color := s.groundItemNameColor(gi.Name, gi.LootBonus)
+		if isLootBonusItem(gi.LootBonus) && (s.assistItems.showLootBonus || s.assistItems.onlyLootBonus) {
+			// 小极品单独展示时增加深底与品质色细框，杂物堆中一眼可辨。
+			const padX, padY = float32(4), float32(2)
+			bx, by := nameX-padX, nameY-padY
+			bw, bh := nameW+padX*2, float32(12)+padY*2
+			s.gl.DrawQuadColor(bx-1, by-1, bw+2, bh+2, color[0], color[1], color[2], 0.85, proj)
+			s.gl.DrawQuadColor(bx, by, bw, bh, 0.05, 0.04, 0.03, 0.88, proj)
+		}
 		s.text.DrawTextOutline(gi.Name, nameX, nameY, color[0], color[1], color[2], color[3], 0.04, 0.03, 0.02, 0.92, proj)
 	}
 }

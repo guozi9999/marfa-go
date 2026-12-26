@@ -53,6 +53,12 @@ func lootBonusNameColor(bonus uint16) ([4]float32, bool) {
 	return [4]float32{}, false
 }
 
+// isLootBonusItem 判断物品是否具有有效的小极品属性加成（>0）或附带技能。
+func isLootBonusItem(bonus uint16) bool {
+	_, ok := lootBonusNameColor(bonus)
+	return ok
+}
+
 // splitTooltipLineSpans 将一行提示文本拆分为带颜色的片段，把小极品行内 (+N) 标注与技能行单独着色。
 func splitTooltipLineSpans(line string, baseColor [4]float32, hasBonusStat, hasBonusSkill bool) []tooltipSpan {
 	if hasBonusSkill && strings.HasPrefix(line, "小极品  技能：") {

@@ -31,15 +31,18 @@ type assistOptions struct {
 
 // assistProfile 是本地配置文件格式，运行时计时器和挂机状态不写入。
 type assistProfile struct {
-	Belt       [protocol.BeltSlots]uint16
-	Options    assistOptions
-	ItemRules  map[string]assistItemRule
-	Protection [protectRuleCount]protectionRule
-	HideDrops  bool
-	ItemNames  bool
-	AutoPickup bool
-	GapThrust  bool
-	SmartWide  bool
+	Belt            [protocol.BeltSlots]uint16
+	Options         assistOptions
+	ItemRules       map[string]assistItemRule
+	Protection      [protectRuleCount]protectionRule
+	HideDrops       bool
+	ShowLootBonus   bool
+	OnlyLootBonus   bool
+	LootBonusPickup bool
+	ItemNames       bool
+	AutoPickup      bool
+	GapThrust       bool
+	SmartWide       bool
 }
 
 // defaultAssistOptions 返回当前角色未配置时的视距和挂机范围。
@@ -89,6 +92,9 @@ func (s *PlayScene) loadAssistSettings(server, account, character string) {
 	s.State.beltTypes = profile.Belt
 	s.assistOptions = profile.Options
 	s.assistItems.rules, s.assistItems.hideAll = profile.ItemRules, profile.HideDrops
+	s.assistItems.showLootBonus = profile.ShowLootBonus
+	s.assistItems.onlyLootBonus = profile.OnlyLootBonus
+	s.assistItems.lootBonusPickup = profile.LootBonusPickup
 	s.protection.rules = profile.Protection
 	s.showAllItemNames, s.autoPickup = profile.ItemNames, profile.AutoPickup
 	s.gapThrust, s.smartWideHit = profile.GapThrust, profile.SmartWide
@@ -100,10 +106,18 @@ func (s *PlayScene) saveAssistSettings() {
 		return
 	}
 	profile := assistProfile{
-		Belt:    s.State.beltTypes,
-		Options: s.assistOptions, ItemRules: s.assistItems.rules, Protection: s.protection.rules,
-		HideDrops: s.assistItems.hideAll, ItemNames: s.showAllItemNames, AutoPickup: s.autoPickup,
-		GapThrust: s.gapThrust, SmartWide: s.smartWideHit,
+		Belt:            s.State.beltTypes,
+		Options:         s.assistOptions,
+		ItemRules:       s.assistItems.rules,
+		Protection:      s.protection.rules,
+		HideDrops:       s.assistItems.hideAll,
+		ShowLootBonus:   s.assistItems.showLootBonus,
+		OnlyLootBonus:   s.assistItems.onlyLootBonus,
+		LootBonusPickup: s.assistItems.lootBonusPickup,
+		ItemNames:       s.showAllItemNames,
+		AutoPickup:      s.autoPickup,
+		GapThrust:       s.gapThrust,
+		SmartWide:       s.smartWideHit,
 	}
 	data, err := json.MarshalIndent(profile, "", "  ")
 	if err != nil {

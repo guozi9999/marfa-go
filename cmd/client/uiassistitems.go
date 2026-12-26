@@ -301,12 +301,15 @@ func itemHealAmount(def *ClientItemDef) int {
 
 // assistItemSettings 保存当前角色会话中的地面物品显示设置。
 type assistItemSettings struct {
-	hideAll bool
-	rules   map[string]assistItemRule
-	query   string
-	tier    assistItemTier
-	names   []string
-	page    int
+	hideAll         bool
+	showLootBonus   bool // 小极品单独展示：不受逐项隐藏、全部隐藏和关闭物品名称影响
+	onlyLootBonus   bool // 仅看小极品：地面只展示小极品掉落物
+	lootBonusPickup bool // 小极品必捡：自动/挂机拾取时优先拾取所有小极品
+	rules           map[string]assistItemRule
+	query           string
+	tier            assistItemTier
+	names           []string
+	page            int
 }
 
 // assistItemRule 将显示、普通拾取、挂机拾取和拾取优先级分开配置。
@@ -491,7 +494,26 @@ func (s *PlayScene) buildAssistItems(page *UIControl) {
 			items.page++
 		}
 	})
+	s.assistButton(page, "小极品单独展示", 12, 248, 160, 26, func() string {
+		return assistToggleLabel("小极品单独展示", items.showLootBonus)
+	}, func() {
+		items.showLootBonus = !items.showLootBonus
+		s.saveAssistSettings()
+	})
+	s.assistButton(page, "仅看小极品", 178, 248, 118, 26, func() string {
+		return assistToggleLabel("仅看小极品", items.onlyLootBonus)
+	}, func() {
+		items.onlyLootBonus = !items.onlyLootBonus
+		s.saveAssistSettings()
+	})
+	s.assistButton(page, "小极品必捡", 302, 248, 118, 26, func() string {
+		return assistToggleLabel("小极品必捡", items.lootBonusPickup)
+	}, func() {
+		items.lootBonusPickup = !items.lootBonusPickup
+		s.saveAssistSettings()
+	})
 	page.OnDirectPaint = func(c *UIControl, proj [16]float32) {
+		s.gl.DrawQuadColor(float32(c.AbsX()+12), float32(c.AbsY()+244), float32(c.Width-24), 1, 0.36, 0.30, 0.22, 1, proj)
 		if s.text != nil {
 			pages := max(1, (len(items.names)+assistItemRows-1)/assistItemRows)
 			s.text.DrawText(fmt.Sprintf("%d/%d 页 · %d 项", items.page+1, pages, len(items.names)),
@@ -553,7 +575,32 @@ func (s *PlayScene) sortedGroundItems() []*GroundItemInfo {
 
 // groundItemVisible 统一决定地面物品图标、闪光、名称和悬停提示是否显示。
 func (s *PlayScene) groundItemVisible(item *GroundItemInfo) bool {
+	if item == nil {
+		return false
+	}
+	lootBonus := isLootBonusItem(item.LootBonus)
+	if s.assistItems.onlyLootBonus {
+		return lootBonus
+	}
+	if lootBonus && s.assistItems.showLootBonus {
+		return true
+	}
 	return !s.assistItems.hideAll && !s.assistItems.rules[item.Name].Hidden
+}
+
+// effectiveAssistItemRule 返回地面物品最终生效的拾取与优先级规则；
+// 开启「小极品必捡」时，所有有效小极品均允许普通/挂机自动拾取并置为最高优先。
+func (s *PlayScene) effectiveAssistItemRule(item *GroundItemInfo) assistItemRule {
+	if item == nil {
+		return assistItemRule{}
+	}
+	rule := s.assistItems.rules[item.Name]
+	if s.assistItems.lootBonusPickup && isLootBonusItem(item.LootBonus) {
+		rule.SkipPickup = false
+		rule.HuntPickup = true
+		rule.Priority = true
+	}
+	return rule
 }
 
 // updateAssistPickup 只请求当前格上符合拾取规则的指定物品。
@@ -581,17 +628,19 @@ func (s *PlayScene) updateAssistPickup(now int64) {
 		return
 	}
 	var best *GroundItemInfo
+	var bestRule assistItemRule
 	for _, item := range s.groundItems {
 		if item.X != my.CurrX || item.Y != my.CurrY || now < item.nextPickup {
 			continue
 		}
-		rule := s.assistItems.rules[item.Name]
+		rule := s.effectiveAssistItemRule(item)
 		if (s.assistHunt.active && !rule.HuntPickup) || (!s.assistHunt.active && rule.SkipPickup) {
 			continue
 		}
-		if best == nil || (rule.Priority && !s.assistItems.rules[best.Name].Priority) ||
-			(rule.Priority == s.assistItems.rules[best.Name].Priority && item.ID < best.ID) {
+		if best == nil || (rule.Priority && !bestRule.Priority) ||
+			(rule.Priority == bestRule.Priority && item.ID < best.ID) {
 			best = item
+			bestRule = rule
 		}
 	}
 	if best != nil {

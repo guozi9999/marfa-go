@@ -10,7 +10,7 @@ const spellLockFlag = 0x4000
 func (s *PlayScene) buildCombatAssist() {
 	win := NewUIControl("DCombatAssist", KindWindow)
 	win.EnableFocus = true
-	win.Width, win.Height = 432, 330
+	win.Width, win.Height = 432, 362
 	win.Left, win.Top = (ScreenWidth-win.Width)/2, (MapSurfaceH-win.Height)/2
 	win.Visible = false
 	win.OnKeyDown = func(c *UIControl, key int) {
