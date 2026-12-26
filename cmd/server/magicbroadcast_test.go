@@ -142,3 +142,47 @@ func TestFireballBroadcast(t *testing.T) {
 		})
 	}
 }
+
+// TestAutoLockSpellConfirmation 验证自动选怪在释放和伤害之前通过本人的施法动作回传。
+func TestAutoLockSpellConfirmation(t *testing.T) {
+	server, session, conn := startMinimapServer(t)
+	p := NewPlayObject(session, "法师", 1)
+	p.Engine = &UserEngine{Config: &ServerConfig{}}
+	env := newTestEnv(25, 25)
+	p.envir, p.CurrX, p.CurrY = env, 8, 9
+	env.AddObject(8, 9, OS_MOVINGOBJECT, p)
+	near := placeMonster(env, 0x1234567, 10, 9)
+	placeMonster(env, 3, 12, 9)
+	p.Job, p.WAbil.MP = 1, 100
+	p.MagicDB = &MagicDB{byID: map[int]*MagicDef{11: {MagID: 11, Job: 1, Spell: 10, Effect: 7}}}
+	p.learnMagic(11, 0, '1')
+	p.HandleSpellFull(SendMessage{Param1: 11 | spellLockFlag}, server)
+	if len(p.combatActions) != 1 {
+		t.Fatal("雷电术未排入释放队列")
+	}
+	c := mockClient{conn: conn, t: t}
+	for {
+		msg, body := c.recv()
+		if msg.Ident != protocol.SMSpell {
+			continue
+		}
+		raw := []byte(body)
+		if msg.Recog != p.ID || len(raw) != 17 || binary.LittleEndian.Uint32(raw[8:12]) != 11 || raw[12] != 7 || int32(binary.LittleEndian.Uint32(raw[13:])) != near.ID {
+			t.Fatalf("未收到带有自动选怪编号的施法确认: %+v %x", msg, raw)
+		}
+		break
+	}
+	// 出手前原目标离开，原位置的新怪不能顶替它承受单体伤害。
+	env.RemoveObject(10, 9, OS_MOVINGOBJECT, near)
+	near.CurrX = 11
+	env.AddObject(11, 9, OS_MOVINGOBJECT, near)
+	placeMonster(env, 4, 10, 9)
+	p.processCombatActions(p.combatActions[0].tick)
+	if len(p.PendingMagics) != 0 {
+		t.Fatal("自动锁定被原位置的其他怪物顶替")
+	}
+	x, y, id := p.autoLockMagicTarget(11, 0, 0, near.ID)
+	if id != near.ID || x != 11 || y != 9 {
+		t.Fatalf("下次施法没有跟随已选怪物: %d (%d,%d)", id, x, y)
+	}
+}

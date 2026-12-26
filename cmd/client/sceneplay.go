@@ -298,7 +298,9 @@ type PlayScene struct {
 
 	// Delphi 输入还原（ClMain.pas / MShare.pas）
 	targetCret       *Actor // 锁定攻击目标（g_TargetCret）
-	spellTarget      *Actor // 魔法锁定记住的上一次手动施法目标。
+	spellTarget      *Actor // 手动指定或服务器确认的魔法目标。
+	pendingSpellLock int    // 等待服务端自动选怪的技能编号，0 表示没有等待。
+	legacySpellHit   bool   // 仅旧版施法确认没有编号时才等待伤害补锁。
 	lastHitTarget    *Actor // 最近一次技能/攻击命中的目标（无显式锁定时作为展示目标）。
 	mouseDownTick    int64  // 鼠标按下时间（拖拽检测）
 	leftHeld         bool
@@ -781,7 +783,7 @@ func (s *PlayScene) clearMapObjects() {
 	s.meleeImpacts = nil
 	s.pendingFaces = nil
 	s.focusActor = nil
-	s.spellTarget = nil
+	s.clearSpellLock()
 	s.lastHitTarget = nil
 	s.assistHunt.target = nil
 }
@@ -876,8 +878,8 @@ func (s *PlayScene) Update(dt float64) {
 		s.targetCret = nil
 		attack = nil
 	}
-	if s.spellTarget != nil && (my == nil || my.Death || !s.isValidLockedTarget(s.spellTarget)) {
-		s.spellTarget = nil
+	if my == nil || my.Death || (s.spellTarget != nil && !s.isValidLockedTarget(s.spellTarget)) {
+		s.clearSpellLock()
 	}
 	if s.assistHunt.target != nil && (my == nil || my.Death || !s.isValidLockedTarget(s.assistHunt.target)) {
 		s.assistHunt.target = nil
@@ -2168,7 +2170,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 		if opened {
 			return
 		}
-		s.spellTarget = nil
+		s.clearSpellLock()
 		s.lastHitTarget = nil
 		if s.assistHunt.active {
 			s.stopAssistHunt()
@@ -2413,41 +2415,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 								}
 							}
 						}
-						var targetID int32
-						if s.assistOptions.MagicLock {
-							if target == nil {
-								for _, a := range []*Actor{s.spellTarget, s.targetCret} {
-									if a != nil && !a.Death && !a.Burrowed &&
-										s.State.Actors.Get(a.RecogID) == a {
-										target = a
-										break
-									}
-								}
-							}
-							s.spellTarget = target
-							magID |= spellLockFlag
-							if target != nil {
-								targetID = target.RecogID
-							}
-						} else if target != nil {
-							switch {
-							case target.Type == ActorMonster:
-								targetID = target.RecogID
-							case magID == 2 || magID == 29:
-								// 治疗以玩家脚下为落点，避免鼠标指向身体时偏到相邻格。
-								tx, ty, targetID = target.CurrX, target.CurrY, target.RecogID
-							}
-						}
-						if !s.assistOptions.MagicLock && targetID == 0 {
-							if a := s.targetCret; a != nil && a.Type == ActorMonster && !a.Death &&
-								!a.Burrowed && s.State.Actors.Get(a.RecogID) == a {
-								targetID = a.RecogID
-							}
-						}
-						if target != nil && s.isValidLockedTarget(target) {
-							s.lastHitTarget = target
-						}
-						s.sendSpell(magID, tx, ty, targetID)
+						s.castHotkeySpell(magID, tx, ty, target)
 						s.lastSpellTick = now
 					}
 					break
@@ -2807,6 +2775,7 @@ func (s *PlayScene) OnMouse(x, y float64, button int, action int, mods int) {
 
 				if !target.Death && !my.OnHorse {
 					s.targetCret = target
+					s.clearSpellLock()
 					s.lastHitTarget = nil
 					if s.shouldAttack(target) {
 						s.attackTarget(target)

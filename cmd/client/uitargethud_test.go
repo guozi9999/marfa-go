@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"strings"
 	"testing"
 
@@ -155,9 +156,14 @@ func TestTargetHUDAutoHuntAndSkillHit(t *testing.T) {
 		t.Fatalf("技能命中新目标后未切换展示: ok=%v info=%+v", ok, info)
 	}
 
-	// 魔锁开启且未指向怪物时，技能命中谁也会自动补上 spellTarget。
+	// 旧服务端只回传施法动作，随后用自己的首次命中补锁。
 	s.assistOptions.MagicLock = true
 	s.spellTarget = nil
+	s.SetSendSpell(func(int, int, int, int32) {})
+	s.castHotkeySpell(11, 0, 0, nil)
+	raw := make([]byte, 13)
+	binary.LittleEndian.PutUint32(raw[8:], 11)
+	h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMSpell, self.RecogID, 3, 3, 0), string(raw), "")
 	sendSkillHit(monB, 900, 1500, 300)
 	if s.spellTarget != monB {
 		t.Fatal("开启魔法锁定且无当前目标时，技能命中后应自动锁定该目标")
@@ -207,4 +213,88 @@ func TestTargetHUDLineFormatAndToggle(t *testing.T) {
 	if !s.targetHUDVisible() {
 		t.Fatal("重新开启内挂开关后应显示目标信息")
 	}
+}
+
+// TestAutoSpellLockBeforeDamage 验证从快捷键到服务器确认、换怪及取消的完整锁定流程。
+func TestAutoSpellLockBeforeDamage(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.cam = engine.NewCamera(ScreenWidth, ScreenHeight)
+	my := NewActor(1, 3, 3, 0)
+	my.IsSelf = true
+	s.State.MySelf = my
+	s.State.Actors.Add(my)
+	a := NewActor(0x1234567, 6, 4, 0)
+	b := NewActor(3, 5, 4, 0)
+	for _, m := range []*Actor{a, b} {
+		m.Type = ActorMonster
+		s.State.Actors.Add(m)
+	}
+	s.assistOptions.MagicLock = true
+	s.State.Magics = []LearnedMagic{{MagID: 11, Key: '1'}, {MagID: 1, Key: '2'}, {MagID: 31, Key: '3'}, {MagID: 22, Key: '4'}}
+	s.mouseY = MapSurfaceH
+	var id int32
+	s.SetSendSpell(func(_, _, _ int, target int32) { id = target })
+	cast := func(key int, want int32) {
+		t.Helper()
+		id = -1
+		s.lastSpellTick = 0
+		s.OnKey(key, 1)
+		if id != want {
+			t.Fatalf("技能键 %d 实际目标 %d，预期 %d", key, id, want)
+		}
+	}
+	h := NetHandler{playScene: s}
+	confirm := func(src, target *Actor) {
+		raw := make([]byte, 13)
+		binary.LittleEndian.PutUint32(raw[8:], 11)
+		raw = binary.LittleEndian.AppendUint32(raw, uint32(target.RecogID))
+		msg := protocol.MakeDefaultMsg(protocol.SMSpell, src.RecogID, 3, 3, 0)
+		e, ok := classifyPayload(protocol.EncodeMessage(msg) + protocol.EncodeBuffer(raw))
+		if !ok {
+			t.Fatal("施法确认无法解析")
+		}
+		h.HandleMessage(e.msg, e.body, e.rawBody)
+	}
+	cast(290, 0)
+	// 上次施法的延迟伤害先到，不能抢走当前技能的目标。
+	hit := func(m *Actor) {
+		raw := protocol.EncodeMessageBodyWL(&protocol.MessageBodyWL{LTag1: my.RecogID, LTag2: protocol.StruckMagic})
+		h.HandleMessage(protocol.MakeDefaultMsg(protocol.SMStruck, m.RecogID, 50, 100, 10), string(raw), "")
+	}
+	hit(b)
+	confirm(b, b)
+	if s.spellTarget != nil {
+		t.Fatal("锁定了旁观者的技能目标")
+	}
+	confirm(my, a)
+	hit(b)
+	if s.lockedTargetActor() != a || s.targetCret != nil {
+		t.Fatal("施法确认时应立即魔锁且不发起近战追击")
+	}
+	cast(291, a.RecogID)
+	cast(292, 0)
+	cast(293, 0)
+	cast(290, a.RecogID)
+	s.targetCret = b
+	cast(291, b.RecogID)
+	if s.lockedTargetActor() != b {
+		t.Fatal("点击新怪后仍显示旧目标")
+	}
+	s.OnKey(keyEscape, 1)
+	cast(290, 0)
+	s.OnKey(keyEscape, 1)
+	confirm(my, a)
+	if s.spellTarget != nil {
+		t.Fatal("Esc 后迟到的确认不应重新锁定")
+	}
+	cast(290, 0)
+	a.Burrowed = true
+	confirm(my, a)
+	if s.spellTarget != nil {
+		t.Fatal("已潜地的怪物不应锁定")
+	}
+	cast(290, 0)
+	confirm(my, b)
+	s.State.Actors.Remove(b.RecogID)
+	cast(290, 0)
 }

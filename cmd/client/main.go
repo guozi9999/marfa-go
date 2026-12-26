@@ -1823,8 +1823,9 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 			if my := ps.State.MySelf; my != nil && hiterID == my.RecogID && actor != my &&
 				!actor.Death && !actor.Burrowed && actor.Type != ActorNPC {
 				ps.lastHitTarget = actor
-				if magic && ps.assistOptions.MagicLock && ps.spellTarget == nil {
-					ps.spellTarget = actor
+				// 兼容未回传目标编号的旧服务端，仅等待选怪时允许命中补锁。
+				if magic && actor.HP > 0 && actor.Type == ActorMonster && ps.legacySpellHit {
+					ps.confirmSpellLock(ps.pendingSpellLock, actor)
 				}
 			}
 			if (damage == 0 || actor.HP > 0) && !magic && attacker == ps.State.MySelf && attacker.windingUpMelee() {
@@ -2088,6 +2089,16 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 				// body[12] = 魔法 Effect 号（Delphi TUseMagicInfo.EffectNumber），驱动施法身特效。
 				if len(raw) >= 13 {
 					actor.EffectNumber = int(raw[12])
+					// 施法者的确认包可追加服务端选中的目标 ID，早于弹道和伤害。
+					ps := h.playScene
+					if actor == ps.State.MySelf && actor.MagicSerial == ps.pendingSpellLock && ps.pendingSpellLock != 0 {
+						if len(raw) >= 17 {
+							id := int32(binary.LittleEndian.Uint32(raw[13:17]))
+							ps.confirmSpellLock(actor.MagicSerial, ps.State.Actors.Get(id))
+						} else {
+							ps.legacySpellHit = true
+						}
+					}
 				}
 			}
 			actor.SendMsg(protocol.SMSpell, int(msg.Param), int(msg.Tag), int(msg.Series)&0xFF, 0, 0)

@@ -76,6 +76,7 @@ func (s *PlayScene) toggleAssistHunt() {
 		return
 	}
 	s.stopLockedMelee()
+	s.clearSpellLock()
 	s.targetCret = nil
 	s.targetX, s.targetY = -1, -1
 	s.leftHeld, s.rightHeld, s.autoDig = false, false, false

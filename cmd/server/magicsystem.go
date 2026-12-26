@@ -169,6 +169,7 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 
 	targetX, targetY := msg.Param2, msg.Param3
 	var healingTarget *PlayObject
+	var lockID int32
 	switch magID {
 	case 8, 17, 18, 21, 24, 30, 31, 41, 46, 48, 50, 55, 74:
 		// 自身技能以施法者为中心。
@@ -177,7 +178,7 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		// 冲撞和推击可朝锁定目标出手。
 		targetX, targetY = p.CurrX, p.CurrY
 		if lock {
-			targetX, targetY = p.autoLockMagicTarget(magID, targetX, targetY, msg.TargetID)
+			targetX, targetY, lockID = p.autoLockMagicTarget(magID, targetX, targetY, msg.TargetID)
 		}
 	case 2:
 		healingTarget, _ = p.envir.getObjectByID(msg.TargetID).(*PlayObject)
@@ -190,7 +191,7 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 		targetX, targetY = healingTarget.CurrX, healingTarget.CurrY
 	default:
 		if lock {
-			targetX, targetY = p.autoLockMagicTarget(magID, targetX, targetY, msg.TargetID)
+			targetX, targetY, lockID = p.autoLockMagicTarget(magID, targetX, targetY, msg.TargetID)
 		} else if autoTargetMagic(magID) {
 			// 直接指向对象和挂机选择的对象仍按其当前坐标施法。
 			if target := p.liveSpellTarget(msg.TargetID); target != nil {
@@ -316,7 +317,7 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 	// 视野广播会跳过施法者，自己也需要收到施法动作确认。
 	p.Dir = dir
 	if magID != 27 {
-		p.sendSpellToClient(server, SendMessage{SourceID: p.ID, Param1: magID})
+		p.sendSpellToClient(server, SendMessage{SourceID: p.ID, Param1: magID, TargetID: lockID})
 		p.SendRefMsg(RM_SPELL, magID, p.CurrX, p.CurrY, "")
 	}
 
@@ -342,7 +343,9 @@ func (p *PlayObject) HandleSpellFull(msg SendMessage, server *netserver.TCPServe
 	}
 
 	var selectedID int32
-	if lock || magID == 11 {
+	if lock {
+		selectedID = lockID
+	} else if magID == 11 {
 		selectedID = msg.TargetID
 	}
 	// 攻击法术在施法动作第 4 帧释放，弹道和落地时间从释放时起算。
@@ -418,31 +421,31 @@ func (p *PlayObject) liveSpellTarget(id int32) *BaseObject {
 }
 
 // autoLockMagicTarget 用目标实时位置瞄准，没有选中对象时为攻击技能寻找附近怪物。
-func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int, int) {
+func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int, int, int32) {
 	// 火墙只能按地面坐标铺设，旧客户端传来的锁定目标也不参与选点。
 	if magID == 22 {
-		return tx, ty
+		return tx, ty, 0
 	}
 	target := p.liveSpellTarget(targetID)
 	switch magID {
 	case 14, 15, 19, 29:
 		// 范围增益和治疗可跟随玩家，也可按光标位置施放。
 		if p.envir.getPlayerByBase(target) != nil {
-			return target.CurrX, target.CurrY
+			return target.CurrX, target.CurrY, 0
 		}
-		return tx, ty
+		return tx, ty, 0
 	case 20, 32:
 		// 诱惑之光和圣言术只有怪物目标。
 		if p.envir.getMonsterByBase(target) != nil {
-			return target.CurrX, target.CurrY
+			return target.CurrX, target.CurrY, target.ID
 		}
 	default:
 		if target != nil {
-			return target.CurrX, target.CurrY
+			return target.CurrX, target.CurrY, target.ID
 		}
 	}
 	if target := p.findAttackTarget(tx, ty); target != nil && !target.Hidden && p.envir.getMonsterByBase(target) != nil {
-		return tx, ty
+		return tx, ty, target.ID
 	}
 	attackRange := p.Engine.Config.GetMagicAttackRange()
 	lineSpell := magID == 9 || magID == 10
@@ -457,6 +460,7 @@ func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int
 		attackRange = min(attackRange, 8)
 	}
 	needsClearPath := magID == 1 || magID == 5 || magID == 10 || magID == 13 || magID == 44 || magID == 45
+	var bestID int32
 	bestX, bestY := tx, ty
 	bestDist := attackRange + 1
 	for _, obj := range p.envir.GetRangeObjects(p.CurrX, p.CurrY, attackRange) {
@@ -473,9 +477,9 @@ func (p *PlayObject) autoLockMagicTarget(magID, tx, ty int, targetID int32) (int
 			p.findAttackTarget(mon.CurrX, mon.CurrY) != mon.BaseObject {
 			continue
 		}
-		bestX, bestY, bestDist = mon.CurrX, mon.CurrY, dist
+		bestX, bestY, bestDist, bestID = mon.CurrX, mon.CurrY, dist, mon.ID
 	}
-	return bestX, bestY
+	return bestX, bestY, bestID
 }
 
 // autoTargetMagic 判断关闭魔法锁定时仍按对象直接瞄准的技能。
@@ -1421,6 +1425,10 @@ func (p *PlayObject) sendSpellToClient(server *netserver.TCPServer, msg SendMess
 		}
 	}
 	raw := append(append(desc, magIDBytes...), eff)
+	// 只向施法者确认实际选中的目标。0 表示未选中；原 13 字节前缀和旁观者消息不变。
+	if src.ID == p.ID {
+		raw = binary.LittleEndian.AppendUint32(raw, uint32(msg.TargetID))
+	}
 	body := protocol.EncodeBuffer(raw)
 	server.Send(p.Session.ID, resp, body)
 }

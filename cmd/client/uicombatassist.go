@@ -164,7 +164,7 @@ func (s *PlayScene) buildCombatAssistPage(page *UIControl) {
 		return assistToggleLabel("魔法锁定", s.assistOptions.MagicLock)
 	}, func() {
 		s.assistOptions.MagicLock = !s.assistOptions.MagicLock
-		s.spellTarget = nil
+		s.clearSpellLock()
 		s.saveAssistSettings()
 	})
 	s.assistButton(page, "隐藏怪物尸体", 12, 217, 404, 25, func() string {

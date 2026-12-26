@@ -56,7 +56,7 @@ func (s *PlayScene) loadAssistSettings(server, account, character string) {
 	s.State.beltTypes = [protocol.BeltSlots]uint16{}
 	defer s.State.layoutInventory(items, [protocol.BeltSlots]int32{})
 	s.assistOptions = defaultAssistOptions()
-	s.spellTarget = nil
+	s.clearSpellLock()
 	s.assistItems = assistItemSettings{}
 	s.protection = newAssistProtection()
 	s.autoPickup, s.gapThrust, s.smartWideHit = false, false, false

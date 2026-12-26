@@ -679,16 +679,16 @@ func TestAutoLockMagicTarget(t *testing.T) {
 	p.CurrX, p.CurrY = 5, 5
 	near := placeMonster(env, 2, 7, 5)
 	selected := placeMonster(env, 3, 9, 5)
-	x, y := p.autoLockMagicTarget(11, 0, 0, 0)
-	if x != near.CurrX || y != near.CurrY {
+	x, y, id := p.autoLockMagicTarget(11, 0, 0, 0)
+	if id != near.ID || x != near.CurrX || y != near.CurrY {
 		t.Fatalf("auto lock target=(%d,%d), want=(%d,%d)", x, y, near.CurrX, near.CurrY)
 	}
-	x, y = p.autoLockMagicTarget(1, near.CurrX, near.CurrY, selected.ID)
-	if x != selected.CurrX || y != selected.CurrY {
+	x, y, id = p.autoLockMagicTarget(1, near.CurrX, near.CurrY, selected.ID)
+	if id != selected.ID || x != selected.CurrX || y != selected.CurrY {
 		t.Fatalf("火球应优先锁定指向的怪物 (%d,%d)，实际 (%d,%d)", selected.CurrX, selected.CurrY, x, y)
 	}
-	x, y = p.autoLockMagicTarget(22, near.CurrX, near.CurrY, selected.ID)
-	if x != near.CurrX || y != near.CurrY {
+	x, y, id = p.autoLockMagicTarget(22, near.CurrX, near.CurrY, selected.ID)
+	if id != 0 || x != near.CurrX || y != near.CurrY {
 		t.Fatalf("开启锁定时火墙应以原落点为中心，实际 (%d,%d)", x, y)
 	}
 }
