@@ -166,7 +166,7 @@ func (s *PlayScene) updateAssistHunt(now int64) {
 	var drops [2]map[image.Point]bool
 	drops[0], drops[1] = make(map[image.Point]bool), make(map[image.Point]bool)
 	for _, item := range s.groundItems {
-		rule := s.assistItems.rules[item.Name]
+		rule := s.effectiveAssistItemRule(item)
 		pos := image.Pt(item.X, item.Y)
 		if s.sendPickupItem != nil && rule.HuntPickup && now >= item.nextPickup && huntContains(pos, hunt.center, radius) {
 			if rule.Priority {

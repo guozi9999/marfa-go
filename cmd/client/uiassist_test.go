@@ -483,3 +483,110 @@ func TestPickupAfterWalk(t *testing.T) {
 		t.Fatalf("拾取请求次数 %d", calls)
 	}
 }
+
+// TestAssistLootBonusDisplay 验证内挂小极品单独展示、仅看小极品、小极品必捡与角色配置存档。
+func TestAssistLootBonusDisplay(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"AppData", "XDG_CONFIG_HOME"} {
+		t.Setenv(key, dir)
+	}
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.loadAssistSettings("local", "acct", "甲")
+	s.State.MySelf = NewActor(1, 3, 3, 0)
+	s.mapData = &mapformat.MapData{Width: 10, Height: 10, CellInfos: make([]mapformat.CellInfo, 100)}
+
+	normal := &GroundItemInfo{ID: 1, X: 3, Y: 3, Name: "木剑", LootBonus: 0}
+	zeroRoll := &GroundItemInfo{ID: 2, X: 3, Y: 3, Name: "木剑", LootBonus: protocol.EncodeLootBonusStat(0, 0)}
+	statBonus := &GroundItemInfo{ID: 3, X: 3, Y: 3, Name: "木剑", LootBonus: protocol.EncodeLootBonusStat(0, 5)}
+	skillBonus := &GroundItemInfo{ID: 4, X: 3, Y: 3, Name: "木剑", LootBonus: protocol.LootBonusSkillFirst}
+	coin := &GroundItemInfo{ID: 5, X: 3, Y: 3, Name: "金币", LootBonus: 0}
+
+	// 隐藏木剑且关闭全局物品名称时，未开启小极品单独展示前，小极品与普通木剑一起被隐藏。
+	s.assistItems.rules = map[string]assistItemRule{"木剑": {Hidden: true, SkipPickup: true}}
+	s.showAllItemNames = false
+	if s.groundItemVisible(statBonus) || s.groundItemVisible(skillBonus) {
+		t.Fatal("未开启小极品单独展示时，被隐藏的同名小极品不应绕过隐藏规则")
+	}
+	if s.groundItemNameVisible(statBonus) {
+		t.Fatal("未开启小极品单独展示且关闭物品名称时不应常驻显名")
+	}
+
+	// 打开 F12 -> 物品页，点击「小极品单独展示」按钮（y=75+248=323）。
+	s.OnKey(combatAssistKey, 1)
+	click := func(dx, dy int) {
+		x, y := s.combatAssist.AbsX()+dx, s.combatAssist.AbsY()+dy
+		s.ui.RouteMouseDown(x, y, 0)
+		s.ui.RouteMouseUp(x, y, 0)
+	}
+	click(78, 45)  // 切到物品页
+	click(80, 335) // 点击「小极品单独展示」
+	if !s.assistItems.showLootBonus {
+		t.Fatal("点击小极品单独展示按钮未生效")
+	}
+	if s.groundItemVisible(normal) || s.groundItemVisible(zeroRoll) {
+		t.Fatal("普通木剑和 0 点加成木剑应继续被隐藏")
+	}
+	if !s.groundItemVisible(statBonus) || !s.groundItemVisible(skillBonus) || !s.groundItemVisible(coin) {
+		t.Fatal("开启小极品单独展示后，有效小极品应绕过逐项隐藏，且普通未隐藏物品不受影响")
+	}
+	if !s.groundItemNameVisible(statBonus) || !s.groundItemNameVisible(skillBonus) || s.groundItemNameVisible(coin) {
+		t.Fatal("关闭全局物品名称时，仅小极品应常驻显名")
+	}
+
+	// 即使关闭「地面物品」总开关，小极品依然可见。
+	s.assistItems.hideAll = true
+	if s.groundItemVisible(coin) || !s.groundItemVisible(statBonus) || !s.groundItemVisible(skillBonus) {
+		t.Fatal("隐藏全部地面物品时，小极品单独展示仍应保留小极品")
+	}
+	s.assistItems.hideAll = false
+
+	// 点击「仅看小极品」：隐藏包括金币在内的一切普通掉落，只保留有效小极品。
+	click(230, 335)
+	if !s.assistItems.onlyLootBonus {
+		t.Fatal("点击仅看小极品按钮未生效")
+	}
+	if s.groundItemVisible(coin) || s.groundItemVisible(normal) || s.groundItemVisible(zeroRoll) {
+		t.Fatal("仅看小极品开启后不应显示任何普通掉落物")
+	}
+	if !s.groundItemVisible(statBonus) || !s.groundItemVisible(skillBonus) {
+		t.Fatal("仅看小极品开启后应保留属性/技能小极品")
+	}
+
+	// 点击「小极品必捡」：即使木剑被禁捡且未开挂捡，普通/挂机自动拾取均优先拾取小极品。
+	click(360, 335)
+	if !s.assistItems.lootBonusPickup {
+		t.Fatal("点击小极品必捡按钮未生效")
+	}
+	s.OnKey(combatAssistKey, 1) // 关闭内挂弹窗以便执行自动拾取
+	s.groundItems[normal.ID] = normal
+	s.groundItems[coin.ID] = coin
+	s.groundItems[statBonus.ID] = statBonus
+	s.autoPickup = true
+	var picked int32
+	s.sendPickupItem = func(id int32) { picked = id }
+	s.updateAssistPickup(1000)
+	if picked != statBonus.ID {
+		t.Fatalf("开启小极品必捡后普通自动拾取应优先捡小极品，实际=%d", picked)
+	}
+	// 挂机寻路也应优先走向东侧一格的小极品（即使木剑未勾选挂捡，而西侧金币已勾选挂捡）。
+	s.assistItems.rules["金币"] = assistItemRule{HuntPickup: true}
+	coin.X, coin.Y, coin.nextPickup = 2, 3, 0
+	statBonus.X, statBonus.Y, statBonus.nextPickup = 4, 3, 0
+	var moveDir = -1
+	s.sendMove = func(ident, dir int) { moveDir = dir }
+	s.toggleAssistHunt()
+	s.updateAssistHunt(2000)
+	if moveDir != 2 {
+		t.Fatalf("挂机模式下小极品必捡未优先走向东侧小极品，移动方向=%d", moveDir)
+	}
+
+	// 重读同角色存档恢复三项开关，切换其他角色回到默认关闭。
+	s.loadAssistSettings("local", "acct", "甲")
+	if !s.assistItems.showLootBonus || !s.assistItems.onlyLootBonus || !s.assistItems.lootBonusPickup {
+		t.Fatal("重读角色配置后未恢复小极品内挂开关")
+	}
+	s.loadAssistSettings("local", "acct", "乙")
+	if s.assistItems.showLootBonus || s.assistItems.onlyLootBonus || s.assistItems.lootBonusPickup {
+		t.Fatal("其他角色不应继承旧角色的小极品内挂开关")
+	}
+}
