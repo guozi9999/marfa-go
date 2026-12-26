@@ -592,6 +592,12 @@ visible:
 				e.processMonster(m, server, now, aiTickInterval, corpseDelay)
 			}
 		}
+		// 在线玩家的宠物不依赖全局轮询游标，跨图或远距时也能立即跟进。
+		for _, sid := range p.SlaveIDs {
+			if m := e.GetMonster(sid); m != nil && m.PlayerMasterID == p.ID {
+				e.processMonster(m, server, now, aiTickInterval, corpseDelay)
+			}
+		}
 	}
 	end := len(e.Monsters)
 	for e.currMonster < end && time.Now().Before(deadline) {
@@ -672,36 +678,49 @@ func (e *UserEngine) processMonster(m *MonsterObject, server *netserver.TCPServe
 const pickupProtectMs = 120000 // 拾取保护 2 分钟
 
 func (e *UserEngine) despawnGroundItems(server *netserver.TCPServer, now int64) {
-	// Delphi dwClearDropOnFloorItemTime=1 小时（M2Share.pas:1797），可配置。
-	despawnMs := int64(3600000)
+	// 默认 3 分钟（180000ms）清理地面物品，可通过 server.jsonc 的 drop.groundItemDespawnMs 配置。
+	despawnMs := int64(180000)
 	if e.Config != nil {
 		despawnMs = e.Config.GetGroundItemDespawnMs()
 	}
 	e.mapMgr.mu.RLock()
 	defer e.mapMgr.mu.RUnlock()
 	for _, env := range e.mapMgr.maps {
-		var remaining []*GroundItem
+		if len(env.GroundItems) == 0 {
+			continue
+		}
+		remaining := make([]*GroundItem, 0, len(env.GroundItems))
+		var expired []*GroundItem
 		for _, item := range env.GroundItems {
 			// 拾取保护过期后清除归属（Delphi: dwFloorItemCanPickUpTime）
 			if item.OwnerID != 0 && now-item.OwnerTick > pickupProtectMs {
 				item.OwnerID = 0
 			}
-			if now-item.DropTick > despawnMs {
-				env.RemoveGroundItem(item.ID)
-				resp := protocol.MakeDefaultMsg(protocol.SMItemHide, item.ID, 0, 0, 0)
-				objs := env.GetRangeObjects(item.X, item.Y, viewRange)
-				for _, obj := range objs {
-					p, ok := obj.(*PlayObject)
-					if !ok || p.Ghost {
-						continue
-					}
-					server.Send(p.Session.ID, resp, "")
-				}
+			if now-item.DropTick >= despawnMs {
+				expired = append(expired, item)
 			} else {
 				remaining = append(remaining, item)
 			}
 		}
+		if len(expired) == 0 {
+			continue
+		}
 		env.GroundItems = remaining
+		for _, item := range expired {
+			env.RemoveObject(item.X, item.Y, OS_ITEMOBJECT, item)
+			resp := protocol.MakeDefaultMsg(protocol.SMItemHide, item.ID, 0, 0, 0)
+			objs := env.GetRangeObjects(item.X, item.Y, viewRange)
+			for _, obj := range objs {
+				p, ok := obj.(*PlayObject)
+				if !ok || p.Ghost {
+					continue
+				}
+				delete(p.knownItems, item.ID)
+				if server != nil && p.Session != nil {
+					server.Send(p.Session.ID, resp, "")
+				}
+			}
+		}
 	}
 }
 

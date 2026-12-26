@@ -588,11 +588,7 @@ func (p *PlayObject) cmdRecallMob(server *netserver.TCPServer, params []string) 
 		mx := p.CurrX + dx*(2+i%3) + (i / 3)
 		my := p.CurrY + dy*(2+i%3) + (i / 3)
 		if mon := p.Engine.SpawnMonsterByName(p.MapName, mx, my, params[0], now); mon != nil {
-			if level > 0 {
-				mon.WAbil.Level = uint16(level)
-			}
-			mon.PlayerMasterID = p.ID
-			p.SlaveIDs = append(p.SlaveIDs, mon.ID)
+			p.attachPet(mon, level)
 			spawned++
 		}
 	}

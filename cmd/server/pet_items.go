@@ -59,6 +59,38 @@ func (p *PlayObject) upgradeSummonedPets(server *netserver.TCPServer) bool {
 	return upgraded
 }
 
+// attachPet 将生成的怪物正式登记为玩家宠物，统一修正主人 ID、可移动/主动战斗 AI 与成长等级。
+func (p *PlayObject) attachPet(pet *MonsterObject, rank int) {
+	if pet == nil {
+		return
+	}
+	pet.PlayerMasterID = p.ID
+	pet.MasterID = 0
+	pet.TargetID = 0
+	pet.LastHiterID = 0
+	pet.StickMode = false
+	pet.FixedHide = false
+	pet.StoneMode = false
+	pet.IsSafeZoneGuard = false
+	switch pet.AIBehavior {
+	case AIGuard, AIPassive, AITrainer, AIFlee:
+		pet.AIBehavior = AIMelee
+	}
+	if rank > 0 {
+		maxRank := rank
+		if p.Engine != nil && p.Engine.Config != nil {
+			maxRank = min(rank, p.Engine.Config.GetMaxSlaveLevel())
+		}
+		pet.raiseSlaveRank(maxRank)
+	}
+	for _, id := range p.SlaveIDs {
+		if id == pet.ID {
+			return
+		}
+	}
+	p.SlaveIDs = append(p.SlaveIDs, pet.ID)
+}
+
 // recallTigerGuard 召唤一只三级虎卫。遵守卷轴上限和服务器宠物上限。
 func (p *PlayObject) recallTigerGuard(server *netserver.TCPServer) bool {
 	p.cleanSlaveList()
@@ -76,9 +108,7 @@ func (p *PlayObject) recallTigerGuard(server *netserver.TCPServer) bool {
 		p.sysMsg(server, "身边没有可供虎卫落脚的位置。")
 		return false
 	}
-	pet.PlayerMasterID = p.ID
-	pet.raiseSlaveRank(min(3, p.Engine.Config.GetMaxSlaveLevel()))
-	p.SlaveIDs = append(p.SlaveIDs, pet.ID)
+	p.attachPet(pet, 3)
 	p.sysMsg(server, fmt.Sprintf("已召唤%d级虎卫。", pet.slaveRank))
 	return true
 }

@@ -513,18 +513,24 @@ func (o *MonsterObject) Run(server *netserver.TCPServer, now int64, userEngine *
 		}
 	}
 
-	// AIPassive（Race 51/80）不主动搜索目标，仅通过 OnStruck 获得；
-	// AIGuard（Race 112）使用自己的目标规则（红名/攻击者），不走通用搜索；
-	// AITrainer（Race 55）为沙袋，不搜索不攻击。
-	if o.AIBehavior != AIPassive && o.AIBehavior != AIGuard && o.AIBehavior != AITrainer {
+	// 玩家宠物始终走主从索敌（不受守卫/被动 AI 限制），不进入安全区固定炮台逻辑。
+	if o.PlayerMasterID != 0 {
 		o.searchTarget(now, userEngine)
-	}
-	o.validateTarget(now)
+		o.validateTarget(now)
+	} else {
+		// AIPassive（Race 51/80）不主动搜索目标，仅通过 OnStruck 获得；
+		// AIGuard（Race 112）使用自己的目标规则（红名/攻击者），不走通用搜索；
+		// AITrainer（Race 55）为沙袋，不搜索不攻击。
+		if o.AIBehavior != AIPassive && o.AIBehavior != AIGuard && o.AIBehavior != AITrainer {
+			o.searchTarget(now, userEngine)
+		}
+		o.validateTarget(now)
 
-	// Delphi TArcherGuard (ObjMon2.pas:887)：固定炮台，自带扫描与攻击
-	if o.AIBehavior == AIGuard {
-		o.runGuardAI(server, now)
-		return
+		// Delphi TArcherGuard (ObjMon2.pas:887)：固定炮台，自带扫描与攻击
+		if o.AIBehavior == AIGuard {
+			o.runGuardAI(server, now)
+			return
+		}
 	}
 
 	if o.TargetID != 0 {
@@ -1126,6 +1132,49 @@ func (o *MonsterObject) validateTarget(now int64) {
 	}
 }
 
+// teleportToMaster 将宠物瞬移到主人身旁可用格位，并在旧地图广播消失、新地图广播出现。
+func (o *MonsterObject) teleportToMaster(master *PlayObject) bool {
+	if master == nil || master.envir == nil {
+		return false
+	}
+	env := master.envir
+	bdx, bdy := dirToOffset((master.Dir + 4) % 8)
+	tx, ty := master.CurrX+bdx, master.CurrY+bdy
+	placed := env.CanWalkEx(tx, ty, true)
+	if !placed {
+		// 先按 1..3 圈确定性扫描身旁空位，避免密集传送点随机重试失败。
+		for r := 1; r <= 3 && !placed; r++ {
+			for dy := -r; dy <= r && !placed; dy++ {
+				for dx := -r; dx <= r; dx++ {
+					if max(abs(dx), abs(dy)) != r {
+						continue
+					}
+					rx, ry := master.CurrX+dx, master.CurrY+dy
+					if env.CanWalkEx(rx, ry, true) {
+						tx, ty = rx, ry
+						placed = true
+						break
+					}
+				}
+			}
+		}
+	}
+	if !placed {
+		return false
+	}
+	if o.envir != nil {
+		o.envir.RemoveObject(o.CurrX, o.CurrY, OS_MOVINGOBJECT, o)
+		o.envir.broadcastRefMsg(o.BaseObject, RM_DISAPPEAR, o.ID, 0, 0, 0)
+	}
+	o.TargetID = 0
+	o.MapName = master.MapName
+	o.CurrX, o.CurrY = tx, ty
+	o.envir = env
+	env.AddObject(tx, ty, OS_MOVINGOBJECT, o)
+	o.SendRefMsg(RM_TURN, o.Dir, o.CurrX, o.CurrY, o.Name)
+	return true
+}
+
 // slaveFollow 处理脱离主人和远距瞬移，返回需要步行跟随的主人。
 func (o *MonsterObject) slaveFollow(e *UserEngine, now int64) *PlayObject {
 	// 祈祷生效宝宝叛变（Delphi g_dwSpiritMutinyTick 生效期，
@@ -1167,41 +1216,16 @@ func (o *MonsterObject) slaveFollow(e *UserEngine, now int64) *PlayObject {
 			return master
 		}
 	}
-	// GetBackPosition: 主人背后一格。Delphi SpaceMove：仅校验地形，不可用则随机重试，无果放弃。
-	env := master.envir
-	if env == nil {
-		return nil
-	}
-	bdx, bdy := dirToOffset((master.Dir + 4) % 8)
-	tx, ty := master.CurrX+bdx, master.CurrY+bdy
-	if !env.CanWalkEx(tx, ty, true) {
-		placed := false
-		for range 30 {
-			rx := master.CurrX + rand.Intn(7) - 3
-			ry := master.CurrY + rand.Intn(7) - 3
-			if env.CanWalkEx(rx, ry, true) {
-				tx, ty = rx, ry
-				placed = true
-				break
-			}
-		}
-		if !placed {
-			return nil
-		}
-	}
-	if o.envir != nil {
-		o.envir.RemoveObject(o.CurrX, o.CurrY, OS_MOVINGOBJECT, o)
-	}
-	o.MapName = master.MapName
-	o.CurrX, o.CurrY = tx, ty
-	o.envir = env
-	env.AddObject(tx, ty, OS_MOVINGOBJECT, o)
-	o.SendRefMsg(RM_TURN, o.Dir, o.CurrX, o.CurrY, o.Name)
+	o.teleportToMaster(master)
 	return nil
 }
 
-// searchTargetAsSlave 让宠物反击主人的近期攻击者。
+// searchTargetAsSlave 让宠物在攻击状态下优先护主/协战，并主动搜索周围敌对野怪。
 func (o *MonsterObject) searchTargetAsSlave(now int64, userEngine *UserEngine) {
+	if o.SlaveRelax {
+		o.TargetID = 0
+		return
+	}
 	hasTarget := o.TargetID != 0
 	searchNoTarget := int64(1000)
 	searchHasTarget := int64(8000)
@@ -1221,20 +1245,84 @@ func (o *MonsterObject) searchTargetAsSlave(now int64, userEngine *UserEngine) {
 	}
 	o.SearchTick = now
 
+	if o.envir == nil {
+		return
+	}
 	master := userEngine.GetPlayer(o.PlayerMasterID)
 	if master == nil || master.Death || master.Ghost {
 		return
 	}
-	if master.LastHiterID == 0 || master.LastHiterID == master.ID || now-master.LastHiterTick >= 10000 {
+
+	tryAssignTarget := func(targetID int32) bool {
+		if targetID == 0 || targetID == master.ID || targetID == o.ID {
+			return false
+		}
+		obj := o.envir.getObjectByID(targetID)
+		if mon, ok := obj.(*MonsterObject); ok {
+			if mon.PlayerMasterID == master.ID || mon.IsSafeZoneGuard || mon.IsStructure || mon.AIBehavior == AITrainer {
+				return false
+			}
+		}
+		if target := objectBase(obj); target != nil && !target.Death && !target.Ghost &&
+			!IsSafeZone(o.envir, target.CurrX, target.CurrY) {
+			if o.TargetID != target.ID {
+				o.FocusTick = now
+			}
+			o.TargetID = target.ID
+			return true
+		}
+		return false
+	}
+
+	// 1. 优先反击攻击主人的敌人
+	if master.LastHiterID != 0 && now-master.LastHiterTick < 10000 {
+		if tryAssignTarget(master.LastHiterID) {
+			return
+		}
+	}
+	// 2. 协助攻击主人正在攻打的目标
+	if master.LastTargetID != 0 && now-master.LastTargetTick < 10000 {
+		if tryAssignTarget(master.LastTargetID) {
+			return
+		}
+	}
+	// 3. 安全区内不主动挑起战斗；野外主动索敌视野内最近的野怪
+	if IsSafeZone(o.envir, o.CurrX, o.CurrY) {
 		return
 	}
-	obj := o.envir.getObjectByID(master.LastHiterID)
-	if mon, ok := obj.(*MonsterObject); ok && mon.PlayerMasterID == master.ID {
-		return
+	vr := o.ViewRange
+	if vr <= 0 {
+		vr = 8
+		if o.engine != nil && o.engine.Config != nil {
+			vr = max(vr, o.engine.Config.GetDefaultViewRange())
+		}
 	}
-	if target := objectBase(obj); target != nil && !target.Death && !target.Ghost &&
-		!IsSafeZone(o.envir, target.CurrX, target.CurrY) {
-		o.TargetID = target.ID
+	var bestMon *MonsterObject
+	bestDist := 999999
+	for _, obj := range o.envir.GetRangeObjects(o.CurrX, o.CurrY, vr) {
+		m, ok := obj.(*MonsterObject)
+		if !ok || m.Ghost || m.Death || m.ID == o.ID {
+			continue
+		}
+		if m.PlayerMasterID != 0 || m.IsSafeZoneGuard || m.IsStructure ||
+			m.AIBehavior == AIGuard || m.AIBehavior == AITrainer || m.AIBehavior == AISoccerBall ||
+			m.FixedHide || m.StoneMode || m.Hidden {
+			continue
+		}
+		if IsSafeZone(o.envir, m.CurrX, m.CurrY) {
+			continue
+		}
+		d := abs(m.CurrX-o.CurrX) + abs(m.CurrY-o.CurrY)
+		if d < bestDist {
+			bestDist = d
+			bestMon = m
+		}
+	}
+	if bestMon != nil {
+		if o.TargetID != bestMon.ID {
+			o.FocusTick = now
+		}
+		o.TargetID = bestMon.ID
 	}
 }
 
@@ -1300,12 +1388,26 @@ func abs(x int) int {
 	return x
 }
 
-func (o *MonsterObject) attackMonsterTarget(_ *netserver.TCPServer, target *MonsterObject, now int64) {
+func (o *MonsterObject) attackMonsterTarget(server *netserver.TCPServer, target *MonsterObject, now int64) {
 	dx := abs(target.CurrX - o.CurrX)
 	dy := abs(target.CurrY - o.CurrY)
 	dist := max(dy, dx)
 
-	if dist <= 1 {
+	canAttack := dist <= 1
+	if !canAttack && o.envir != nil {
+		switch o.AIBehavior {
+		case AIRanged, AIDualAxe, AISpit:
+			rangedDist := 5
+			if o.engine != nil && o.engine.Config != nil {
+				rangedDist = o.engine.Config.GetRangedDistance()
+			}
+			if dist <= rangedDist && o.envir.CanFlyLine(o.CurrX, o.CurrY, target.CurrX, target.CurrY) {
+				canAttack = true
+			}
+		}
+	}
+
+	if canAttack {
 		if now-o.HitTick > o.AttackSpeed {
 			o.HitTick = now
 			o.Dir = dirToward(o.CurrX, o.CurrY, target.CurrX, target.CurrY)
@@ -1325,12 +1427,27 @@ func (o *MonsterObject) attackMonsterTarget(_ *netserver.TCPServer, target *Mons
 						target.MeatQuality = 0
 					}
 				}
-				target.LastHiterID = o.ID
+				if damage > 0 {
+					target.OnStruck(o.ID, now, o.engine, o.meleeDamageType != protocol.StruckPhysical)
+					if o.envir != nil {
+						o.envir.broadcastRefMsg(target.BaseObject, RM_HEALTHSPELLCHANGED, target.ID, int(target.WAbil.HP), int(target.WAbil.MP), int(target.WAbil.MaxHP))
+					}
+				}
+				if o.PlayerMasterID != 0 {
+					target.LastHiterID = o.PlayerMasterID
+				} else {
+					target.LastHiterID = o.ID
+				}
 				target.LastHiterTick = now
 				if target.WAbil.HP == 0 {
 					target.Death = true
 					target.DeathTick = now
-					o.envir.broadcastDeathMsg(target.BaseObject, target.ID, target.CurrX, target.CurrY, target.Dir, true)
+					if o.envir != nil {
+						o.envir.broadcastDeathMsg(target.BaseObject, target.ID, target.CurrX, target.CurrY, target.Dir, true)
+					}
+					if o.engine != nil && o.PlayerMasterID != 0 && server != nil {
+						o.engine.awardExpForMonster(target, server)
+					}
 				}
 			}
 			o.SendRefMsg(RM_HIT, o.Dir, o.CurrX, o.CurrY, "")

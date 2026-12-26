@@ -1441,18 +1441,20 @@ func (s *NpcScript) execOneAction(act string, p *PlayObject, npc *NpcObject, ser
 			return true
 		}
 		monName := parts[1]
-		level := 1
+		level := 0
 		if len(parts) >= 3 {
 			level, _ = strconv.Atoi(parts[2])
 		}
 		if p.Engine != nil && p.envir != nil {
+			p.cleanSlaveList()
 			now := time.Now().UnixMilli()
-			x := p.CurrX + rand.Intn(3) - 1
-			y := p.CurrY + rand.Intn(3) - 1
-			mon := p.Engine.SpawnMonsterByName(p.MapName, x, y, monName, now)
+			dx, dy := dirToOffset(p.Dir)
+			mon := p.Engine.SpawnMonsterByName(p.MapName, p.CurrX+dx, p.CurrY+dy, monName, now)
+			if mon == nil {
+				mon = p.Engine.SpawnMonsterByName(p.MapName, p.CurrX, p.CurrY, monName, now)
+			}
 			if mon != nil {
-				mon.MasterID = p.ID
-				mon.WAbil.Level = uint16(level)
+				p.attachPet(mon, level)
 			}
 		}
 	case "SKILLLEVEL":

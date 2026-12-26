@@ -58,7 +58,7 @@ func TestMirrorSpellUsesConfiguredID(t *testing.T) {
 	}
 }
 
-// TestSummonedPetHitsMonster 验证技能召唤物能命中相邻怪物。
+// TestSummonedPetHitsMonster 验证技能召唤物在休息时不主动攻击、战斗模式下主动索敌并命中相邻怪物。
 func TestSummonedPetHitsMonster(t *testing.T) {
 	p, server := newTestPlayer()
 	p.envir = newTestEnv(12, 12)
@@ -74,16 +74,25 @@ func TestSummonedPetHitsMonster(t *testing.T) {
 	target := placeMonster(p.envir, 2, 7, 5)
 	target.WAbil.HP, target.WAbil.MaxHP = 100, 100
 	p.Engine.Monsters = append(p.Engine.Monsters, target)
+
 	now := time.Now().UnixMilli() + 10000
+	pet.SlaveRelax = true
 	pet.Run(server, now, p.Engine)
 	if pet.TargetID != 0 {
-		t.Fatalf("没有攻击者时宠物不应主动锁定主人，目标=%d", pet.TargetID)
+		t.Fatalf("休息模式下宠物不应主动锁定目标，目标=%d", pet.TargetID)
 	}
+
+	pet.SlaveRelax = false
 	now += 10000
-	p.LastHiterID, p.LastHiterTick = target.ID, now
 	pet.Run(server, now, p.Engine)
+	if pet.TargetID != target.ID {
+		t.Fatalf("战斗模式下宠物应主动锁定附近野怪(%d)，实际目标=%d", target.ID, pet.TargetID)
+	}
 	if pet.HitPoint != 12 || pet.SpeedPoint != 8 || target.WAbil.HP >= 100 {
 		t.Fatalf("宠物命中=%d 敏捷=%d，目标生命=%d", pet.HitPoint, pet.SpeedPoint, target.WAbil.HP)
+	}
+	if target.LastHiterID != p.ID {
+		t.Fatalf("宠物攻击应记为主人(%d)伤害归属，实际=%d", p.ID, target.LastHiterID)
 	}
 }
 

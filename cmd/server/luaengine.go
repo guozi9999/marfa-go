@@ -470,15 +470,7 @@ func (le *LuaEngine) playerTable(L *lua.LState, p *PlayObject) lua.LValue {
 			L.Push(lua.LFalse)
 			return 1
 		}
-		pet.PlayerMasterID = p.ID
-		if rank > 0 {
-			maxRank := rank
-			if p.Engine.Config != nil {
-				maxRank = min(rank, p.Engine.Config.GetMaxSlaveLevel())
-			}
-			pet.raiseSlaveRank(maxRank)
-		}
-		p.SlaveIDs = append(p.SlaveIDs, pet.ID)
+		p.attachPet(pet, rank)
 		L.Push(lua.LTrue)
 		return 1
 	}))
