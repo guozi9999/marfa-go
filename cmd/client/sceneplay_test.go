@@ -188,6 +188,39 @@ func TestRightMoveReleasesCombat(t *testing.T) {
 	}
 }
 
+// TestCtrlAToggleWithCtrlRepeat 验证按住 Ctrl 时产生的 repeat 事件不会把 ctrlDown 误判为释放，
+// 连续按 A 仍能正常发送 @Rest 在宝宝休息/攻击间切换。
+func TestCtrlAToggleWithCtrlRepeat(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	var sent []string
+	s.SetSendChat(func(text string) { sent = append(sent, text) })
+	s.OnKey(341, 1)
+	s.OnKey(65, 1)
+	s.OnKey(65, 0)
+	s.OnKey(341, 2) // 按住 Ctrl 产生的自动重复
+	s.OnKey(65, 1)
+	s.OnKey(65, 0)
+	s.OnKey(341, 0)
+	if len(sent) != 2 || sent[0] != "@Rest" || sent[1] != "@Rest" {
+		t.Fatalf("发送聊天=%v，期望两次 @Rest", sent)
+	}
+}
+
+// TestBackquotePickup 验证 ` 键触发拾取，聊天输入时不响应。
+func TestBackquotePickup(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.OnKey(keyBackquote, 1)
+	if !s.pickupRequested {
+		t.Fatal("` 键应触发拾取")
+	}
+	s.pickupRequested = false
+	s.chatMode = true
+	s.OnKey(keyBackquote, 1)
+	if s.pickupRequested {
+		t.Fatal("聊天模式下 ` 键不应触发拾取")
+	}
+}
+
 // TestCtrlRRefreshBag 验证 Ctrl+R 只发送一次背包刷新请求。
 func TestCtrlRRefreshBag(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")

@@ -96,6 +96,34 @@ func TestSummonedPetHitsMonster(t *testing.T) {
 	}
 }
 
+// TestToggleSlaveRelax 验证 Ctrl+A 对应的 @Rest 能在休息与攻击间来回切换。
+func TestToggleSlaveRelax(t *testing.T) {
+	p, server := newTestPlayer()
+	p.envir = newTestEnv(12, 12)
+	p.CurrX, p.CurrY = 5, 5
+	p.MapName = p.envir.Name
+	p.envir.AddObject(5, 5, OS_MOVINGOBJECT, p)
+	p.Engine = &UserEngine{Config: &ServerConfig{}, nextMonsterID: 100, MonsterDB: &MonsterDB{
+		byName: map[string]*MonsterDef{"骷髅": {Race: 86, RaceImg: 14, Appr: 20, Hit: 12, Speed: 8}},
+	}}
+	p.Engine.PlayObjectList = map[int32]*PlayObject{p.ID: p}
+	p.summonPet(17, 6, 5)
+	pet := p.Engine.Monsters[0]
+
+	p.toggleSlaveRelax(server)
+	if !pet.SlaveRelax {
+		t.Fatal("首次 Ctrl+A 应让宝宝休息")
+	}
+	p.toggleSlaveRelax(server)
+	if pet.SlaveRelax {
+		t.Fatal("再次 Ctrl+A 应让宝宝恢复攻击")
+	}
+	p.toggleSlaveRelax(server)
+	if !pet.SlaveRelax {
+		t.Fatal("第三次 Ctrl+A 应再次切回休息")
+	}
+}
+
 // TestTaoistSummonDamage 验证召唤物对怪物和玩家的减伤类型，以及升级加成。
 func TestTaoistSummonDamage(t *testing.T) {
 	for _, tc := range []struct {

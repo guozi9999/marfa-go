@@ -3373,12 +3373,18 @@ func (p *PlayObject) gainSlaveExp() {
 }
 
 func (p *PlayObject) toggleSlaveRelax(server *netserver.TCPServer) {
+	found := false
 	relax := true
 	for _, mon := range p.Engine.Monsters {
 		if mon.PlayerMasterID == p.ID && !mon.Death {
+			found = true
 			relax = !mon.SlaveRelax
 			break
 		}
+	}
+	// Delphi 仅在 m_SlaveList.Count > 0 时才切换，没有宝宝时不提示也不改状态。
+	if !found {
+		return
 	}
 	for _, mon := range p.Engine.Monsters {
 		if mon.PlayerMasterID == p.ID && !mon.Death {

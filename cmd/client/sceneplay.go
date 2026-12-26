@@ -2071,18 +2071,19 @@ func (s *PlayScene) OnChar(char rune) {
 func (s *PlayScene) OnKey(key int, action int) {
 	// 修饰键跟踪需要 release 事件, 必须放在下面的 release 过滤之前
 	// (否则 Ctrl/Alt/Shift 的 release 被丢, ctrlDown/altDown 永久卡 true)。
+	// 按住修饰键时 GLFW 会产生 repeat(action=2), 不能当成释放。
 	// 跟踪 Ctrl 键用于加点面板 ×10 加速。
 	if key == 341 || key == 345 {
-		s.ctrlDown = action == 1
+		s.ctrlDown = action != 0
 		return
 	}
 	// 跟踪 Shift/Alt 键（Delphi 输入判定依赖）
 	if key == 340 || key == 344 { // Left/Right Shift
-		s.shiftDown = action == 1
+		s.shiftDown = action != 0
 		return
 	}
 	if key == 342 || key == 346 { // Left/Right Alt
-		s.altDown = action == 1
+		s.altDown = action != 0
 		return
 	}
 	// Delphi VCL OnKeyDown 只收 press + OS 自动重复, 不收 release。
@@ -2269,6 +2270,11 @@ func (s *PlayScene) OnKey(key int, action int) {
 				s.saveAssistSettings()
 			} else if !s.chatMode {
 				// Z — 拾取物品（裸 Z 聊天时不响应，ClMain:1568）
+				s.pickupRequested = true
+			}
+			return
+		case keyBackquote: // ` — 拾取物品（与 Z 一致，聊天时不响应）
+			if !s.chatMode {
 				s.pickupRequested = true
 			}
 			return

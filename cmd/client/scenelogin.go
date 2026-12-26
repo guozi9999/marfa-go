@@ -19,6 +19,7 @@ const (
 	keyKPEnter   = 335
 	keyEscape    = 256
 	keyR         = 82
+	keyBackquote = 96 // ` — 拾取物品快捷键
 )
 
 // GLFW 鼠标按键动作。
