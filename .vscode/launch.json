@@ -1,0 +1,56 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "启动游戏（服务端 + GM 面板 + 客户端）",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/.vscode/run-game.ps1",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-File"
+      ],
+      "noDebug": true,
+      "console": "integratedTerminal",
+      "internalConsoleOptions": "neverOpen"
+    },
+    {
+      "name": "只启动服务端（调试）",
+      "type": "go",
+      "request": "launch",
+      "mode": "auto",
+      "program": "${workspaceFolder}/cmd/server",
+      "args": [
+        "-config", "serverconfig",
+        "-maps", "asset/client/Map"
+      ],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "只启动 GM 面板（调试）",
+      "type": "go",
+      "request": "launch",
+      "mode": "auto",
+      "program": "${workspaceFolder}/cmd/gmserver",
+      "args": [
+        "-config", "serverconfig"
+      ],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "只启动客户端（调试）",
+      "type": "go",
+      "request": "launch",
+      "mode": "auto",
+      "program": "${workspaceFolder}/cmd/client",
+      "args": [
+        "-data", "asset/client/Data",
+        "-maps", "asset/client/Map",
+        "-server", "localhost:7000"
+      ],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

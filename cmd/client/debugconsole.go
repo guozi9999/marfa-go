@@ -1,0 +1,642 @@
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/guozi9999/marfago/internal/engine"
+	"github.com/guozi9999/marfago/internal/log"
+)
+
+// uiLogTag 是 UI 调试命令在日志中的标签。
+const uiLogTag = "UIDebug"
+
+// uiLogf 把 UI 调试命令的输出打印到控制台, 并按行写入日志 (tag UIDebug),
+// 使每次 ui 调试的命令与结果可在日志中回溯。
+func (dc *DebugConsole) uiLogf(format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	dc.Print(line)
+	for l := range strings.SplitSeq(line, "\n") {
+		log.Logf(log.LevelInfo, uiLogTag, "%s", l)
+	}
+}
+
+// DebugCmd 是一条已注册的调试命令。args 不含命令名本身;
+// 对带子命令的命令 (如 "ui tree"), args 为 ["tree"]。
+type DebugCmd struct {
+	Help string
+	Fn   func(args []string)
+}
+
+// DebugConsole 是跨场景的全局调试叠加层。它由 main.go 持有,
+// 在 GLFW 回调层拦截输入、在场景渲染之后绘制自身。
+type DebugConsole struct {
+	Visible   bool
+	Lines     []string
+	ScrollOff int
+	Input     string
+	History   []string // 命令历史 (↑↓ 浏览)
+	HistIdx   int
+
+	// 每帧由 main.go 更新的鼠标逻辑坐标 (800x600 空间)
+	mouseX, mouseY float64
+
+	// 文本选择状态 (行级)
+	selStart     int           // 选中起始行 (-1=无选择)
+	selEnd       int           // 选中结束行
+	selDragging  bool          // 鼠标拖拽中
+	SetClipboard func(string)  // 剪贴板写入回调 (由 main.go 设置)
+	GetClipboard func() string // 剪贴板读取回调 (由 main.go 设置)
+
+	// 面板高度 (可拖拽调节)
+	panelH   int  // 当前高度
+	resizing bool // 正在拖拽顶边调节高度
+
+	// 输入行光标位置 (rune 偏移)
+	cursorPos int
+
+	// 滚动条显隐 (悬停/滚动时渐显)
+	sbAlpha    float32 // 当前透明度 0..1
+	sbLastTick int64   // 上次滚动/悬停的时间戳
+
+	cmds map[string]DebugCmd
+	gl   *engine.GLState
+	text *engine.TextRenderer
+}
+
+func onOff(v bool) string {
+	if v {
+		return "on"
+	}
+	return "off"
+}
+
+// NewDebugConsole 创建控制台并注册所有场景通用的核心命令。
+func NewDebugConsole(gl *engine.GLState, text *engine.TextRenderer) *DebugConsole {
+	dc := &DebugConsole{
+		HistIdx:  0,
+		selStart: -1,
+		panelH:   320,
+		cmds:     make(map[string]DebugCmd),
+		gl:       gl,
+		text:     text,
+	}
+	dc.Register("help", "list all commands", dc.cmdHelp)
+	dc.Register("clear", "clear console output", dc.cmdClear)
+	dc.Register("ui", "ui bounds|imgs|inspect|pick — toggle overlays / inspect hovered control", dc.cmdUI)
+	return dc
+}
+
+// Register 注册 (或覆盖) 一条命令。
+func (dc *DebugConsole) Register(name, help string, fn func(args []string)) {
+	dc.cmds[name] = DebugCmd{Help: help, Fn: fn}
+}
+
+// SetMouse 每帧由 main.go 更新鼠标逻辑坐标。
+func (dc *DebugConsole) SetMouse(x, y float64) {
+	dc.mouseX, dc.mouseY = x, y
+}
+
+// Toggle 切换控制台显隐。
+func (dc *DebugConsole) Toggle() {
+	dc.Visible = !dc.Visible
+	dc.ScrollOff = 0
+	if dc.Visible && len(dc.Lines) == 0 {
+		dc.cmdHelp(nil)
+	}
+}
+
+// --- 输出 ---
+
+func (dc *DebugConsole) Printf(format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	dc.Lines = append(dc.Lines, line)
+	if len(dc.Lines) > 200 {
+		dc.Lines = dc.Lines[len(dc.Lines)-200:]
+	}
+	dc.ScrollOff = 0
+}
+
+// Print 输出可能含换行的文本, 按行拆分加入日志。
+func (dc *DebugConsole) Print(text string) {
+	for line := range strings.SplitSeq(text, "\n") {
+		dc.Lines = append(dc.Lines, line)
+	}
+	if len(dc.Lines) > 200 {
+		dc.Lines = dc.Lines[len(dc.Lines)-200:]
+	}
+	dc.ScrollOff = 0
+}
+
+// --- 输入 ---
+
+func (dc *DebugConsole) OnKey(key int, action int, mods int) {
+	if action == 0 {
+		return
+	}
+	const modCtrl = 0x0002
+	if mods&modCtrl != 0 && key == 67 { // Ctrl+C
+		dc.CopySelection()
+		return
+	}
+	if mods&modCtrl != 0 && key == 86 { // Ctrl+V
+		if dc.GetClipboard != nil {
+			clip := dc.GetClipboard()
+			clip = strings.ReplaceAll(clip, "\n", " ")
+			clip = strings.ReplaceAll(clip, "\r", "")
+			remaining := 120 - utf8.RuneCountInString(dc.Input)
+			runes := []rune(clip)
+			if len(runes) > remaining {
+				runes = runes[:remaining]
+			}
+			dc.insertAtCursor(string(runes))
+		}
+		return
+	}
+	if mods&modCtrl != 0 && key == 65 { // Ctrl+A
+		if len(dc.Lines) > 0 {
+			dc.selStart = 0
+			dc.selEnd = len(dc.Lines) - 1
+		}
+		return
+	}
+	switch key {
+	case 258: // Tab — 自动补全
+		dc.tabComplete()
+		dc.cursorPos = utf8.RuneCountInString(dc.Input)
+	case 257, 335: // Enter（含小键盘 Enter）
+		if action == 1 {
+			dc.execute(dc.Input)
+			dc.Input = ""
+			dc.cursorPos = 0
+		}
+	case 259: // Backspace
+		if dc.cursorPos > 0 {
+			runes := []rune(dc.Input)
+			dc.Input = string(append(runes[:dc.cursorPos-1], runes[dc.cursorPos:]...))
+			dc.cursorPos--
+		}
+	case 261: // Delete
+		runes := []rune(dc.Input)
+		if dc.cursorPos < len(runes) {
+			dc.Input = string(append(runes[:dc.cursorPos], runes[dc.cursorPos+1:]...))
+		}
+	case 263: // Left
+		if dc.cursorPos > 0 {
+			dc.cursorPos--
+		}
+	case 262: // Right
+		if dc.cursorPos < utf8.RuneCountInString(dc.Input) {
+			dc.cursorPos++
+		}
+	case 256: // Escape
+		if action == 1 {
+			dc.Visible = false
+		}
+	case 265: // Up — 历史上一条
+		dc.histPrev()
+		dc.cursorPos = utf8.RuneCountInString(dc.Input)
+	case 264: // Down — 历史下一条
+		dc.histNext()
+		dc.cursorPos = utf8.RuneCountInString(dc.Input)
+	case 266: // PageUp
+		dc.ScrollOff += 5
+		dc.clampScroll()
+		dc.sbLastTick = time.Now().UnixMilli()
+	case 267: // PageDown
+		dc.ScrollOff -= 5
+		dc.clampScroll()
+		dc.sbLastTick = time.Now().UnixMilli()
+	case 268: // Home — 光标移到行首
+		dc.cursorPos = 0
+	case 269: // End — 光标移到行尾
+		dc.cursorPos = utf8.RuneCountInString(dc.Input)
+	}
+}
+
+func (dc *DebugConsole) OnChar(char rune) {
+	if char == '`' {
+		return
+	}
+	if char >= 32 && char != 127 {
+		if utf8.RuneCountInString(dc.Input) < 120 {
+			dc.insertAtCursor(string(char))
+		}
+	}
+}
+
+func (dc *DebugConsole) insertAtCursor(s string) {
+	runes := []rune(dc.Input)
+	if dc.cursorPos > len(runes) {
+		dc.cursorPos = len(runes)
+	}
+	newRunes := append(runes[:dc.cursorPos], append([]rune(s), runes[dc.cursorPos:]...)...)
+	dc.Input = string(newRunes)
+	dc.cursorPos += utf8.RuneCountInString(s)
+}
+
+// OnScroll 鼠标滚轮滚动输出区域。yoff>0 向上滚（看更早的内容）。
+func (dc *DebugConsole) OnScroll(yoff float64) {
+	delta := int(-yoff * 3)
+	dc.ScrollOff -= delta
+	dc.clampScroll()
+	dc.sbLastTick = time.Now().UnixMilli()
+}
+
+func (dc *DebugConsole) clampScroll() {
+	if dc.ScrollOff < 0 {
+		dc.ScrollOff = 0
+	}
+	lineH := 14
+	if dc.text != nil {
+		if lh := dc.text.LineHeight(); lh > 0 {
+			lineH = lh
+		}
+	}
+	outputH := dc.panelH - 40
+	maxVisible := max(outputH/lineH, 1)
+	maxOff := max(len(dc.Lines)-maxVisible, 0)
+	if dc.ScrollOff > maxOff {
+		dc.ScrollOff = maxOff
+	}
+}
+
+// OnMouseButton 处理控制台可见时的鼠标选择。
+// 返回 true 表示事件被消费（鼠标在输出区域内）。
+func (dc *DebugConsole) OnMouseButton(x, y float64, button int, action int) bool {
+	if button != 0 { // 仅左键
+		return false
+	}
+	baseY := float64(ScreenHeight - dc.panelH)
+
+	if action == 1 { // press
+		// 顶边拖拽手柄 (±5px)
+		if y >= baseY-5 && y <= baseY+5 {
+			dc.resizing = true
+			return true
+		}
+	}
+	if action == 0 { // release
+		dc.resizing = false
+	}
+
+	outputTop := baseY + 8
+	outputBot := baseY + float64(dc.panelH) - 40
+	if y < outputTop || y > outputBot {
+		if action == 1 {
+			dc.selStart = -1
+			dc.selDragging = false
+		}
+		return false
+	}
+	lineH := float32(14)
+	if dc.text != nil {
+		if lh := dc.text.LineHeight(); lh > 0 {
+			lineH = float32(lh)
+		}
+	}
+	outputH := float32(dc.panelH - 40)
+	maxVisible := int(outputH / lineH)
+	total := len(dc.Lines)
+	endIdx := max(min(total-dc.ScrollOff, total), 0)
+	startIdx := max(endIdx-maxVisible, 0)
+	relLine := int((float32(y) - float32(outputTop)) / lineH)
+	lineIdx := startIdx + relLine
+	if lineIdx >= endIdx {
+		lineIdx = endIdx - 1
+	}
+	if lineIdx < 0 {
+		lineIdx = 0
+	}
+	switch action {
+	case 1: // press
+		dc.selStart = lineIdx
+		dc.selEnd = lineIdx
+		dc.selDragging = true
+	case 0: // release
+		dc.selDragging = false
+	}
+	return true
+}
+
+// OnMouseMoveSelect 拖拽时更新选择范围。
+func (dc *DebugConsole) OnMouseMoveSelect(x, y float64) {
+	if dc.resizing {
+		newH := min(max(ScreenHeight-int(y), 150), 550)
+		dc.panelH = newH
+		return
+	}
+	if !dc.selDragging {
+		return
+	}
+	baseY := float32(ScreenHeight - dc.panelH)
+	outputTop := baseY + 8
+	lineH := float32(14)
+	if dc.text != nil {
+		if lh := dc.text.LineHeight(); lh > 0 {
+			lineH = float32(lh)
+		}
+	}
+	outputH := float32(dc.panelH - 40)
+	maxVisible := int(outputH / lineH)
+	total := len(dc.Lines)
+	endIdx := max(min(total-dc.ScrollOff, total), 0)
+	startIdx := max(endIdx-maxVisible, 0)
+	relLine := int((float32(y) - float32(outputTop)) / lineH)
+	lineIdx := startIdx + relLine
+	if lineIdx >= endIdx {
+		lineIdx = endIdx - 1
+	}
+	if lineIdx < 0 {
+		lineIdx = 0
+	}
+	dc.selEnd = lineIdx
+}
+
+// CopySelection 将选中行复制到剪贴板。
+func (dc *DebugConsole) CopySelection() {
+	if dc.selStart < 0 || dc.SetClipboard == nil {
+		return
+	}
+	lo, hi := dc.selStart, dc.selEnd
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	if lo < 0 {
+		lo = 0
+	}
+	if hi >= len(dc.Lines) {
+		hi = len(dc.Lines) - 1
+	}
+	var sb strings.Builder
+	for i := lo; i <= hi; i++ {
+		if i > lo {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString(dc.Lines[i])
+	}
+	dc.SetClipboard(sb.String())
+	dc.Printf("copied %d line(s)", hi-lo+1)
+}
+
+func (dc *DebugConsole) histPrev() {
+	if len(dc.History) == 0 {
+		return
+	}
+	dc.HistIdx--
+	if dc.HistIdx < 0 {
+		dc.HistIdx = 0
+	}
+	dc.Input = dc.History[dc.HistIdx]
+}
+
+func (dc *DebugConsole) histNext() {
+	if len(dc.History) == 0 {
+		return
+	}
+	dc.HistIdx++
+	if dc.HistIdx >= len(dc.History) {
+		dc.HistIdx = len(dc.History)
+		dc.Input = ""
+		return
+	}
+	dc.Input = dc.History[dc.HistIdx]
+}
+
+func (dc *DebugConsole) tabComplete() {
+	prefix := strings.TrimSpace(dc.Input)
+	if prefix == "" {
+		return
+	}
+	// 只补全第一个 token (命令名)
+	parts := strings.SplitN(prefix, " ", 2)
+	cmdPrefix := parts[0]
+	var matches []string
+	for name := range dc.cmds {
+		if strings.HasPrefix(name, cmdPrefix) {
+			matches = append(matches, name)
+		}
+	}
+	if len(matches) == 0 {
+		return
+	}
+	sort.Strings(matches)
+	if len(matches) == 1 {
+		rest := ""
+		if len(parts) > 1 {
+			rest = " " + parts[1]
+		}
+		dc.Input = matches[0] + rest
+	} else {
+		dc.Printf("%s", "  "+strings.Join(matches, "  "))
+	}
+}
+
+// --- 指令解析 ---
+
+func (dc *DebugConsole) execute(input string) {
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return
+	}
+	dc.Printf("> %s", input)
+	dc.History = append(dc.History, input)
+	if len(dc.History) > 100 {
+		dc.History = dc.History[len(dc.History)-100:]
+	}
+	dc.HistIdx = len(dc.History)
+
+	parts := strings.Fields(input)
+	cmd, ok := dc.cmds[parts[0]]
+	if !ok {
+		dc.Printf("unknown: %s  (help)", parts[0])
+		return
+	}
+	cmd.Fn(parts[1:])
+}
+
+// --- 核心命令 ---
+
+func (dc *DebugConsole) cmdHelp(args []string) {
+	dc.Printf("=== debug commands ===")
+	names := make([]string, 0, len(dc.cmds))
+	for n := range dc.cmds {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		dc.Printf("  %-8s %s", n, dc.cmds[n].Help)
+	}
+}
+
+func (dc *DebugConsole) cmdClear(args []string) {
+	dc.Lines = dc.Lines[:0]
+	dc.ScrollOff = 0
+}
+
+func (dc *DebugConsole) cmdUI(args []string) {
+	ui := gActiveUI
+	if ui == nil {
+		dc.uiLogf("no UI in current scene")
+		return
+	}
+	if len(args) == 0 {
+		dc.Printf("usage: ui bounds|imgs")
+		return
+	}
+	switch args[0] {
+	case "bounds":
+		log.Logf(log.LevelInfo, uiLogTag, "> ui bounds")
+		ui.ShowBounds = !ui.ShowBounds
+		if ui.ShowBounds {
+			ui.BoundsNames = 1 // 默认可读模式: 框+仅光标下名字
+		}
+		dc.uiLogf("ui bounds %s", onOff(ui.ShowBounds))
+	case "imgs":
+		log.Logf(log.LevelInfo, uiLogTag, "> ui imgs")
+		ui.ShowImgs = !ui.ShowImgs
+		dc.uiLogf("ui imgs %s", onOff(ui.ShowImgs))
+	case "inspect":
+		log.Logf(log.LevelInfo, uiLogTag, "> ui inspect")
+		ui.ShowInspect = !ui.ShowInspect
+		dc.uiLogf("ui inspect %s", onOff(ui.ShowInspect))
+	case "pick":
+		if h := ui.HoveredControl(int(dc.mouseX), int(dc.mouseY)); h != nil {
+			dc.uiLogf("%s", controlDesc(h))
+		} else {
+			dc.uiLogf("pick: no control under cursor")
+		}
+	default:
+		dc.Printf("usage: ui bounds|imgs|inspect|pick")
+	}
+}
+
+// --- 渲染 ---
+
+// Render 在场景之后绘制控制台面板。
+func (dc *DebugConsole) Render(proj [16]float32) {
+	if gActiveUI != nil {
+		gActiveUI.SetHoverPos(int(dc.mouseX), int(dc.mouseY))
+	}
+	if dc.text == nil {
+		return
+	}
+	if dc.Visible {
+		dc.renderPanel(proj)
+	}
+}
+
+func (dc *DebugConsole) renderPanel(proj [16]float32) {
+	gl := dc.gl
+	text := dc.text
+	consoleH := float32(dc.panelH)
+	baseY := float32(ScreenHeight) - consoleH
+	gl.DrawQuadColor(0, baseY, float32(ScreenWidth), consoleH, 0, 0, 0, 0.75, proj)
+
+	// 顶边拖拽手柄 (悬停时高亮)
+	handleAlpha := float32(0.4)
+	if dc.mouseY >= float64(baseY)-3 && dc.mouseY <= float64(baseY)+6 {
+		handleAlpha = 0.9
+	}
+	gl.DrawQuadColor(0, baseY, 800, 3, 0.6, 0.6, 0.6, handleAlpha, proj)
+
+	lineH := float32(text.LineHeight())
+	if lineH <= 0 {
+		lineH = 14
+	}
+	outputTop := baseY + 8
+	outputH := consoleH - 40
+	maxVisible := max(int(outputH/lineH), 1)
+
+	total := len(dc.Lines)
+	endIdx := max(min(total-dc.ScrollOff, total), 0)
+	startIdx := max(endIdx-maxVisible, 0)
+	for i := startIdx; i < endIdx; i++ {
+		y := outputTop + float32(i-startIdx)*lineH
+		if dc.selStart >= 0 {
+			lo, hi := dc.selStart, dc.selEnd
+			if lo > hi {
+				lo, hi = hi, lo
+			}
+			if i >= lo && i <= hi {
+				gl.DrawQuadColor(0, y, 800, lineH, 0.2, 0.4, 0.8, 0.4, proj)
+			}
+		}
+		line := dc.Lines[i]
+		const maxTextW = 780
+		if text.MeasureText(line) > maxTextW {
+			runes := []rune(line)
+			for len(runes) > 3 && text.MeasureText(string(runes)+"...") > maxTextW {
+				runes = runes[:len(runes)-1]
+			}
+			line = string(runes) + "..."
+		}
+		text.DrawText(line, 8, y, 0.8, 0.8, 0.8, 1.0, proj)
+	}
+
+	// 滚动条 (细、渐显)
+	now := time.Now().UnixMilli()
+	mouseInOutput := dc.mouseY >= float64(outputTop) && dc.mouseY <= float64(outputTop+outputH)
+	if mouseInOutput || now-dc.sbLastTick < 1500 {
+		dc.sbAlpha += 0.15
+		if dc.sbAlpha > 1 {
+			dc.sbAlpha = 1
+		}
+	} else {
+		dc.sbAlpha -= 0.05
+		if dc.sbAlpha < 0 {
+			dc.sbAlpha = 0
+		}
+	}
+	if total > maxVisible && dc.sbAlpha > 0.01 {
+		const sbW = float32(3)
+		sbX := float32(795)
+		trackTop := outputTop
+		trackH := outputH
+		gl.DrawQuadColor(sbX, trackTop, sbW, trackH, 0.4, 0.4, 0.4, 0.3*dc.sbAlpha, proj)
+		thumbRatio := float32(maxVisible) / float32(total)
+		thumbH := trackH * thumbRatio
+		if thumbH < 12 {
+			thumbH = 12
+		}
+		maxScroll := total - maxVisible
+		scrollFrac := float32(0)
+		if maxScroll > 0 {
+			scrollFrac = float32(maxScroll-dc.ScrollOff) / float32(maxScroll)
+		}
+		thumbY := trackTop + (trackH-thumbH)*scrollFrac
+		gl.DrawQuadColor(sbX, thumbY, sbW, thumbH, 0.8, 0.8, 0.8, 0.7*dc.sbAlpha, proj)
+	}
+
+	sepY := baseY + consoleH - 30
+	gl.DrawQuadColor(0, sepY, 800, 1, 0.5, 0.5, 0.5, 0.5, proj)
+	inputY := sepY + 6
+	const prompt, promptX, rightPad = "> ", 8, 8
+	startX := promptX + text.MeasureText(prompt)
+	width := ScreenWidth - startX - rightPad
+	caret := min(dc.cursorPos, utf8.RuneCountInString(dc.Input))
+	before, composing, after := inputAroundCaret(dc.Input, caret, imePreedit, width, 3, text.MeasureChar)
+	composeX := float32(startX + text.MeasureText(before))
+	cursorX := composeX + float32(text.MeasureText(composing))
+	notifyTextInputRect(int(composeX), int(inputY), width-(int(composeX)-startX), int(lineH))
+	text.DrawText(prompt, promptX, inputY, 0, 1, 0, 1, proj)
+	text.DrawText(before, float32(startX), inputY, 0, 1, 0, 1, proj)
+	text.DrawText(composing, composeX, inputY, 1, 1, 0.6, 1, proj)
+	text.DrawText(after, cursorX, inputY, 0, 1, 0, 1, proj)
+	if time.Now().UnixMilli()%1000 < 500 {
+		gl.DrawQuadColor(cursorX+1, inputY, 2, lineH, 0, 1, 0, 1, proj)
+	}
+}
+
+// --- 线框绘制辅助 ---
+
+func drawWireRect(gl *engine.GLState, x, y, w, h, r, g, b, a float32, proj [16]float32) {
+	const t = 2.0
+	gl.DrawQuadColor(x, y, w, t, r, g, b, a, proj)
+	gl.DrawQuadColor(x, y+h-t, w, t, r, g, b, a, proj)
+	gl.DrawQuadColor(x, y, t, h, r, g, b, a, proj)
+	gl.DrawQuadColor(x+w-t, y, t, h, r, g, b, a, proj)
+}
