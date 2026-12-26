@@ -233,10 +233,10 @@ func (s *PlayScene) syncBagWindow() {
 	bag.Visible = s.State.ShowBag
 }
 
-// bagSlotIndex 将网格坐标映射为背包槽位 (超出背包容量的格子无效)。
+// bagSlotIndex 将网格坐标映射为背包槽位 (超出 48 格背包网格的格子无效)。
 func bagSlotIndex(col, row int) int {
 	idx := col + row*bagGridCols
-	if idx >= protocol.MaxBagItem {
+	if idx >= protocol.BagGridSlots {
 		return -1
 	}
 	return idx
@@ -317,6 +317,22 @@ func (s *PlayScene) bagGridSelect(col, row int) {
 			s.sendDealDel(s.itemMove.Item.MakeIndex)
 			s.itemMove.End()
 		}
+	case s.itemMove.FromBelt >= 0:
+		// 物品栏 → 背包：目标为空直接移入；目标为消耗品且原物品栏格为空时互换。
+		fromBelt := s.itemMove.FromBelt
+		target := st.BagItems[idx]
+		held := s.itemMove.Item
+		if target == nil {
+			st.BagItems[idx] = &held
+			s.itemMove.End()
+			s.saveAssistSettings()
+		} else if canPlaceInBelt(target) && fromBelt < len(st.BeltItems) && st.BeltItems[fromBelt] == nil {
+			st.BagItems[idx] = &held
+			st.BeltItems[fromBelt] = target
+			st.beltTypes[fromBelt] = target.Idx
+			s.itemMove.End()
+			s.saveAssistSettings()
+		}
 	case mi >= 0:
 		// 背包 → 背包: 客户端本地放置/交换 (服务端维护物品列表;
 		// 布局由客户端管理直到下次服务端同步)。
@@ -324,10 +340,6 @@ func (s *PlayScene) bagGridSelect(col, row int) {
 			target := st.BagItems[idx]
 			held := s.itemMove.Item
 			st.BagItems[mi], st.BagItems[idx] = target, &held
-			st.bindBeltRefs()
-			if s.itemMove.FromBelt >= 0 {
-				s.saveAssistSettings()
-			}
 		}
 		s.itemMove.End()
 	}
@@ -347,9 +359,13 @@ func (s *PlayScene) bagGridDblClick(col, row int) {
 	}
 	if s.ctrlDown {
 		// Ctrl+双击 = 整理 (FState:4626-4631, AddItemBag)。
+		fromBelt := s.itemMove.FromBelt
 		it := s.itemMove.Item
 		s.itemMove.End()
 		returnItemToBag(s.State, it)
+		if fromBelt >= 0 {
+			s.saveAssistSettings()
+		}
 		return
 	}
 	if s.itemMove.Index == idx {
@@ -364,13 +380,20 @@ func (s *PlayScene) bagGridDblClick(col, row int) {
 	}
 }
 
-// returnItemToBag 将物品放回背包首个空位 (Delphi AddItemBag,
-// FState.pas 同名函数)。仅本地视觉恢复, 背包内容仍以服务端为准。
+// returnItemToBag 将物品放回 48 格背包首个空位；若背包已满则兜底放入空物品栏格。
+// 仅本地视觉恢复, 背包内容仍以服务端为准。
 func returnItemToBag(gs *GameState, item BagItem) {
 	for i := range gs.BagItems {
 		if gs.BagItems[i] == nil {
 			it := item
 			gs.BagItems[i] = &it
+			return
+		}
+	}
+	for slot := range gs.BeltItems {
+		if gs.BeltItems[slot] == nil {
+			it := item
+			gs.BeltItems[slot] = &it
 			return
 		}
 	}

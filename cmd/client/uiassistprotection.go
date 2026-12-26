@@ -135,25 +135,35 @@ func (s *PlayScene) updateProtection(now int64) {
 		if limit <= 0 || value*100 > limit*rule.Threshold {
 			continue
 		}
-		for _, item := range state.BagItems {
-			if item == nil || item.Def == nil || (rule.Item != "" && item.Def.Name != rule.Item) || !protectionItemMatches(i, item.Def) {
-				continue
+		for _, list := range [][]*BagItem{state.BagItems[:], state.BeltItems[:]} {
+			for _, item := range list {
+				if item == nil || item.Def == nil || (rule.Item != "" && item.Def.Name != rule.Item) || !protectionItemMatches(i, item.Def) {
+					continue
+				}
+				best, chosen, packed = i, item, 0
+				break
 			}
-			best, chosen, packed = i, item, 0
-			break
+			if best == i {
+				break
+			}
 		}
 		if best != i && s.sendPackedDrug != nil {
-			for _, item := range state.BagItems {
-				if item == nil {
-					continue
+			for _, list := range [][]*BagItem{state.BagItems[:], state.BeltItems[:]} {
+				for _, item := range list {
+					if item == nil {
+						continue
+					}
+					drug := state.packDrugs[item.Idx]
+					if drug == 0 {
+						continue
+					}
+					def := state.ItemDefs[int(drug)]
+					if def != nil && (rule.Item == "" || rule.Item == def.Name) && protectionItemMatches(i, def) {
+						best, chosen, packed = i, item, drug
+						break
+					}
 				}
-				drug := state.packDrugs[item.Idx]
-				if drug == 0 {
-					continue
-				}
-				def := state.ItemDefs[int(drug)]
-				if def != nil && (rule.Item == "" || rule.Item == def.Name) && protectionItemMatches(i, def) {
-					best, chosen, packed = i, item, drug
+				if best == i {
 					break
 				}
 			}

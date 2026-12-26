@@ -279,19 +279,24 @@ func TestUsePackItem(t *testing.T) {
 		}
 	}
 
-	// 背包空位不足（count+6-1 > 48）拒绝且不消耗。
+	// 背包空位不足（count+6-1 > maxBag=54）拒绝且不消耗。
 	p2, srv2 := newTestPlayer()
 	p2.ItemDB = p.ItemDB
 	p2.Engine = &UserEngine{nextItemID: 2000, Config: &ServerConfig{}}
-	for i := range 43 {
+	maxBag := p2.Engine.Config.GetMaxBagSlots()
+	if maxBag != protocol.MaxBagItem {
+		t.Fatalf("default maxBag = %d, want %d", maxBag, protocol.MaxBagItem)
+	}
+	fillCount := maxBag - 5
+	for i := range fillCount {
 		p2.ItemList = append(p2.ItemList, &protocol.UserItem{MakeIndex: int32(i + 10), WIndex: 2})
 	}
 	p2.ItemList = append(p2.ItemList, &protocol.UserItem{MakeIndex: 99, WIndex: 1})
-	if p2.usePackItem(p2.ItemDB.GetByIdx(1), 43, srv2) {
+	if p2.usePackItem(p2.ItemDB.GetByIdx(1), fillCount, srv2) {
 		t.Fatal("unpack should fail with insufficient bag space")
 	}
-	if len(p2.ItemList) != 44 {
-		t.Fatalf("bag unchanged = %d, want 44", len(p2.ItemList))
+	if len(p2.ItemList) != fillCount+1 {
+		t.Fatalf("bag unchanged = %d, want %d", len(p2.ItemList), fillCount+1)
 	}
 
 	// 无解包表项 → 失败。

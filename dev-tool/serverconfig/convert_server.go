@@ -409,7 +409,7 @@ func ConvertServer(inputDir, outputDir string) error {
 			MaxPassLen:      10,
 		},
 		Player: PlayerSection{
-			MaxBagSlots:        48,
+			MaxBagSlots:        54,
 			MaxStorageSlots:    39,
 			MaxGold:            10000000,
 			MaxTradeItems:      12,
@@ -672,7 +672,7 @@ var serverComments = map[string]string{
 
 	// --- player ---
 	"player":                    "玩家设置",
-	"player.maxBagSlots":        "背包格数（8×6 背包网格 48 格）",
+	"player.maxBagSlots":        "总携带格数（背包 48 格 + 物品栏 6 格 = 54 格）",
 	"player.maxStorageSlots":    "仓库格数（Delphi 运行时上限 39）",
 	"player.maxGold":            "金币持有上限（Delphi nHumanMaxGold）",
 	"player.maxTradeItems":      "单笔交易最多可放置物品数",

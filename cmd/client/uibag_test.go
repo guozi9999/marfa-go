@@ -38,23 +38,69 @@ func TestBagLastSlotHits(t *testing.T) {
 	}
 }
 
-// 验证腰带引用的物品仍显示在背包中，且可正常悬停查看。
-func TestBeltItemVisibleInBag(t *testing.T) {
+// TestBeltItemDisjointFromBag 验证 6 格物品栏与 48 格背包互斥，不重叠占格。
+func TestBeltItemDisjointFromBag(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
 	s.State.ShowBag = true
 	s.syncBagWindow()
-	item := &BagItem{MakeIndex: 50}
-	s.State.BagItems[0] = item
-	s.State.BeltItems[0] = item
-	x, y := s.hudBag.AbsX()+25, s.hudBag.AbsY()+20
-	s.OnMouseMove(float64(x), float64(y))
-	if s.bagHoverItem != item || !s.tooltip.visible {
-		t.Fatal("腰带中的物品在背包格内应可悬停")
+	redDef := &ClientItemDef{Name: "红药", StdMode: 0}
+	blueDef := &ClientItemDef{Name: "蓝药", StdMode: 0}
+	swordDef := &ClientItemDef{Name: "木剑", StdMode: 5}
+	red := &BagItem{Idx: 1, MakeIndex: 50, Def: redDef}
+	blue := &BagItem{Idx: 2, MakeIndex: 51, Def: blueDef}
+	sword := &BagItem{Idx: 3, MakeIndex: 52, Def: swordDef}
+	s.State.BagItems[0] = red
+	s.State.BagItems[1] = blue
+	s.State.BagItems[2] = sword
+
+	// 从背包第 1 格拿起红药放到物品栏第 1 格：背包第 1 格应立即空出。
+	x0, y0 := s.hudBag.AbsX()+25, s.hudBag.AbsY()+20
+	s.ui.RouteMouseDown(x0, y0, 0)
+	s.ui.RouteMouseUp(x0, y0, 0)
+	s.beltClick(0)
+	if s.itemMove.Moving {
+		t.Fatal("放入物品栏后不应仍处于手持状态")
 	}
-	s.ui.RouteMouseDown(x, y, 0)
-	s.ui.RouteMouseUp(x, y, 0)
-	if !s.itemMove.Moving || s.State.BagItems[0] != nil {
-		t.Fatal("腰带中的物品应可从背包格拿起")
+	if s.State.BeltItems[0] == nil || s.State.BeltItems[0].MakeIndex != 50 {
+		t.Fatal("红药未放入物品栏第 1 格")
+	}
+	if s.State.BagItems[0] != nil {
+		t.Fatal("红药移入物品栏后仍重叠留在背包第 1 格")
+	}
+	s.OnMouseMove(float64(x0), float64(y0))
+	if s.bagHoverItem != nil || s.tooltip.visible {
+		t.Fatal("空出的背包第 1 格悬停不应再显示已移入物品栏的物品")
+	}
+
+	// 从物品栏拿起并取消，只恢复到物品栏且不会写回背包。
+	s.beltClick(0)
+	if !s.itemMove.Moving || s.itemMove.FromBelt != 0 || s.State.BeltItems[0] != nil {
+		t.Fatal("未能从物品栏第 1 格拿起红药")
+	}
+	s.itemMove.Cancel(s.State)
+	if s.State.BeltItems[0] == nil || s.State.BeltItems[0].MakeIndex != 50 || s.State.BagItems[0] != nil {
+		t.Fatal("取消物品栏拖拽时未独立还原到物品栏")
+	}
+
+	// 从物品栏拿起红药点背包里的木剑：不应把非消耗品换进物品栏。
+	s.beltClick(0)
+	s.bagGridSelect(2, 0)
+	if !s.itemMove.Moving || s.State.BeltItems[0] != nil || s.State.BagItems[2].MakeIndex != 52 {
+		t.Fatal("不应允许把武器从背包换入物品栏")
+	}
+
+	// 点背包里的蓝药（消耗品）：红药进背包第 2 格，蓝药进物品栏第 1 格。
+	s.bagGridSelect(1, 0)
+	if s.itemMove.Moving || s.State.BagItems[1] == nil || s.State.BagItems[1].MakeIndex != 50 ||
+		s.State.BeltItems[0] == nil || s.State.BeltItems[0].MakeIndex != 51 {
+		t.Fatal("物品栏与背包消耗品互换失败")
+	}
+
+	// 从物品栏拿起蓝药放到空背包格 0：物品栏空出，蓝药回到背包第 1 格。
+	s.beltClick(0)
+	s.bagGridSelect(0, 0)
+	if s.itemMove.Moving || s.State.BeltItems[0] != nil || s.State.BagItems[0] == nil || s.State.BagItems[0].MakeIndex != 51 {
+		t.Fatal("从物品栏拖回空背包格失败")
 	}
 }
 

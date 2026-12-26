@@ -578,12 +578,13 @@ func (s *PlayScene) equipSlotClick(slot int) {
 	st := s.State
 	if s.itemMove.Moving {
 		equipped := false
-		if s.itemMove.Index >= 0 && s.itemMove.Item.Def != nil {
+		if s.itemMove.FromInventory() && s.itemMove.Item.Def != nil {
 			def := s.itemMove.Item.Def
 			if takeOnSlotMatches(def.StdMode, slot) && dressSexOK(def.StdMode, st.Sex) && s.sendTakeOn != nil {
+				fromBelt := s.itemMove.FromBelt
 				s.sendTakeOn(s.itemMove.Item.MakeIndex, slot)
 				// 乐观更新: 等待服务端同步确认。
-				if s.itemMove.Index < len(st.BagItems) {
+				if s.itemMove.Index >= 0 && s.itemMove.Index < len(st.BagItems) {
 					st.BagItems[s.itemMove.Index] = nil
 				}
 				it := s.itemMove.Item
@@ -595,6 +596,9 @@ func (s *PlayScene) equipSlotClick(slot int) {
 					LootBonus: it.LootBonus,
 				}
 				s.itemMove.End()
+				if fromBelt >= 0 {
+					s.saveAssistSettings()
+				}
 				equipped = true
 			}
 		}

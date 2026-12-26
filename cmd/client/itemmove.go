@@ -56,6 +56,9 @@ const (
 	moveIdxSellSpot = -99 // 放在售卖/修理/仓库格上的物品
 )
 
+// moveIdxBelt 返回底部 6 格物品栏对应的移动索引（-30..-35），与背包格 0..47 区分。
+func moveIdxBelt(slot int) int { return -slot - 30 }
+
 // moveIdxDeal 返回交易格对应的移动索引（−20..−29）。
 func moveIdxDeal(slot int) int { return -slot - 20 }
 
@@ -87,6 +90,22 @@ func (m *ItemMoveState) Begin(index int, item *BagItem) {
 	m.FromBelt = -1
 }
 
+// BeginBelt 从底部 6 格物品栏拿起物品（与 48 格背包槽位独立）。
+func (m *ItemMoveState) BeginBelt(slot int, item *BagItem) {
+	if item == nil {
+		return
+	}
+	m.Moving = true
+	m.Index = moveIdxBelt(slot)
+	m.Item = *item
+	m.FromBelt = slot
+}
+
+// FromInventory 判断手持物品是否来自 48 格背包或 6 格物品栏。
+func (m *ItemMoveState) FromInventory() bool {
+	return m.Index >= 0 || m.FromBelt >= 0
+}
+
 func (m *ItemMoveState) End() {
 	m.Moving = false
 	m.Index = 0
@@ -101,14 +120,13 @@ func (m *ItemMoveState) Cancel(gs *GameState) {
 		return
 	}
 	if m.FromBelt >= 0 && m.FromBelt < len(gs.BeltItems) {
-		// 腰带来源：放回原腰带格；格被占用时放入背包首个空位
-		// （Delphi CancelItemMoving idx 0..5 分支：原位空则还原，
-		// 否则 AddItemBag，FState.pas:1829-1834）。
+		// 物品栏来源：放回原物品栏格；格被占用时放回背包空位（绝不写回 BagItems 造成重叠）。
 		if gs.BeltItems[m.FromBelt] == nil {
 			it := m.Item
-			gs.BagItems[m.Index] = &it
 			gs.BeltItems[m.FromBelt] = &it
-			gs.beltTypes[m.FromBelt] = it.Idx
+			if preservesBeltType(&it) {
+				gs.beltTypes[m.FromBelt] = it.Idx
+			}
 		} else {
 			returnItemToBag(gs, m.Item)
 		}
@@ -120,7 +138,8 @@ func (m *ItemMoveState) Cancel(gs *GameState) {
 		if m.Index < len(gs.BagItems) && gs.BagItems[m.Index] == nil {
 			it := m.Item
 			gs.BagItems[m.Index] = &it
-			gs.bindBeltRefs()
+		} else {
+			returnItemToBag(gs, m.Item)
 		}
 	case m.Index >= -13: // 装备格
 		slot := moveEquipSlot(m.Index)

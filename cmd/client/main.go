@@ -2204,8 +2204,7 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		if len(body) == protocol.ItemInstanceSize {
 			instance := protocol.ReadItemInstance([]byte(body))
 			item := gs.bagItemFromInstance(&instance)
-			returnItemToBag(gs, item)
-			gs.refillBelt()
+			gs.AddBagItem(item)
 		} else if ci, ok := protocol.DecodeClientItem([]byte(body)); ok {
 			// 拾取提示后服务端会同步背包。
 			h.playScene.AddSysMsg(ci.S.GetName() + " 放到包囊.")
@@ -2222,7 +2221,9 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 		}
 		for slot, item := range gs.BeltItems {
 			if item != nil && item.MakeIndex == msg.Recog {
-				gs.beltTypes[slot] = item.Idx
+				if preservesBeltType(item) {
+					gs.beltTypes[slot] = item.Idx
+				}
 				gs.BeltItems[slot] = nil
 			}
 		}
@@ -2231,8 +2232,8 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 	case protocol.SMUpdateItem:
 		if ci, ok := protocol.DecodeClientItem([]byte(body)); ok {
 			gs := h.playScene.State
-			if i := gs.FindBagItemByMakeIndex(ci.MakeIndex); i >= 0 {
-				gs.BagItems[i].Dura, gs.BagItems[i].DuraMax = ci.Dura, ci.DuraMax
+			if item := gs.FindInventoryItem(ci.MakeIndex); item != nil {
+				item.Dura, item.DuraMax = ci.Dura, ci.DuraMax
 			}
 		}
 
@@ -2272,11 +2273,9 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 				it.DuraMax = msg.Tag
 			}
 		}
-		for _, it := range h.playScene.State.BagItems {
-			if it != nil && it.MakeIndex == msg.Recog {
-				it.Dura = msg.Param
-				it.DuraMax = msg.Tag
-			}
+		if it := h.playScene.State.FindInventoryItem(msg.Recog); it != nil {
+			it.Dura = msg.Param
+			it.DuraMax = msg.Tag
 		}
 
 	case protocol.SMEatOK:
