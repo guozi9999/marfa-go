@@ -874,6 +874,10 @@ func (s *PlayScene) Update(dt float64) {
 		s.targetCret = nil
 		attack = nil
 	}
+	if s.spellTarget != nil && (my == nil || my.Death || s.spellTarget.Death || s.spellTarget.Burrowed ||
+		s.State.Actors.Get(s.spellTarget.RecogID) != s.spellTarget) {
+		s.spellTarget = nil
+	}
 	if s.lockedMeleeTarget != 0 && (attack == nil || attack.RecogID != s.lockedMeleeTarget ||
 		!s.shouldAttack(attack) || !s.inMeleeRange(attack) || !s.ServerAcceptNextAction() ||
 		(!my.IsIdle() && !my.isMeleeAction())) {
@@ -1174,6 +1178,7 @@ func (s *PlayScene) Render(glState *engine.GLState, proj [16]float32) {
 	}
 	uiProj := engine.OrthoProj(ScreenWidth, ScreenHeight)
 	s.renderMinimap(uiProj)
+	s.renderTargetHUD(uiProj)
 	s.RenderUI(uiProj)
 	if s.showWorldMap {
 		s.renderWorldMap(uiProj)
@@ -3312,8 +3317,12 @@ func (s *PlayScene) RenderUI(proj [16]float32) {
 	s.ui.Paint(proj)
 
 	// 左上角绿字系统消息（Delphi DrawScreenTop，DrawScrn.pas:392-415）：
-	// UI 之后、提示框之前绘制，起点 (30,40)、行距 16px、绿色+黑描边。
+	// UI 之后、提示框之前绘制，起点 (30,40)、行距 16px、绿色+黑描边；
+	// 存在左上角锁定目标血量面板时下移到面板下方避免重叠。
 	sx, sy := float32(30), float32(40)
+	if s.lockedTargetActor() != nil {
+		sy = float32(targetHUDTop + targetHUDHeight + 8)
+	}
 	for _, m := range s.sysMsgs {
 		s.text.DrawTextOutline(m.Text, sx, sy, 0, 0.5, 0, 1, 0, 0, 0, 1, proj)
 		sy += 16
