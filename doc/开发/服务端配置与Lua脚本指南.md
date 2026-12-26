@@ -171,6 +171,22 @@ end
 
 ## 五、网页可视化编辑与不停服热重载
 
+### 启动 GM 网页后台
+
+无需安装 Node.js 或手动构建前端（`cmd/gmserver/webdist/` 已内嵌到 Go 程序中），任选一种方式即可启动：
+
+- **Windows 单独启动（推荐）**：双击仓库根目录的 `start-gm.bat`，就绪后自动打开 `http://127.0.0.1:7071`。
+- **Windows 一键全启**：双击 `start-game.bat`（或在 VS Code 按 F5），同时启动服务端、GM 面板与客户端。
+- **命令行启动（全平台）**：
+  ```bash
+  go run ./cmd/gmserver -config serverconfig
+  ```
+  常用参数：`-addr 127.0.0.1:7071`（面板地址）、`-control http://127.0.0.1:7072`（游戏服控制地址）。
+
+登录时直接使用在客户端注册过的游戏账号和密码；本机控制令牌 `serverconfig/guards/admin_control.jsonc` 会自动生成。仅在修改 `cmd/gmserver/web/` 前端源码后才需要传入 `-RebuildWeb`（如 `start-gm.bat -RebuildWeb`）或在 `cmd/gmserver/web` 执行 `pnpm build`。
+
+### 可视化编辑与热重载入口
+
 所有上述配置与 Lua 脚本均可在 **GM 网页后台**（`http://127.0.0.1:7071`）中直接编辑，保存时自动写入磁盘并热重载到在线游戏服务端：
 
 - **爆率与小极品**：`/drops`（单怪爆率项、权重掉落池 `pools`、小极品规则 `loot_bonus.jsonc`）

@@ -65,7 +65,7 @@ func main() {
 
 	cfg, err := loadGMConfig(*configDir)
 	if err != nil {
-		log.Logf(log.LevelError, "GMServer", "加载配置失败：%v", err)
+		log.Logf(log.LevelError, "GMServer", "加载配置失败：%v（请确认已执行 go run ./dev-tool/serverconfig -input asset/server -output serverconfig 生成配置）", err)
 		os.Exit(1)
 	}
 	db, err := storage.Open(cfg.dbPath())
@@ -83,7 +83,7 @@ func main() {
 	server := &http.Server{
 		Addr: *addr, Handler: app.handler(), ReadHeaderTimeout: 5 * time.Second,
 	}
-	log.Logf(log.LevelInfo, "GMServer", "GM 管理面板：http://%s（游戏服控制接口 %s）", *addr, *control)
+	log.Logf(log.LevelInfo, "GMServer", "GM 管理面板已启动：http://%s（游戏服控制接口 %s；请使用客户端注册的游戏账号和密码登录）", *addr, *control)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Logf(log.LevelError, "GMServer", "服务退出：%v", err)
 		os.Exit(1)

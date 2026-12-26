@@ -54,6 +54,11 @@ asset/
 
 以下命令均在仓库根目录执行。
 
+> **Windows 快捷一键启动（推荐）**：
+> - 首次准备好 `asset/` 并完成下方第 1 步配置转换后，可直接双击 **`start-game.bat`** 一键编译并启动**服务端 + GM 管理面板 + 客户端**。
+> - 若只需单独启动/重启 GM 管理面板，直接双击 **`start-gm.bat`**，就绪后会自动在浏览器打开 `http://127.0.0.1:7071`。
+> - GM 管理后台前端已预构建并内嵌到 `cmd/gmserver/webdist/`，**日常启动无需安装 Node.js 或执行 `pnpm`**。
+
 ### 1. 转换服务端配置
 
 首次运行或更新原始配置后，将 `asset/server/` 转换为服务端读取的 JSONC 文件。已有可用的 `serverconfig/` 时可跳过此步。
@@ -64,7 +69,7 @@ go run ./dev-tool/serverconfig -input asset/server -output serverconfig -v
 
 ### 2. 启动服务端
 
-服务端默认监听 TCP 7000 端口。下面的命令使用客户端地图。如果已准备服务端地图，可将 `-maps` 指向 `asset/server/Map`。
+服务端默认监听 TCP 7000 端口（同时在本机 `127.0.0.1:7072` 提供 GM 控制接口）。下面的命令使用客户端地图。如果已准备服务端地图，可将 `-maps` 指向 `asset/server/Map`。
 
 ```bash
 go run ./cmd/server -config serverconfig -maps asset/client/Map
@@ -80,9 +85,24 @@ go run -tags x11 ./cmd/client -data asset/client/Data -maps asset/client/Map -se
 
 首次进入客户端可在登录界面注册账号，随后登录、选择服务器和角色进入游戏。
 
+### 4. 启动 GM 管理面板（可选）
+
+另开一个终端执行以下命令（Windows 也可直接双击 `start-gm.bat`）：
+
+```bash
+go run ./cmd/gmserver -config serverconfig
+```
+
+启动后访问 `http://127.0.0.1:7071`，使用客户端注册过的游戏账号和密码登录即可。本机控制令牌 `serverconfig/guards/admin_control.jsonc` 会自动生成，无需手动配置；游戏服未运行时也可先单独启动 GM 面板修改配置。
+
 ## GM 服务与配置热重载
 
-独立 GM 服务（`cmd/gmserver`）提供网页管理面板，默认监听 `http://127.0.0.1:7071`，通过 `serverconfig/guards/admin_control.jsonc` 中的本机令牌调用游戏服的 `127.0.0.1:7072` 控制接口。登录只需填写游戏账号和密码（例如测试账号 `123456` / `123456`）。
+独立 GM 服务（`cmd/gmserver`）提供网页管理面板，默认监听 `http://127.0.0.1:7071`，通过自动生成的 `serverconfig/guards/admin_control.jsonc` 本机令牌调用游戏服 `127.0.0.1:7072` 控制接口。
+
+- **一键启动（Windows）**：双击 `start-gm.bat` 单独启动并自动打开浏览器；双击 `start-game.bat` 会同时启动服务端、GM 面板与客户端
+- **命令行启动（全平台）**：`go run ./cmd/gmserver -config serverconfig`（可选参数：`-addr 127.0.0.1:7071`、`-control http://127.0.0.1:7072`）
+- **登录方式**：在客户端先注册一个游戏账号后，直接使用该账号和密码登录 GM 面板即可（例如测试账号 `123456` / `123456`）
+- **前端构建说明**：仓库已内嵌编译好的前端产物（`cmd/gmserver/webdist/`），日常运行不需要 Node.js / pnpm；仅在修改 `cmd/gmserver/web/` 前端源码后需要执行 `start-gm.bat -RebuildWeb`（或进入 `cmd/gmserver/web` 执行 `pnpm install && pnpm build`）
 
 登录后可在 GM 网页中直接可视化修改并热生效，无需手动翻改本地文件：
 
@@ -113,7 +133,7 @@ go build -tags x11 -o mapviewer.exe ./dev-tool/mapviewer
 go build -tags x11 -o wilviewer.exe ./dev-tool/wilviewer
 ```
 
-在 VS Code 中，按 **F5** 可选择「启动游戏（服务端 + 客户端）」或单独调试客户端、服务端。按 **Ctrl+Shift+B** 可运行「启动游戏（不调试）」任务。
+在 VS Code 中，按 **F5** 可选择「启动游戏（服务端 + GM 面板 + 客户端）」或单独调试服务端、GM 面板、客户端。按 **Ctrl+Shift+B** 可运行「启动游戏（不调试）」任务，也可在终端任务中单独运行「启动 GM 面板」。
 
 ## 资源查看器
 

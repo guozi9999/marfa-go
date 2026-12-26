@@ -19,6 +19,19 @@
       }
     },
     {
+      "label": "启动 GM 面板",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-File", "${workspaceFolder}/start-gm.ps1"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always" }
+    },
+    {
       "label": "启动游戏（不调试）",
       "type": "shell",
       "command": "powershell",
