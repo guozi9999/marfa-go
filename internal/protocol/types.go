@@ -116,9 +116,11 @@ const (
 
 // 最大值常量
 const (
-	MaxBagItem         = 48 // 背包格数，与 8×6 背包网格一致
-	HowManyMagics      = 20 // 最大已学魔法数
-	UserItemMax        = 46
+	BagGridSlots       = 48                       // 背包网格格数（8×6）
+	BeltSlots          = 6                        // 底部快捷物品栏格数（1-6 键）
+	MaxBagItem         = BagGridSlots + BeltSlots // 总携带上限：48 格背包 + 6 格物品栏
+	HowManyMagics      = 20                       // 最大已学魔法数
+	UserItemMax        = MaxBagItem
 	MaxSkillLevel      = 3
 	MaxStatusAttribute = 12
 	MaxLevel           = 500

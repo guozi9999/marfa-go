@@ -405,12 +405,16 @@ func (s *PlayScene) backgroundClick() bool {
 		return false
 	}
 	switch {
-	case s.itemMove.Index >= 0:
+	case s.itemMove.FromInventory():
 		// 将物品丢到地面（FState.pas:1842-1854）。
 		if s.sendDropItem != nil {
+			fromBelt := s.itemMove.FromBelt
 			s.sendDropItem(s.itemMove.Item.MakeIndex)
 			if slot := s.State.FindBagItemByMakeIndex(s.itemMove.Item.MakeIndex); slot >= 0 {
 				s.State.BagItems[slot] = nil
+			}
+			if fromBelt >= 0 {
+				s.saveAssistSettings()
 			}
 			s.itemMove.End()
 			return true

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/guozi9999/marfago/internal/log"
+	"github.com/guozi9999/marfago/internal/protocol"
 )
 
 // assistOptions 保存基础、视距、自动技能和挂机选项。
@@ -30,7 +31,7 @@ type assistOptions struct {
 
 // assistProfile 是本地配置文件格式，运行时计时器和挂机状态不写入。
 type assistProfile struct {
-	Belt       [6]uint16
+	Belt       [protocol.BeltSlots]uint16
 	Options    assistOptions
 	ItemRules  map[string]assistItemRule
 	Protection [protectRuleCount]protectionRule
@@ -46,8 +47,10 @@ func defaultAssistOptions() assistOptions { return assistOptions{Zoom: 100, Hunt
 
 // loadAssistSettings 初始化角色的设置，然后读取独立的本地文件。
 func (s *PlayScene) loadAssistSettings(server, account, character string) {
-	s.State.BeltItems = [6]*BagItem{}
-	s.State.beltTypes = [6]uint16{}
+	items := s.State.collectInventoryItems()
+	s.State.BeltItems = [protocol.BeltSlots]*BagItem{}
+	s.State.beltTypes = [protocol.BeltSlots]uint16{}
+	defer s.State.layoutInventory(items, [protocol.BeltSlots]int32{})
 	s.assistOptions = defaultAssistOptions()
 	s.spellTarget = nil
 	s.assistItems = assistItemSettings{}
@@ -84,7 +87,6 @@ func (s *PlayScene) loadAssistSettings(server, account, character string) {
 		rule.Priority = max(1, min(rule.Priority, protectRuleCount))
 	}
 	s.State.beltTypes = profile.Belt
-	s.State.refillBelt()
 	s.assistOptions = profile.Options
 	s.assistItems.rules, s.assistItems.hideAll = profile.ItemRules, profile.HideDrops
 	s.protection.rules = profile.Protection

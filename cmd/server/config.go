@@ -661,7 +661,7 @@ func (c *ServerConfig) GetMaxBagSlots() int {
 	if c.Player.MaxBagSlots > 0 {
 		return c.Player.MaxBagSlots
 	}
-	return 48
+	return protocol.MaxBagItem
 }
 
 func (c *ServerConfig) GetMaxStorageSlots() int {

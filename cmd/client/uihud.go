@@ -449,19 +449,21 @@ func (s *PlayScene) paintBeltSlot(slot, ax, ay int, proj [16]float32) {
 func (s *PlayScene) beltClick(slot int) {
 	st := s.State
 	if s.itemMove.Moving {
-		// 放置: 只有药品类物品可放上腰带 (StdMode <= 3,
-		// :3883-3897). 从背包拿起的物品保留其背包格位 (服务端模型);
-		// 腰带只保存引用.
-		if s.itemMove.Index >= 0 && s.itemMove.Item.Def != nil && s.itemMove.Item.Def.StdMode <= 3 {
+		// 放置: 只有药品/消耗品类物品可放上物品栏 (StdMode <= 3, :3883-3897).
+		// 物品从背包移入底部 6 格物品栏后不再占用 48 格背包槽位。
+		if s.itemMove.FromInventory() && s.itemMove.Item.Def != nil && s.itemMove.Item.Def.StdMode <= 3 {
 			held := s.itemMove.Item
 			old := st.BeltItems[slot]
-			st.BagItems[s.itemMove.Index] = &held
+			fromBag := s.itemMove.Index
+			fromBelt := s.itemMove.FromBelt
 			st.BeltItems[slot] = &held
 			st.beltTypes[slot] = held.Idx
 			if old != nil {
-				bagSlot := st.FindBagItemByMakeIndex(old.MakeIndex)
-				st.BagItems[bagSlot] = nil
-				s.itemMove.Begin(bagSlot, old)
+				if fromBelt >= 0 {
+					s.itemMove.BeginBelt(fromBelt, old)
+				} else {
+					s.itemMove.Begin(fromBag, old)
+				}
 			} else {
 				s.itemMove.End()
 			}
@@ -474,14 +476,9 @@ func (s *PlayScene) beltClick(slot int) {
 		return
 	}
 	s.playItemClickSound(item)
-	bagSlot := st.FindBagItemByMakeIndex(item.MakeIndex)
-	s.itemMove.Begin(bagSlot, item)
-	s.itemMove.FromBelt = slot
+	s.itemMove.BeginBelt(slot, item)
 	st.BeltItems[slot] = nil
 	st.beltTypes[slot] = 0
-	if bagSlot >= 0 {
-		st.BagItems[bagSlot] = nil
-	}
 }
 
 // beltDblClick 使用该格的物品 (FState:3902-3920). 双击的第一下会拿起

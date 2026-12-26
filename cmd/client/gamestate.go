@@ -102,10 +102,10 @@ type GameState struct {
 	ItemDefs  map[int]*ClientItemDef
 	packDrugs map[uint16]uint16 // 药包索引到散药索引。
 
-	// BagItems 与 8×6 背包网格一致，共 48 格：布局由客户端管理，
-	// 登录时接收完整背包，使用物品时按实例更新。
+	// BagItems 与 8×6 背包网格一致，共 48 格，与底部 6 格腰带物品栏独立互斥，
+	// 两者合计 54 格：登录时接收完整物品列表并拆分摆放，操作物品时按实例更新。
 	// nil 格 = 空。
-	BagItems     [protocol.MaxBagItem]*BagItem
+	BagItems     [protocol.BagGridSlots]*BagItem
 	Level        int
 	HP, MP       int
 	MaxHP, MaxMP int
@@ -163,10 +163,10 @@ type GameState struct {
 
 	SysMessages []string
 
-	// 腰带格存放背包物品的引用（Delphi 将腰带物品放在 g_ItemArr[0..5]；
-	// 服务端仍将其计为背包物品——背包格子渲染时跳过已被腰带引用的物品）。
-	BeltItems  [6]*BagItem
-	beltTypes  [6]uint16 // 物品耗尽时保留原格用途。
+	// 底部 6 格快捷物品栏，独立于 48 格背包网格存放（不与 BagItems 重叠；
+	// 服务端仍将 48+6=54 件统一计入携带列表，客户端负责拆分摆放）。
+	BeltItems  [protocol.BeltSlots]*BagItem
+	beltTypes  [protocol.BeltSlots]uint16 // 物品耗尽时保留原格用途。
 	AttackMode int
 
 	ShowShop  bool
@@ -253,10 +253,15 @@ func (gs *GameState) ItemDef(idx int) *ClientItemDef {
 	return gs.ItemDefs[idx]
 }
 
-// linkBagDefs 为已解析的背包/仓库物品关联定义（在数据库晚于背包数据到达时，
+// linkBagDefs 为已解析的背包/腰带/仓库物品关联定义（在数据库晚于背包数据到达时，
 // 以及每次背包解析后调用）。
 func (gs *GameState) linkBagDefs() {
 	for _, b := range gs.BagItems {
+		if b != nil {
+			b.Def = gs.ItemDefs[int(b.Idx)]
+		}
+	}
+	for _, b := range gs.BeltItems {
 		if b != nil {
 			b.Def = gs.ItemDefs[int(b.Idx)]
 		}
@@ -325,64 +330,198 @@ func (gs *GameState) ParseShopBuyable(body string) {
 	}
 }
 
-func (gs *GameState) ParseBagItems(body string) {
-	// 腰带布局由客户端管理；通过实例 ID 在重同步时保留。
-	var beltIDs [6]int32
-	for i, b := range gs.BeltItems {
+// canPlaceInBelt 判断物品是否允许手动放入底部 6 格快捷物品栏（药品/卷轴等，StdMode<=3）。
+func canPlaceInBelt(item *BagItem) bool {
+	return item != nil && item.Def != nil && item.Def.StdMode <= 3
+}
+
+// preservesBeltType 判断物品在耗尽或重同步时是否保留腰带格种类绑定。
+func preservesBeltType(item *BagItem) bool {
+	return item != nil && (item.Def == nil || item.Def.StdMode <= 3)
+}
+
+// collectInventoryItems 收集当前客户端持有的全部背包和腰带物品，供重新布局使用。
+func (gs *GameState) collectInventoryItems() []*BagItem {
+	items := make([]*BagItem, 0, protocol.MaxBagItem)
+	for _, b := range gs.BagItems {
 		if b != nil {
-			beltIDs[i] = b.MakeIndex
-			gs.beltTypes[i] = b.Idx
+			items = append(items, b)
 		}
 	}
+	for _, b := range gs.BeltItems {
+		if b != nil {
+			items = append(items, b)
+		}
+	}
+	return items
+}
 
+// layoutInventory 将服务端下发或现有的全部携带物品互斥分配到底部 6 格物品栏与 48 格背包网格。
+func (gs *GameState) layoutInventory(items []*BagItem, beltIDs [protocol.BeltSlots]int32) {
 	for i := range gs.BagItems {
 		gs.BagItems[i] = nil
 	}
+	for i := range gs.BeltItems {
+		gs.BeltItems[i] = nil
+	}
+	assigned := make([]bool, len(items))
+
+	// 1. 优先保留原腰带格中的精确实例。
+	for slot, id := range beltIDs {
+		if id == 0 {
+			continue
+		}
+		for i, item := range items {
+			if !assigned[i] && item.MakeIndex == id {
+				gs.BeltItems[slot] = item
+				assigned[i] = true
+				break
+			}
+		}
+	}
+
+	// 2. 按已绑定的物品种类补齐空腰带格。
+	for slot, idx := range gs.beltTypes {
+		if idx == 0 || gs.BeltItems[slot] != nil {
+			continue
+		}
+		for i, item := range items {
+			if !assigned[i] && item.Idx == idx {
+				gs.BeltItems[slot] = item
+				assigned[i] = true
+				break
+			}
+		}
+	}
+
+	// 3. 若剩余物品超过 48 格，优先将未绑定的消耗品放入空腰带格，避免非消耗品溢出。
+	remaining := 0
+	for i := range items {
+		if !assigned[i] {
+			remaining++
+		}
+	}
+	if overflow := remaining - len(gs.BagItems); overflow > 0 {
+		for i, item := range items {
+			if overflow <= 0 {
+				break
+			}
+			if assigned[i] || !canPlaceInBelt(item) {
+				continue
+			}
+			for slot := range gs.BeltItems {
+				if gs.BeltItems[slot] == nil {
+					gs.BeltItems[slot] = item
+					assigned[i] = true
+					overflow--
+					break
+				}
+			}
+		}
+	}
+
+	// 4. 其余物品依次放入 48 格背包网格。
+	bagSlot := 0
+	for i, item := range items {
+		if assigned[i] {
+			continue
+		}
+		if bagSlot < len(gs.BagItems) {
+			gs.BagItems[bagSlot] = item
+			bagSlot++
+			assigned[i] = true
+		}
+	}
+
+	// 5. 兜底：若背包已满仍有剩余物品（例如未绑定腰带却携带超过 48 件），放入空腰带格以免丢失可见性。
+	for i, item := range items {
+		if assigned[i] {
+			continue
+		}
+		for slot := range gs.BeltItems {
+			if gs.BeltItems[slot] == nil {
+				gs.BeltItems[slot] = item
+				assigned[i] = true
+				break
+			}
+		}
+	}
+}
+
+func (gs *GameState) ParseBagItems(body string) {
+	// 腰带布局由客户端管理；通过实例 ID 在重同步时保留。
+	var beltIDs [protocol.BeltSlots]int32
+	for i, b := range gs.BeltItems {
+		if b != nil {
+			beltIDs[i] = b.MakeIndex
+			if preservesBeltType(b) {
+				gs.beltTypes[i] = b.Idx
+			}
+		}
+	}
+
+	var items []*BagItem
 	raw := []byte(body)
 	if len(raw) >= 2 {
 		count := int(binary.LittleEndian.Uint16(raw[0:2]))
-		for i := 0; i < count && i < len(gs.BagItems); i++ {
+		limit := min(count, protocol.MaxBagItem)
+		items = make([]*BagItem, 0, limit)
+		for i := 0; i < limit; i++ {
 			off := 2 + i*protocol.ItemInstanceSize
 			if off+protocol.ItemInstanceSize > len(raw) {
 				break
 			}
 			instance := protocol.ReadItemInstance(raw[off:])
 			item := gs.bagItemFromInstance(&instance)
-			gs.BagItems[i] = &item
+			items = append(items, &item)
 		}
 	}
-
-	for i, id := range beltIDs {
-		gs.BeltItems[i] = nil
-		if id == 0 {
-			continue
-		}
-		for _, b := range gs.BagItems {
-			if b != nil && b.MakeIndex == id {
-				gs.BeltItems[i] = b
-				break
-			}
-		}
-	}
-	gs.refillBelt()
+	gs.layoutInventory(items, beltIDs)
 }
 
-// refillBelt 保留已占用的格位，按物品种类从背包补齐空位。
+// AddBagItem 处理新增物品：若某空腰带格绑定了该物品种类则直接补入腰带，
+// 否则放入 48 格背包首个空位；背包已满时兜底放入空腰带格。
+func (gs *GameState) AddBagItem(item BagItem) {
+	for slot, idx := range gs.beltTypes {
+		if idx != 0 && idx == item.Idx && gs.BeltItems[slot] == nil {
+			it := item
+			gs.BeltItems[slot] = &it
+			return
+		}
+	}
+	for i := range gs.BagItems {
+		if gs.BagItems[i] == nil {
+			it := item
+			gs.BagItems[i] = &it
+			return
+		}
+	}
+	for slot := range gs.BeltItems {
+		if gs.BeltItems[slot] == nil {
+			it := item
+			gs.BeltItems[slot] = &it
+			return
+		}
+	}
+}
+
+// refillBelt 保留已占用的腰带格位，按物品种类从 48 格背包移动物品补齐空腰带格。
 func (gs *GameState) refillBelt() {
 	for slot, idx := range gs.beltTypes {
 		if idx == 0 || gs.BeltItems[slot] != nil {
 			continue
 		}
-		for _, item := range gs.BagItems {
-			if item != nil && item.Idx == idx && !gs.BeltHolds(item) {
+		for i, item := range gs.BagItems {
+			if item != nil && item.Idx == idx {
 				gs.BeltItems[slot] = item
+				gs.BagItems[i] = nil
 				break
 			}
 		}
 	}
 }
 
-// BeltHolds 判断物品是否被腰带格引用（同一物品不会重复占用多个腰带格）。
+// BeltHolds 判断物品是否位于底部 6 格物品栏中。
 func (gs *GameState) BeltHolds(b *BagItem) bool {
 	if b == nil {
 		return false
@@ -395,19 +534,7 @@ func (gs *GameState) BeltHolds(b *BagItem) bool {
 	return false
 }
 
-// bindBeltRefs 将腰带引用重新指向背包中同为该实例的物体。
-func (gs *GameState) bindBeltRefs() {
-	for i, b := range gs.BeltItems {
-		if b == nil {
-			continue
-		}
-		if idx := gs.FindBagItemByMakeIndex(b.MakeIndex); idx >= 0 {
-			gs.BeltItems[i] = gs.BagItems[idx]
-		}
-	}
-}
-
-// FindBagItemByMakeIndex 返回物品所在格索引，未找到返回 -1。
+// FindBagItemByMakeIndex 返回物品所在 48 格背包中的格索引，未找到返回 -1。
 func (gs *GameState) FindBagItemByMakeIndex(makeIndex int32) int {
 	for i, b := range gs.BagItems {
 		if b != nil && b.MakeIndex == makeIndex {
@@ -415,6 +542,27 @@ func (gs *GameState) FindBagItemByMakeIndex(makeIndex int32) int {
 		}
 	}
 	return -1
+}
+
+// FindBeltItemByMakeIndex 返回物品所在 6 格物品栏中的格索引，未找到返回 -1。
+func (gs *GameState) FindBeltItemByMakeIndex(makeIndex int32) int {
+	for i, b := range gs.BeltItems {
+		if b != nil && b.MakeIndex == makeIndex {
+			return i
+		}
+	}
+	return -1
+}
+
+// FindInventoryItem 在 48 格背包和 6 格物品栏中按实例 ID 查找物品。
+func (gs *GameState) FindInventoryItem(makeIndex int32) *BagItem {
+	if i := gs.FindBagItemByMakeIndex(makeIndex); i >= 0 {
+		return gs.BagItems[i]
+	}
+	if i := gs.FindBeltItemByMakeIndex(makeIndex); i >= 0 {
+		return gs.BeltItems[i]
+	}
+	return nil
 }
 
 // ParseMagics 解析扩展 SMSendMyMagic body：count u16，之后每条魔法

@@ -814,9 +814,10 @@ func (s *PlayScene) sellSpotClick() {
 	s.sellPriceStr = ""
 	if s.itemMove.Moving {
 		mi := s.itemMove.Index
-		// 接受背包物品及槽位自身物品的重新放置
+		// 接受背包、物品栏及槽位自身物品的重新放置
 		// (FState:5210)。
-		if mi >= 0 || mi == moveIdxSellSpot {
+		if s.itemMove.FromInventory() || mi == moveIdxSellSpot {
+			fromBelt := s.itemMove.FromBelt
 			if s.sellItem != nil {
 				// 槽位已占用: 交换手持 ↔ 槽位; 光标保留原槽位物品
 				// (Index = -99, FState:5212-5216)。
@@ -825,10 +826,14 @@ func (s *PlayScene) sellSpotClick() {
 				s.sellItem = &held
 				s.itemMove.Item = old
 				s.itemMove.Index = moveIdxSellSpot
+				s.itemMove.FromBelt = -1
 			} else {
 				it := s.itemMove.Item
 				s.sellItem = &it
 				s.itemMove.End()
+			}
+			if fromBelt >= 0 {
+				s.saveAssistSettings()
 			}
 			s.queryPrice = true
 			s.queryPriceTick = time.Now().UnixMilli()
