@@ -224,7 +224,7 @@ func (s *PlayScene) syncBagWindow() {
 	if layout != s.bagLayout {
 		bag.Left, bag.Top = 0, 0
 		if layout == bagLayoutMerchant {
-			bag.Left = min(475, ScreenWidth-bag.Width)
+			bag.Left = max(0, ScreenWidth-bag.Width)
 		}
 		s.bagLayout = layout
 		s.bagHoverItem = nil

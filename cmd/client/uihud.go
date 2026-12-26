@@ -15,8 +15,8 @@ import (
 // (DlgConf MShare:474-494, 处理函数 :5409-5603, 提示 :6739-6770)
 // 以及腰带 (:1245-1273, :3836-3920).
 const (
-	chatBoardX   = 208                // FState:3693
-	chatBoardTop = ScreenHeight - 130 // FState:3694 = 470
+	chatBoardX   = ClassicLeft + 208  // FState:3693
+	chatBoardTop = ScreenHeight - 130 // FState:3694
 	chatLineH    = 12                 // FState:3703
 )
 
@@ -27,7 +27,8 @@ func (s *PlayScene) buildHUD() {
 	prg := s.resources.Prguse
 
 	bottom := NewUIControl("DBottom", KindWindow)
-	bottom.Left = 0
+	bottom.Left = ClassicLeft
+	bottom.Width, bottom.Height = ClassicWidth, BottomBarImageH
 	if prg != nil {
 		bottom.SetImgIndex(prg, ImgBottomBar)
 		if img := prg.GetImage(ImgBottomBar); img != nil {
@@ -36,7 +37,6 @@ func (s *PlayScene) buildHUD() {
 			log.Logf(log.LevelWarn, "UI", "DBottom: Prguse[%d] returned nil", ImgBottomBar)
 		}
 	} else {
-		bottom.Width, bottom.Height = ScreenWidth, BottomBarImageH
 		log.Logf(log.LevelWarn, "UI", "DBottom: Prguse is nil")
 	}
 	bottom.Top = ScreenHeight - bottom.Height
@@ -237,7 +237,11 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 	st := s.State
 	showMP := st.showsHUDMP()
 	prg := s.resources.Prguse
-	by := float32(barY)
+	bx, by := float32(ClassicLeft), float32(barY)
+	// 底栏素材以外的两侧补底色，避免把不可操作的区域显示成地图。
+	for _, x := range []float32{0, ClassicLeft + ClassicWidth} {
+		s.gl.DrawQuadColor(x, MapSurfaceH, ClassicLeft, HUDHeight, 0.08, 0.08, 0.12, 1, proj)
+	}
 
 	if s.hudPlusAbil != nil {
 		s.hudPlusAbil.Visible = st.BonusPoint > 0
@@ -260,19 +264,19 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 			if blendH > h {
 				blendH = h
 			}
-			s.gl.DrawQuadSub(t, w, h, 0, 0, w, blendH, 0, by, w, blendH, 1, 1, 1, 1, proj)
+			s.gl.DrawQuadSub(t, w, h, 0, 0, w, blendH, bx, by, w, blendH, 1, 1, 1, 1, proj)
 			if h > blendH {
 				// 下半不透明：Delphi 普通 Blit（FState:3587-3593）。WIL 解码器
 				// 把黑色烘焙为 alpha=0 且着色器丢弃 t.a<0.01（shader.go:34），
 				// 直接画会露出清屏色——先垫黑底再正常混合复现原版不透明效果。
-				s.gl.DrawQuadColor(0, by+blendH, w, h-blendH, 0, 0, 0, 1, proj)
-				s.gl.DrawQuadSub(t, w, h, 0, blendH, w, h-blendH, 0, by+blendH, w, h-blendH, 1, 1, 1, 1, proj)
+				s.gl.DrawQuadColor(bx, by+blendH, w, h-blendH, 0, 0, 0, 1, proj)
+				s.gl.DrawQuadSub(t, w, h, 0, blendH, w, h-blendH, bx, by+blendH, w, h-blendH, 1, 1, 1, 1, proj)
 			}
 		} else {
-			s.gl.DrawQuadColor(0, by, ScreenWidth, barH, 0.08, 0.08, 0.12, 0.95, proj)
+			s.gl.DrawQuadColor(bx, by, ClassicWidth, barH, 0.08, 0.08, 0.12, 0.95, proj)
 		}
 	} else {
-		s.gl.DrawQuadColor(0, by, ScreenWidth, barH, 0.08, 0.08, 0.12, 0.95, proj)
+		s.gl.DrawQuadColor(bx, by, ClassicWidth, barH, 0.08, 0.08, 0.12, 0.95, proj)
 	}
 
 	if prg != nil {
@@ -289,7 +293,7 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 			dayImg = ImgDayDusk
 		}
 		if dayImg != 0 {
-			s.ui.BlitImage(prg, dayImg, 748, barY+79, proj)
+			s.ui.BlitImage(prg, dayImg, ClassicLeft+748, barY+79, proj)
 		}
 
 		// HP/MP 球 (FState:3606-3638).
@@ -299,7 +303,7 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 					t := s.resources.GetTexture(prg, ImgWarHPBase)
 					s.gl.DrawQuadSub(t, float32(base.Width), float32(base.Height),
 						0, 0, float32(base.Width)-2, float32(base.Height),
-						38, by+90, float32(base.Width)-2, float32(base.Height), 1, 1, 1, 1, proj)
+						bx+38, by+90, float32(base.Width)-2, float32(base.Height), 1, 1, 1, 1, proj)
 				}
 				if fill := prg.GetImage(ImgWarHPFill); fill != nil && fill.RGBA != nil {
 					t := s.resources.GetTexture(prg, ImgWarHPFill)
@@ -308,7 +312,7 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 					crop = min(max(crop, 0), fh)
 					s.gl.DrawQuadSub(t, float32(fill.Width), fh,
 						0, crop, float32(fill.Width)-2, fh-crop,
-						38, by+90+crop, float32(fill.Width)-2, fh-crop, 1, 1, 1, 1, proj)
+						bx+38, by+90+crop, float32(fill.Width)-2, fh-crop, 1, 1, 1, 1, proj)
 				}
 			} else if orb := prg.GetImage(ImgHPMPBar); orb != nil && orb.RGBA != nil {
 				t := s.resources.GetTexture(prg, ImgHPMPBar)
@@ -317,11 +321,11 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 				hpCrop := float32(math.RoundToEven(float64(h) * float64(st.MaxHP-st.HP) / float64(st.MaxHP)))
 				hpCrop = min(max(hpCrop, 0), h)
 				s.gl.DrawQuadSub(t, w, h, 0, hpCrop, half-1, h-hpCrop,
-					40, by+91+hpCrop, half-1, h-hpCrop, 1, 1, 1, 1, proj)
+					bx+40, by+91+hpCrop, half-1, h-hpCrop, 1, 1, 1, 1, proj)
 				mpCrop := float32(math.RoundToEven(float64(h) * float64(st.MaxMP-st.MP) / float64(st.MaxMP)))
 				mpCrop = min(max(mpCrop, 0), h)
 				s.gl.DrawQuadSub(t, w, h, half+1, mpCrop, half-2, h-mpCrop,
-					40+half+1, by+91+mpCrop, half-2, h-mpCrop, 1, 1, 1, 1, proj)
+					bx+40+half+1, by+91+mpCrop, half-2, h-mpCrop, 1, 1, 1, 1, proj)
 			}
 		}
 
@@ -334,14 +338,14 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 				if ew > sw {
 					ew = sw
 				}
-				s.gl.DrawQuadSub(t, sw, sh, 0, 0, ew, sh, 666, 527, ew, sh, 1, 1, 1, 1, proj)
+				s.gl.DrawQuadSub(t, sw, sh, 0, 0, ew, sh, bx+666, by+178, ew, sh, 1, 1, 1, 1, proj)
 			}
 			if st.MaxWeight > 0 {
 				ww := sw * float32(st.Weight) / float32(st.MaxWeight)
 				if ww > sw {
 					ww = sw
 				}
-				s.gl.DrawQuadSub(t, sw, sh, 0, 0, ww, sh, 666, 560, ww, sh, 1, 1, 1, 1, proj)
+				s.gl.DrawQuadSub(t, sw, sh, 0, 0, ww, sh, bx+666, by+211, ww, sh, 1, 1, 1, 1, proj)
 			}
 		}
 	}
@@ -351,7 +355,7 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 		halfLine := float32(s.text.LineHeight()) / 2
 		drawCentered := func(text string, x, y float32) {
 			x -= float32(s.text.MeasureText(text)) / 2
-			s.text.DrawTextOutline(text, x, y-halfLine, 1, 1, 1, 1, 0, 0, 0, 1, proj)
+			s.text.DrawTextOutline(text, bx+x, y-halfLine, 1, 1, 1, 1, 0, 0, 0, 1, proj)
 		}
 		drawCentered(fmt.Sprintf("%d", st.Level), 681, by+153)
 		exp := fmt.Sprintf("%d/%d", st.Exp, st.MaxExp)
@@ -386,7 +390,7 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 					title = name + " " + title
 				}
 			}
-			s.text.DrawTextOutline(title, mapTextLeft, ScreenHeight-19, 1, 1, 1, 1, 0, 0, 0, 1, proj)
+			s.text.DrawTextOutline(title, ClassicLeft+mapTextLeft, ScreenHeight-19, 1, 1, 1, 1, 0, 0, 0, 1, proj)
 		}
 
 		// 聊天板: 9 行 × 12px (FState:3692-3706).
@@ -404,7 +408,7 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 
 		// 聊天输入行 — EdChat (208,581) 386×12.
 		if s.chatMode && s.ui.Modal == nil {
-			const inputY, inputW, inputH, pad = 581, 386, 12, 2
+			const inputY, inputW, inputH, pad = ScreenHeight - 19, 386, 12, 2
 			notifyTextInputRect(chatBoardX, inputY, inputW, inputH)
 			s.gl.DrawQuadColor(chatBoardX, inputY, inputW, inputH, 0.75, 0.75, 0.75, 1, proj)
 			// 单行只绘制光标附近的文字，保留提交时使用的完整聊天内容。
@@ -538,13 +542,12 @@ func (s *PlayScene) beltHint(slot, ax, ay int) {
 }
 
 // bottomMouseDown: 点击聊天行预填私聊 (FState:1896-1927).
-// 坐标相对 DBottom.
+// dispatchMouseDown 传入父控件（根窗口）坐标。
 func (s *PlayScene) bottomMouseDown(x, y int) {
-	absY := y + BottomBarTop
-	if x < chatBoardX || x > chatBoardX+474 || absY < chatBoardTop || absY >= chatBoardTop+chatLineH*ViewChatLine {
+	if x < chatBoardX || x > chatBoardX+474 || y < chatBoardTop || y >= chatBoardTop+chatLineH*ViewChatLine {
 		return
 	}
-	row := (absY - chatBoardTop) / chatLineH
+	row := (y - chatBoardTop) / chatLineH
 	total := len(s.chatMessages)
 	end := total - s.chatScroll
 	start := max(end-ViewChatLine, 0)

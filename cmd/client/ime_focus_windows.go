@@ -1,6 +1,6 @@
 //go:build windows
 
-// 本文件按 800×600 客户端的文本焦点切换 Windows 输入法上下文。
+// 本文件按客户端的文本焦点切换 Windows 输入法上下文。
 package main
 
 import (

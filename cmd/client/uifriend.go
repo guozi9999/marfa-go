@@ -29,7 +29,7 @@ func (s *PlayScene) buildFriendPanel() {
 	friend := NewUIControl("DFrdFriendDlg", KindWindow)
 	friend.Floating = true
 	friend.Width, friend.Height = 300, 340
-	friend.Left, friend.Top = 480, 50
+	friend.Left, friend.Top = ScreenWidth-friend.Width-20, 50
 	friend.Visible = false
 	friend.OnDirectPaint = s.paintFriendPanel
 	friend.OnClick = func(c *UIControl, x, y int) {

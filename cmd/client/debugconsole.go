@@ -41,7 +41,7 @@ type DebugConsole struct {
 	History   []string // 命令历史 (↑↓ 浏览)
 	HistIdx   int
 
-	// 每帧由 main.go 更新的鼠标逻辑坐标 (800x600 空间)
+	// 每帧由 main.go 更新的鼠标逻辑坐标
 	mouseX, mouseY float64
 
 	// 文本选择状态 (行级)
@@ -541,7 +541,7 @@ func (dc *DebugConsole) renderPanel(proj [16]float32) {
 	if dc.mouseY >= float64(baseY)-3 && dc.mouseY <= float64(baseY)+6 {
 		handleAlpha = 0.9
 	}
-	gl.DrawQuadColor(0, baseY, 800, 3, 0.6, 0.6, 0.6, handleAlpha, proj)
+	gl.DrawQuadColor(0, baseY, ScreenWidth, 3, 0.6, 0.6, 0.6, handleAlpha, proj)
 
 	lineH := float32(text.LineHeight())
 	if lineH <= 0 {
@@ -562,11 +562,11 @@ func (dc *DebugConsole) renderPanel(proj [16]float32) {
 				lo, hi = hi, lo
 			}
 			if i >= lo && i <= hi {
-				gl.DrawQuadColor(0, y, 800, lineH, 0.2, 0.4, 0.8, 0.4, proj)
+				gl.DrawQuadColor(0, y, ScreenWidth, lineH, 0.2, 0.4, 0.8, 0.4, proj)
 			}
 		}
 		line := dc.Lines[i]
-		const maxTextW = 780
+		const maxTextW = ScreenWidth - 20
 		if text.MeasureText(line) > maxTextW {
 			runes := []rune(line)
 			for len(runes) > 3 && text.MeasureText(string(runes)+"...") > maxTextW {
@@ -593,7 +593,7 @@ func (dc *DebugConsole) renderPanel(proj [16]float32) {
 	}
 	if total > maxVisible && dc.sbAlpha > 0.01 {
 		const sbW = float32(3)
-		sbX := float32(795)
+		sbX := float32(ScreenWidth - 5)
 		trackTop := outputTop
 		trackH := outputH
 		gl.DrawQuadColor(sbX, trackTop, sbW, trackH, 0.4, 0.4, 0.4, 0.3*dc.sbAlpha, proj)
@@ -612,7 +612,7 @@ func (dc *DebugConsole) renderPanel(proj [16]float32) {
 	}
 
 	sepY := baseY + consoleH - 30
-	gl.DrawQuadColor(0, sepY, 800, 1, 0.5, 0.5, 0.5, 0.5, proj)
+	gl.DrawQuadColor(0, sepY, ScreenWidth, 1, 0.5, 0.5, 0.5, 0.5, proj)
 	inputY := sepY + 6
 	const prompt, promptX, rightPad = "> ", 8, 8
 	startX := promptX + text.MeasureText(prompt)

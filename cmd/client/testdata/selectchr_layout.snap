@@ -1,10 +1,10 @@
-DBackground (control) [0,0 800x600] vis 8ch
-  BtnSelect1 (button) [134,454 76x33] vis
-  BtnSelect2 (button) [685,454 76x33] vis
-  BtnStart (button) [385,456 44x21] vis
-  BtnNewChr (button) [348,486 120x20] vis
-  BtnErase (button) [347,506 120x21] vis
-  BtnExit (button) [379,547 56x20] vis
+DBackground (control) [0,0 1024x768] vis 8ch
+  BtnSelect1 (button) [246,538 76x33] vis
+  BtnSelect2 (button) [797,538 76x33] vis
+  BtnStart (button) [497,540 44x21] vis
+  BtnNewChr (button) [460,570 120x20] vis
+  BtnErase (button) [459,590 120x21] vis
+  BtnExit (button) [491,631 56x20] vis
   DCreatePanel (window) [0,0 300x417] HID 8ch
     EdChrName (control) [67,107 136x16] vis
     BtnJob0 (button) [47,156 44x36] vis
@@ -14,6 +14,6 @@ DBackground (control) [0,0 800x600] vis 8ch
     BtnSex1 (button) [137,230 44x35] vis
     BtnCreateOk (button) [97,359 79x34] vis
     BtnCreateClose (button) [241,29 18x24] vis
-  DDeletePanel (window) [174,210 452x179] HID 2ch
-    BtnDelYes (button) [305,336 80x34] vis
-    BtnDelCancel (button) [415,336 80x34] vis
+  DDeletePanel (window) [286,294 452x179] HID 2ch
+    BtnDelYes (button) [417,420 80x34] vis
+    BtnDelCancel (button) [527,420 80x34] vis

@@ -26,7 +26,7 @@ func imeRefresh() {
 }
 
 // notifyTextInputRect 向平台层通告当前输入框位置, 用于候选窗/组合窗
-// 定位。输入为逻辑 800×600 坐标, 内部换算为窗口像素。
+// 定位。输入为逻辑坐标, 内部换算为窗口像素。
 func notifyTextInputRect(x, y, w, h int) {
 	textInputRect = [4]int{x, y, w, h}
 }

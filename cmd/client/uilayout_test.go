@@ -154,22 +154,22 @@ func TestSelectChrAdjacentButtons(t *testing.T) {
 		s.ui.RouteMouseDown(x, y, 0)
 		s.ui.RouteMouseUp(x, y, 0)
 	}
-	if s.mainButtons[3].InRange(400, 506) || !s.mainButtons[4].InRange(400, 506) {
+	if s.mainButtons[3].InRange(ClassicLeft+400, ClassicTop+506) || !s.mainButtons[4].InRange(ClassicLeft+400, ClassicTop+506) {
 		t.Fatal("相邻行应只落在删除区域")
 	}
-	click(400, 505)
+	click(ClassicLeft+400, ClassicTop+505)
 	if !s.createMode || s.deleteConfirm {
 		t.Fatal("创建区域最后一行未打开创建窗口")
 	}
 	s.createMode = false
 	s.syncUI()
-	click(400, 506)
+	click(ClassicLeft+400, ClassicTop+506)
 	if !s.deleteConfirm || s.createMode {
 		t.Fatal("删除区域首行未打开删除确认窗口")
 	}
 	s.syncUI()
 	s.SetDelChrFunc(func(string) { t.Fatal("点击取消不应提交删除") })
-	click(455, 353)
+	click(ClassicLeft+455, ClassicTop+353)
 	if s.deleteConfirm {
 		t.Fatal("点击居中的取消按钮未关闭删除确认窗口")
 	}
@@ -231,25 +231,25 @@ func TestStatePanelReferenceHits(t *testing.T) {
 		x, y int
 		name string
 	}{
-		{585, 49, "DCloseState"},
-		{586, 139, "DPrevState"},
-		{586, 200, "DNextState"},
+		{ScreenWidth - 215, 49, "DCloseState"},
+		{ScreenWidth - 214, 139, "DPrevState"},
+		{ScreenWidth - 214, 200, "DNextState"},
 	} {
 		if control := s.ui.HoveredControl(point.x, point.y); control == nil || control.Name != point.name {
 			t.Fatalf("点位 (%d,%d) 命中 %s，期望 %s", point.x, point.y, debugCtlName(control), point.name)
 		}
 	}
-	if got := s.ui.HoveredControl(750, 100); got != s.stateSlotBtns[protocol.UNecklace] {
+	if got := s.ui.HoveredControl(ScreenWidth-50, 100); got != s.stateSlotBtns[protocol.UNecklace] {
 		t.Fatalf("项链槽命中 %s", debugCtlName(got))
 	}
-	if !s.ui.RouteMouseDown(586, 200, 0) || !s.ui.RouteMouseUp(586, 200, 0) || s.State.StatePage != 1 {
+	if !s.ui.RouteMouseDown(ScreenWidth-214, 200, 0) || !s.ui.RouteMouseUp(ScreenWidth-214, 200, 0) || s.State.StatePage != 1 {
 		t.Fatal("点击左侧下箭头应翻到属性页")
 	}
 	s.syncStateWindow()
 	if s.stateSlotBtns[protocol.UNecklace].Visible {
 		t.Fatal("属性页应隐藏装备槽")
 	}
-	if !s.ui.RouteMouseDown(585, 49, 0) || !s.ui.RouteMouseUp(585, 49, 0) || s.State.ShowEquip {
+	if !s.ui.RouteMouseDown(ScreenWidth-215, 49, 0) || !s.ui.RouteMouseUp(ScreenWidth-215, 49, 0) || s.State.ShowEquip {
 		t.Fatal("点击左上角关闭按钮应隐藏面板")
 	}
 }
@@ -312,16 +312,18 @@ func TestPlaySceneHitAssertions(t *testing.T) {
 		{734, 364, "DMyMagic"}, {776, 353, "DOption"},
 		{391, 459, "DBotFriend"},
 	} {
+		point.x += ClassicLeft
+		point.y += ScreenHeight - ClassicHeight
 		got := ui.HoveredControl(point.x, point.y)
 		if got == nil || got.Name != point.name {
 			t.Errorf("底栏 (%d,%d) 命中 %s，期望 %s", point.x, point.y, debugCtlName(got), point.name)
 		}
 	}
-	if got := ui.HoveredControl(635, 401); got != nil {
+	if got := ui.HoveredControl(ClassicLeft+635, ScreenHeight-199); got != nil {
 		t.Errorf("圆钮透明角落命中 %s", got.Name)
 	}
-	ui.RouteMouseDown(391, 459, 0)
-	ui.RouteMouseUp(391, 459, 0)
+	ui.RouteMouseDown(ClassicLeft+391, ScreenHeight-141, 0)
+	ui.RouteMouseUp(ClassicLeft+391, ScreenHeight-141, 0)
 	if !s.State.ShowFriend {
 		t.Error("好友按钮未打开好友面板")
 	}
@@ -450,5 +452,15 @@ func TestVisibleInputTail(t *testing.T) {
 				t.Fatalf("显示输入 %q，预编辑 %q，期望 %q 和 %q", input, preedit, tc.wantInput, tc.wantPreedit)
 			}
 		})
+	}
+}
+
+func TestBottomChatHit(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.AddChatMessage("甲: 第一行")
+	s.AddChatMessage("乙: 第二行")
+	s.ui.RouteMouseDown(330, 655, 0)
+	if !s.chatMode || s.chatInput != "/乙 " {
+		t.Fatalf("底栏第二行未正确选中私聊对象: %q", s.chatInput)
 	}
 }

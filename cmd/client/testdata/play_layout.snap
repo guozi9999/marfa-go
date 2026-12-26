@@ -1,55 +1,55 @@
-DBackground (control) [0,0 800x600] vis 13ch
-  DBottom (window) [0,349 800x251] vis 21ch
-    DMyState (button) [634,400 43x43] vis
-    DMyBag (button) [673,380 43x43] vis
-    DMyMagic (button) [713,360 43x43] vis
-    DOption (button) [755,350 43x43] vis
-    DBotMiniMap (button) [219,453 28x13] vis
-    DBotTrade (button) [249,453 28x13] vis
-    DBotGuild (button) [279,453 28x13] vis
-    DBotGroup (button) [309,453 28x13] vis
-    DBotPlusAbil (button) [339,453 36x13] HID
-    DBotFriend (button) [377,453 28x13] vis
-    DBotLogout (button) [530,453 28x13] vis
-    DBotExit (button) [560,453 28x13] vis
-    DButtonHP (button) [40,440 45x90] vis
-    DButtonMP (button) [87,440 45x90] vis
-    DExpHint (control) [667,527 74x14] vis
-    DBelt (button) [285,408 32x29] vis
-    DBelt (button) [328,408 32x29] vis
-    DBelt (button) [371,408 32x29] vis
-    DBelt (button) [414,408 32x29] vis
-    DBelt (button) [457,408 32x29] vis
-    DBelt (button) [500,408 32x29] vis
+DBackground (control) [0,0 1024x768] vis 13ch
+  DBottom (window) [112,517 800x251] vis 21ch
+    DMyState (button) [746,568 43x43] vis
+    DMyBag (button) [785,548 43x43] vis
+    DMyMagic (button) [825,528 43x43] vis
+    DOption (button) [867,518 43x43] vis
+    DBotMiniMap (button) [331,621 28x13] vis
+    DBotTrade (button) [361,621 28x13] vis
+    DBotGuild (button) [391,621 28x13] vis
+    DBotGroup (button) [421,621 28x13] vis
+    DBotPlusAbil (button) [451,621 36x13] HID
+    DBotFriend (button) [489,621 28x13] vis
+    DBotLogout (button) [642,621 28x13] vis
+    DBotExit (button) [672,621 28x13] vis
+    DButtonHP (button) [152,608 45x90] vis
+    DButtonMP (button) [199,608 45x90] vis
+    DExpHint (control) [779,695 74x14] vis
+    DBelt (button) [397,576 32x29] vis
+    DBelt (button) [440,576 32x29] vis
+    DBelt (button) [483,576 32x29] vis
+    DBelt (button) [526,576 32x29] vis
+    DBelt (button) [569,576 32x29] vis
+    DBelt (button) [612,576 32x29] vis
   DItemBag (window) [0,0 336x302] HID 4ch
     DItemGrid (grid) [19,13 288x192] vis
     DGold (button) [10,222 40x30] vis
     DRepairItem (button) [253,214 44x16] vis
     DClosebag (button) [309,235 16x23] vis
-  DStateWin (window) [568,0 232x325] HID 23ch
-    DCloseState (button) [576,39 16x23] vis
-    DPrevState (button) [575,128 24x23] vis
-    DNextState (button) [575,187 24x23] vis
-    DStPageUp (button) [781,113 12x21] HID
-    DStPageDown (button) [781,143 12x21] HID
-    DSW (button) [737,88 34x30] vis
-    DSW (button) [683,85 18x18] vis
-    DSW (button) [737,127 34x30] vis
-    DSW (button) [611,177 34x30] vis
-    DSW (button) [737,177 34x30] vis
-    DSW (button) [611,217 34x30] vis
-    DSW (button) [737,217 34x30] vis
-    DSW (button) [615,70 47x87] vis
-    DSW (button) [664,122 53x112] vis
-    DSW (button) [611,278 34x30] vis
-    DSW (button) [653,278 34x30] vis
-    DSW (button) [695,278 34x30] vis
-    DSW (button) [737,278 34x30] vis
-    DStMag (button) [614,59 31x33] HID
-    DStMag (button) [614,96 31x33] HID
-    DStMag (button) [614,134 31x33] HID
-    DStMag (button) [614,171 31x33] HID
-    DStMag (button) [614,208 31x33] HID
+  DStateWin (window) [792,0 232x325] HID 23ch
+    DCloseState (button) [800,39 16x23] vis
+    DPrevState (button) [799,128 24x23] vis
+    DNextState (button) [799,187 24x23] vis
+    DStPageUp (button) [1005,113 12x21] HID
+    DStPageDown (button) [1005,143 12x21] HID
+    DSW (button) [961,88 34x30] vis
+    DSW (button) [907,85 18x18] vis
+    DSW (button) [961,127 34x30] vis
+    DSW (button) [835,177 34x30] vis
+    DSW (button) [961,177 34x30] vis
+    DSW (button) [835,217 34x30] vis
+    DSW (button) [961,217 34x30] vis
+    DSW (button) [839,70 47x87] vis
+    DSW (button) [888,122 53x112] vis
+    DSW (button) [835,278 34x30] vis
+    DSW (button) [877,278 34x30] vis
+    DSW (button) [919,278 34x30] vis
+    DSW (button) [961,278 34x30] vis
+    DStMag (button) [838,59 31x33] HID
+    DStMag (button) [838,96 31x33] HID
+    DStMag (button) [838,134 31x33] HID
+    DStMag (button) [838,171 31x33] HID
+    DStMag (button) [838,208 31x33] HID
   DMerchantDlg (window) [0,0 416x176] HID 1ch
     DMerchantDlgClose (button) [399,1 16x23] vis
   DMenuDlg (window) [0,176 308x205] HID 4ch
@@ -61,13 +61,13 @@ DBackground (control) [0,0 800x600] vis 13ch
     DSellDlgSpot (button) [276,221 82x82] vis
     DSellDlgOk (button) [333,304 48x47] vis
     DSellDlgClose (button) [373,170 18x23] vis
-  DDealRemoteDlg (window) [464,0 220x175] HID 1ch
-    DDRGrid (control) [485,56 180x66] vis
-  DDealDlg (window) [464,179 236x175] HID 4ch
-    DDGrid (grid) [485,235 180x66] vis
-    DDGold (button) [465,302 54x52] vis
-    DDealOk (button) [616,303 49x23] vis
-    DDealClose (button) [684,221 16x23] vis
+  DDealRemoteDlg (window) [688,0 220x175] HID 1ch
+    DDRGrid (control) [709,56 180x66] vis
+  DDealDlg (window) [688,179 236x175] HID 4ch
+    DDGrid (grid) [709,235 180x66] vis
+    DDGold (button) [689,302 54x52] vis
+    DDealOk (button) [840,303 49x23] vis
+    DDealClose (button) [908,221 16x23] vis
   DGuildDlg (window) [0,0 628x453] HID 14ch
     DGDClose (button) [583,5 17x23] vis
     DGDHome (button) [27,387 40x18] vis
@@ -83,12 +83,12 @@ DBackground (control) [0,0 800x600] vis 13ch
     DGDCancelWar (button) [488,407 40x18] vis
     DGDUp (button) [589,232 35x35] vis
     DGDDown (button) [589,285 35x35] vis
-  DGroupDlg (window) [262,179 276x242] HID 5ch
-    DGrpDlgClose (button) [522,179 16x23] vis
-    DGrpAllowGroup (button) [278,193 25x25] vis
-    DGrpCreate (button) [283,381 72x19] vis
-    DGrpAddMem (button) [358,381 72x19] vis
-    DGrpDelMem (button) [433,381 72x19] vis
+  DGroupDlg (window) [374,263 276x242] HID 5ch
+    DGrpDlgClose (button) [634,263 16x23] vis
+    DGrpAllowGroup (button) [390,277 25x25] vis
+    DGrpCreate (button) [395,465 72x19] vis
+    DGrpAddMem (button) [470,465 72x19] vis
+    DGrpDelMem (button) [545,465 72x19] vis
   DAdjustAbility (window) [0,0 332x346] HID 20ch
     DPlus (button) [225,98 19x17] vis
     DMinus (button) [249,98 19x17] vis
@@ -110,12 +110,12 @@ DBackground (control) [0,0 800x600] vis 13ch
     DMinus (button) [249,258 19x17] vis
     DAdjustAbilOk (button) [226,301 80x34] vis
     DAdjustAbilClose (button) [316,0 16x23] vis
-  DUserState1 (window) [320,0 240x300] HID 2ch
-    DCloseUS1 (button) [328,39 16x23] vis
-    DCloseUS1 (button) [340,223 16x23] vis
-  DFrdFriendDlg (window) [480,50 300x340] HID 5ch
-    DFrdClose (button) [744,58 24x24] vis
-    DFrdAdd (button) [492,354 56x24] vis
-    DFrdDel (button) [556,354 56x24] vis
-    DFrdPrev (button) [656,354 52x24] vis
-    DFrdNext (button) [716,354 52x24] vis
+  DUserState1 (window) [544,0 240x300] HID 2ch
+    DCloseUS1 (button) [552,39 16x23] vis
+    DCloseUS1 (button) [564,223 16x23] vis
+  DFrdFriendDlg (window) [704,50 300x340] HID 5ch
+    DFrdClose (button) [968,58 24x24] vis
+    DFrdAdd (button) [716,354 56x24] vis
+    DFrdDel (button) [780,354 56x24] vis
+    DFrdPrev (button) [880,354 52x24] vis
+    DFrdNext (button) [940,354 52x24] vis

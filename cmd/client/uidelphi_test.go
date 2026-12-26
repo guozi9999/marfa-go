@@ -343,9 +343,10 @@ func (p *exprParser) parseFactor() (int, error) {
 	case t[0] >= '0' && t[0] <= '9':
 		return strconv.Atoi(t)
 	case t == "screenwidth":
-		return ScreenWidth, nil
+		// Delphi 配置记录的是原版素材坐标，独立于当前游戏视口。
+		return ClassicWidth, nil
 	case t == "screenheight":
-		return ScreenHeight, nil
+		return ClassicHeight, nil
 	default:
 		return 0, fmt.Errorf("未知 token %q", t)
 	}

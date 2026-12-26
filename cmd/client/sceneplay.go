@@ -94,10 +94,10 @@ type PlayScene struct {
 	mapData   *mapformat.MapData
 	gray      *grayPass // 死亡灰度后处理（懒初始化）
 
-	texCache       map[int]mapTexture
-	smTexCache     map[int]mapTexture
-	tilesCaches    map[int]map[int]mapTexture
-	smTilesCaches  map[int]map[int]mapTexture
+	texCache         map[int]mapTexture
+	smTexCache       map[int]mapTexture
+	tilesCaches      map[int]map[int]mapTexture
+	smTilesCaches    map[int]map[int]mapTexture
 	objectsLoaders   map[int]*wil.File
 	objectsCaches    map[int]map[int]mapTexture
 	actorOpaqueCache map[actorOpaqueKey]actorOpaqueBounds
@@ -266,7 +266,7 @@ type PlayScene struct {
 	merchantWasOpen          bool
 	shopWasOpen              bool // 上一帧 ShowShop（打开瞬间强制开背包，FState:4758,4773）
 
-	// 逻辑 800×600 空间下的鼠标坐标（每次移动时更新）。
+	// 逻辑空间下的鼠标坐标（每次移动时更新）。
 	mouseX, mouseY float64
 	// 双击合成（GLFW 无原生双击事件）：Delphi 收 WM_LBUTTONDBLCLK；
 	// 这里检测两次左键按下间隔 <400ms 且距离 <4px。

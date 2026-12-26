@@ -85,8 +85,8 @@ type SelectChrScene struct {
 }
 
 const (
-	selOX = float32(0)
-	selOY = float32(0)
+	selOX = float32(ClassicLeft)
+	selOY = float32(ClassicTop)
 )
 
 // selButtonAreas 是选角界面按钮的命中矩形，按十周年背景图的按钮位置设置。
@@ -339,9 +339,9 @@ func (s *SelectChrScene) syncUI() {
 			// 面板留在预览角色的对侧，底边与下方选角按钮留出间隔。
 			s.createPanel.Top = int(selButtonAreas[0].Y) - s.createPanel.Height - 8
 			if s.createIndex == 1 {
-				s.createPanel.Left = 87
+				s.createPanel.Left = ClassicLeft + 87
 			} else {
-				s.createPanel.Left = 469
+				s.createPanel.Left = ClassicLeft + 469
 			}
 		}
 	}

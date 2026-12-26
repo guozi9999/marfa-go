@@ -81,8 +81,11 @@ func (f *fadeState) alpha() float32 {
 var globalFade fadeState
 
 // 固定分辨率预设。
-var resolutions = [][2]int{{800, 600}, {1024, 768}, {1400, 1050}, {1600, 1200}}
-var resIdx = 0 // 默认 800×600：与逻辑分辨率 1:1，图素不被拉伸（Alt+Enter 可切换）
+var resolutions = [][2]int{{800, 600}, {ScreenWidth, ScreenHeight}, {1400, 1050}, {1600, 1200}}
+
+const nativeResIdx = 1
+
+var resIdx = nativeResIdx // Alt+Enter 只切换窗口大小。
 
 func applyResolution(w *glfw.Window, idx int) {
 	if idx < 0 || idx >= len(resolutions) {
@@ -123,7 +126,7 @@ func cycleResolution(w *glfw.Window) {
 }
 
 // scaleTextRenderers 按帧缓冲宽度（物理像素）更新全局文字缩放倍率。
-// 800×600 逻辑场景被拉伸到整个帧缓冲（渲染循环用 GetFramebufferSize 设视口），
+// 逻辑场景被拉伸到整个帧缓冲（渲染循环用 GetFramebufferSize 设视口），
 // 文字必须按帧缓冲倍率光栅化才能与物理像素对齐；窗口尺寸在 HiDPI 下
 // 与物理像素不成比例，不能作为来源。
 func scaleTextRenderers(w *glfw.Window) {
@@ -543,10 +546,10 @@ func main() {
 			glState.DrawQuadColor(0, 0, ScreenWidth, ScreenHeight, 0, 0, 0, a, proj)
 		}
 
-		// 调试控制台叠加层 (场景之后渲染, 重置为完整 800×600 视口)。
+		// 调试控制台叠加层 (场景之后渲染, 重置为完整视口)。
 		glState.SetViewport(0, 0, int32(w), int32(h))
 		dbgConsole.Render(proj)
-		setWindowIME(glfwWindow, resIdx != 0 || (textInputRect[2] > 0 && textInputRect[3] > 0))
+		setWindowIME(glfwWindow, resIdx != nativeResIdx || (textInputRect[2] > 0 && textInputRect[3] > 0))
 		applyTextInputRect(window)
 	})
 

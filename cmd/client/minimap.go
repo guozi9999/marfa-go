@@ -7,7 +7,7 @@ import (
 
 // renderMinimap 绘制 mmap.wil 预渲染小地图与角色标记。
 // Delphi TPlayScene.DrawMiniMap 移植（PlayScn.pas:791-842）：
-// 以玩家为中心裁剪 120×120 视口，1:1 贴到屏幕右上角 (680,0)；
+// 以玩家为中心裁剪 120×120 视口，1:1 贴到屏幕右上角；
 // 小地图图上 X 方向每格 1.5 像素、Y 方向每格 1 像素；
 // 视口钳制到图像边界（玩家贴边时偏离中心），不做越界填充。
 func (s *PlayScene) renderMinimap(proj [16]float32) {

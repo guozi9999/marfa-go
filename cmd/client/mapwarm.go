@@ -24,10 +24,10 @@ type mapImageRef struct {
 	layer uint8
 }
 
-// positionMapCamera 将角色所在的格子中心对齐到逻辑视口的 (390,208)。
+// positionMapCamera 将角色所在的格子中心对齐到操作区上方的地图中心，使用整数像素。
 func positionMapCamera(cam *engine.Camera2D, m *mapformat.MapData, wx, wy float64) {
-	cam.X = wx - 390/cam.Zoom
-	cam.Y = wy - 208/cam.Zoom
+	cam.X = wx - float64(cam.ViewW/2)/cam.Zoom
+	cam.Y = wy - float64((cam.ViewH-HUDHeight)/2)/cam.Zoom
 	cam.ClampToBounds(m.Width, m.Height)
 }
 

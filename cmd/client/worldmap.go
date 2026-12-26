@@ -27,7 +27,8 @@ func (s *PlayScene) openWorldMap() {
 
 // renderWorldMap 等比缩放当前地图全图，并标记角色所在坐标。
 func (s *PlayScene) renderWorldMap(proj [16]float32) {
-	const panelX, panelY, panelW, panelH = 60, 24, 680, 520
+	const panelW, panelH = 680, 520
+	const panelX, panelY = (ScreenWidth - panelW) / 2, (ScreenHeight - panelH) / 2
 	const mapTop, mapMaxW, mapMaxH = panelY + 42, panelW - 32, panelH - 58
 	s.gl.DrawQuadColor(panelX, panelY, panelW, panelH, 0.07, 0.06, 0.04, 0.98, proj)
 

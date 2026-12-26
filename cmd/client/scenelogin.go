@@ -43,10 +43,10 @@ const (
 	modeServerSelect
 )
 
-// 屏幕偏移：窗口即 Delphi 的固定 800×600 游戏区域。
+// 屏幕偏移：将原版背景及其热点一起居中。
 const (
-	loginOX = float32(0)
-	loginOY = float32(0)
+	loginOX = float32(ClassicLeft)
+	loginOY = float32(ClassicTop)
 )
 
 // 开门动画 (IntroScn.pas:495,826,841,845)：10 帧，每帧 300ms。
@@ -86,8 +86,8 @@ type fieldDef struct {
 
 // 注册窗口基准偏移 = Prguse[63] 窗口左上角 (800×600 居中)。
 const (
-	regNX = 80
-	regNY = 64
+	regNX = ClassicLeft + 80
+	regNY = ClassicTop + 64
 )
 
 // 注册窗口输入框——像素扫描 Prguse[63] 精确值。
@@ -118,8 +118,8 @@ var regButtonImages = []int{62, 52, 64} // 提交按下=62, 取消按下=52, 关
 
 // 修改密码窗口输入框——按十周年版 Prguse[50] 实际图片测量。
 const (
-	chgNX = 190
-	chgNY = 150
+	chgNX = ClassicLeft + 190
+	chgNY = ClassicTop + 150
 )
 
 var chgFieldDefs = []fieldDef{
@@ -385,7 +385,7 @@ func (s *LoginScene) drawBackground(proj [16]float32) {
 		w, h := s.getChrSelSize(22)
 		s.gl.DrawQuad(bgTex, loginOX, loginOY, float32(w), float32(h), proj)
 	} else {
-		s.gl.DrawQuadColor(0, 0, 800, 600, 0.05, 0.05, 0.1, 1, proj)
+		s.gl.DrawQuadColor(0, 0, ScreenWidth, ScreenHeight, 0.05, 0.05, 0.1, 1, proj)
 	}
 }
 

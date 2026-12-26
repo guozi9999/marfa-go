@@ -1,18 +1,19 @@
 // 本文件定义客户端界面尺寸、素材编号与控件布局。
 package main
 
-// 屏幕布局 — Delphi Share.pas:16-36, SWH800 分支 (固定 800×600).
+// 逻辑视口独立于窗口大小。原版背景和底栏保持素材尺寸。
 const (
-	ScreenWidth  = 800
-	ScreenHeight = 600
-	// 地图绘制面高度 (Delphi MAPSURFACEHEIGHT, Share.pas:31).
-	MapSurfaceH = 445
-	// 底栏图像 Prguse[1] 为 800×251; DBottom 底部锚定于
-	// Top = 600-251 = 349 (FState:1184-1189, :3577 处
-	// btop := SCREENHEIGHT-d.Height). 其上 120px 与地图绘制面重叠
-	// (颜色键混合). buildHUD 在运行时按真实图像高度修正 Top.
+	ScreenWidth   = 1024
+	ScreenHeight  = 768
+	ClassicWidth  = 800
+	ClassicHeight = 600
+	ClassicLeft   = (ScreenWidth - ClassicWidth) / 2
+	ClassicTop    = (ScreenHeight - ClassicHeight) / 2
+
+	// 保持底部 155 像素的操作区；底栏上方的透明部分允许地图透出。
+	HUDHeight       = 155
+	MapSurfaceH     = ScreenHeight - HUDHeight
 	BottomBarImageH = 251
-	BottomBarTop    = ScreenHeight - BottomBarImageH // 349
 
 	// 窗口拖动边界钳制 (Share.pas:33-36).
 	WinLeft = 60
@@ -173,7 +174,7 @@ const (
 
 // DlgEntry 对应 Delphi TConfig 记录 (MShare.pas:468-541).
 // Left/Top 相对于所属窗口: HUD 控件的父级是 DBottom
-// (屏幕 y = BottomBarTop + Top), 面板控件相对于各自面板.
+// (屏幕 y = DBottom.Top + Top), 面板控件相对于各自面板.
 // Width/Height 为 0 表示按图像自动取尺寸.
 // 注意: Delphi 按控件选择性地应用此表 (FState:1210-1239);
 // 部分条目是死数据 (如 DItemGrid — FState:1171-1174 硬编码为

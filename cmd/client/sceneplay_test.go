@@ -15,7 +15,7 @@ import (
 // TestSpellHotkeyUsesLockedMonster 验证鼠标离开怪物后，施法快捷键仍会提交手动锁定的目标。
 func TestSpellHotkeyUsesLockedMonster(t *testing.T) {
 	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
-	s.cam = engine.NewCamera(800, 600)
+	s.cam = engine.NewCamera(ScreenWidth, ScreenHeight)
 	s.State.Magics = []LearnedMagic{{MagID: 11, Key: '1'}}
 	s.mouseY = MapSurfaceH
 	monster := NewActor(2, 6, 5, 0)
@@ -429,7 +429,8 @@ func TestHeldMovementTracksCursor(t *testing.T) {
 		s.State.MySelf = NewActor(1, 9, 5, 0)
 		var moves int
 		s.sendMove = func(_, _ int) { moves++ }
-		x, y := 12.5*engine.TileWidth, 6.5*engine.TileHeight
+		positionMapCamera(s.cam, s.mapData, 9.5*engine.TileWidth, 5.5*engine.TileHeight)
+		x, y := float64(ScreenWidth/2+4*engine.TileWidth), float64(MapSurfaceH/2)
 		s.OnMouse(x, y, button, 1, 0)
 		if moves != 1 {
 			t.Fatalf("按下按钮 %d 时没有立即移动", button)
@@ -835,5 +836,35 @@ func TestPerAreaTileCachesIsolated(t *testing.T) {
 	m2[3] = mapTexture{id: 302, width: 48, height: 32}
 	if s.smTilesCaches[0][3].id != 301 || s.smTilesCaches[2][3].id != 302 {
 		t.Fatalf("MiddleArea caches collided: area0=%d area2=%d", s.smTilesCaches[0][3].id, s.smTilesCaches[2][3].id)
+	}
+}
+
+// 新增的右下角地图区域仍按 48×32 像素一格拾取，底栏下方不触发移动。
+func TestNativeViewportInput(t *testing.T) {
+	if resolutions[resIdx] != [2]int{1024, 768} || ScreenWidth != 1024 || ScreenHeight != 768 {
+		t.Fatal("默认窗口和逻辑视口应为 1024×768")
+	}
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	s.cam = engine.NewCamera(ScreenWidth, ScreenHeight)
+	s.mapData = &mapformat.MapData{Width: 64, Height: 64, CellInfos: make([]mapformat.CellInfo, 64*64)}
+	s.State.MySelf = NewActor(1, 32, 32, 0)
+	s.Update(0)
+	wx, wy := s.cam.ScreenToWorld(512, 306)
+	if wx != 32.5*engine.TileWidth || wy != 32.5*engine.TileHeight || s.cam.Zoom != 1 {
+		t.Fatalf("角色未以原尺寸居中: %v,%v zoom=%v", wx, wy, s.cam.Zoom)
+	}
+	var moves, targetX, targetY int
+	s.sendMove = func(_, _ int) {
+		moves++
+		// 发出移动后客户端会清空目标，在发送时记录鼠标指向的格子。
+		targetX, targetY = s.targetX, s.targetY
+	}
+	s.OnMouse(992, 613, 0, 1, 0)
+	if moves != 0 {
+		t.Fatal("点击底栏侧边触发了移动")
+	}
+	s.OnMouse(992, 562, 0, 1, 0)
+	if moves != 1 || targetX != 42 || targetY != 40 {
+		t.Fatalf("新增视野内的移动目标为 (%d,%d)，发送 %d 次", targetX, targetY, moves)
 	}
 }
