@@ -3,10 +3,14 @@ package main
 
 import (
 	"encoding/binary"
+	"image"
+	"image/color"
+	"image/draw"
 	"testing"
 
 	"github.com/guozi9999/marfago/internal/engine"
 	"github.com/guozi9999/marfago/internal/protocol"
+	"github.com/guozi9999/marfago/internal/wil"
 )
 
 // TestQueuedMovePreservesEquipmentAppearance 验证先收到的移动消息不会覆盖较新的装备外观。
@@ -123,5 +127,70 @@ func TestActorLabelReceivesInitialStats(t *testing.T) {
 		if a == nil || a.UserName != tc.name || a.HP != int(tc.hp) || a.MaxHP != int(tc.hp) {
 			t.Errorf("首次出现缺少名称或血量: %s", tc.name)
 		}
+	}
+}
+
+// 使用两帧不同姿态的合成怪物素材，验证血条跟随当前帧且不被边缘特效拉高。
+func TestBossHealthBarFollowsBody(t *testing.T) {
+	frame := func(top int, hotY int16) *wil.Image {
+		rgba := image.NewRGBA(image.Rect(0, 0, 160, 192))
+		solid := image.NewUniform(color.RGBA{255, 255, 255, 255})
+		for _, r := range []image.Rectangle{
+			image.Rect(50, top, 110, 180), // 身体
+			image.Rect(5, 5, 25, 130),     // 侧面武器
+			image.Rect(76, 7, 84, 12),     // 头顶光点
+			image.Rect(80, 20, 81, top),   // 细线
+		} {
+			draw.Draw(rgba, r, solid, image.Point{}, draw.Src)
+		}
+		return &wil.Image{Width: 160, Height: 192, HotX: -56, HotY: hotY, RGBA: rgba}
+	}
+	res := &engine.ResourceManager{}
+	res.Mon[0] = &wil.File{Count: 2, Images: []*wil.Image{frame(60, -160), frame(100, -168)}}
+	s := &PlayScene{resources: res}
+	a := &Actor{Type: ActorMonster, Race: 19, MaxHP: 100}
+	const worldY = 320
+	var nameY float32
+	for _, tc := range []struct{ frame, top int }{{0, -100}, {1, -68}, {0, -100}, {2, -100}} {
+		a.CurrentFrame = tc.frame
+		layout := s.actorLabelLayout(a, 240, worldY, 12, 14, true)
+		_, top, _, _ := a.spriteBounds(0, float64(tc.top), 0, 0)
+		gap := worldY + float32(top) - (layout.hpBarY + 5)
+		if gap < 3.5 || gap > 4.5 {
+			t.Fatalf("帧 %d 血条间距 %.1f，期望约 4 像素", tc.frame, gap)
+		}
+		if layout.hpTextY != layout.hpBarY-15 || layout.chatAnchorY != layout.hpTextY {
+			t.Fatalf("血量与气泡未随血条移动: %+v", layout)
+		}
+		if nameY != 0 && layout.nameY != nameY {
+			t.Fatalf("名称随攻击动作跳动: %v -> %v", nameY, layout.nameY)
+		}
+		nameY = layout.nameY
+	}
+}
+
+func TestMonsterBarFallbacks(t *testing.T) {
+	blank := &wil.Image{Width: 120, Height: 140, RGBA: image.NewRGBA(image.Rect(0, 0, 120, 140))}
+	if _, ok := monsterBodyTop(blank); ok {
+		t.Fatal("透明帧不能作为主体")
+	}
+	for x := 0; x < 36; x++ {
+		blank.RGBA.Pix[4*x+3] = 255
+	}
+	if _, ok := monsterBodyTop(blank); ok {
+		t.Fatal("单行特效不能作为主体")
+	}
+	// 小怪攻击时的武器帧很高，血条仍取普通站姿高度。
+	small := &wil.Image{Width: 40, Height: 60, HotX: 4, HotY: -44, RGBA: image.NewRGBA(image.Rect(0, 0, 40, 60))}
+	draw.Draw(small.RGBA, small.RGBA.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(blank.RGBA, blank.RGBA.Bounds(), image.White, image.Point{}, draw.Src)
+	blank.HotY = -124
+	res := &engine.ResourceManager{}
+	res.Mon[0] = &wil.File{Count: 2, Images: []*wil.Image{small, blank}}
+	s := &PlayScene{resources: res}
+	a := &Actor{Type: ActorMonster, Race: 19, CurrentFrame: 1}
+	got := s.actorLabelLayout(a, 240, 160, 12, 14, true)
+	if got.hpBarY != 95 || len(s.monsterTopCache) != 0 {
+		t.Fatalf("小怪布局改变: %+v", got)
 	}
 }

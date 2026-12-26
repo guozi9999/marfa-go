@@ -101,6 +101,7 @@ type PlayScene struct {
 	objectsLoaders   map[int]*wil.File
 	objectsCaches    map[int]map[int]mapTexture
 	actorOpaqueCache map[actorOpaqueKey]actorOpaqueBounds
+	monsterTopCache  map[actorOpaqueKey]monsterTop // 大型怪物每帧的主体顶边（相对格点，缩放前）
 
 	animCounter int
 	renderFrame int
@@ -1589,13 +1590,17 @@ func scanOpaqueBounds(img *wil.Image) actorOpaqueBounds {
 	return actorOpaqueBounds{minX: minX, minY: minY, maxX: maxX, maxY: maxY, ok: true}
 }
 
+func (a *Actor) labelStandFrame() int {
+	if a.MonAction != nil {
+		return a.MonAction.ActStand.Start
+	}
+	return HA.ActStand.Start
+}
+
 // actorStandVisualBounds 返回固定站姿帧相对格点原点的可见包围盒。
 // 怪物会按 (WIL文件, 帧号) 缓存非透明像素边界，避免透明留白把名字和血条推偏。
 func (s *PlayScene) actorStandVisualBounds(a *Actor) (hotX, hotY, w, h float64, ok bool) {
-	standFrame := HA.ActStand.Start
-	if a.MonAction != nil {
-		standFrame = a.MonAction.ActStand.Start
-	}
+	standFrame := a.labelStandFrame()
 	info, ok := a.bodyInfoAtFrame(s.resources, standFrame)
 	if !ok || info.Width <= 0 || info.Height <= 0 {
 		return 0, 0, 0, 0, false
@@ -1652,26 +1657,9 @@ func computeActorLabelLayout(a *Actor, worldX, worldY float32, hasVis bool, visH
 			headTop = worldY + float32(top)
 			nameY = worldY + float32(top+h/2) - textLineH/2
 		}
-		centerX = round32(centerX)
-		// 怪物黑框占 [hpBarY-1, hpBarY+5]，底边悬空在可见头顶上方 4px。
-		hpBarY := round32(headTop - 9)
-		barBottom := hpBarY + 5
-		hpTextY := round32((hpBarY - 1) - textLineH - 2)
-		nameY = round32(nameY)
-		if hasHP && nameY < barBottom+2 {
-			nameY = barBottom + 2
-		}
-		chatAnchorY := round32(headTop - 4)
-		if hasHP {
-			chatAnchorY = hpTextY
-		}
-		return actorLabelLayout{
-			centerX:     centerX,
-			hpBarY:      hpBarY,
-			hpTextY:     hpTextY,
-			nameY:       nameY,
-			chatAnchorY: chatAnchorY,
-		}
+		layout := actorLabelLayout{centerX: round32(centerX), nameY: round32(nameY)}
+		layout.placeMonsterBar(headTop, textLineH, hasHP)
+		return layout
 	}
 
 	centerX := round32(tileCenterX)
@@ -1696,6 +1684,108 @@ func computeActorLabelLayout(a *Actor, worldX, worldY float32, hasVis bool, visH
 		nameY:       nameY,
 		chatAnchorY: chatAnchorY,
 	}
+}
+
+// placeMonsterBar 保持黑框底边与主体相距 4 像素，血量和气泡一同移动。
+func (l *actorLabelLayout) placeMonsterBar(headTop, lineHeight float32, hasHP bool) {
+	if lineHeight <= 0 {
+		lineHeight = 12
+	}
+	l.hpBarY = float32(math.Round(float64(headTop))) - 9
+	l.hpTextY = float32(math.Round(float64(l.hpBarY - lineHeight - 3)))
+	l.chatAnchorY = l.hpBarY + 5
+	if hasHP {
+		l.nameY = max(l.nameY, l.hpBarY+7)
+		l.chatAnchorY = l.hpTextY
+	}
+}
+
+// monsterBodyTop 只看格心附近一格宽的像素，避免侧翼和高举的武器抬高血条。
+// 选择连续实心像素最多的一段，跳过远离躯干的光点和细线。
+func monsterBodyTop(img *wil.Image) (int, bool) {
+	if img == nil || img.RGBA == nil {
+		return 0, false
+	}
+	left := max(0, -int(img.HotX))
+	right := min(img.Width, engine.TileWidth-int(img.HotX))
+	const minPixels = 6
+	if right-left < minPixels {
+		return 0, false
+	}
+	var start, weight, bestTop, bestWeight int
+	last := -4
+	for y := 0; y < img.Height; y++ {
+		row := img.RGBA.Pix[y*img.RGBA.Stride:][:img.Width*4]
+		count := 0
+		for x := left; x < right; x++ {
+			if row[4*x+3] >= 64 {
+				count++
+			}
+		}
+		if count < minPixels {
+			continue
+		}
+		// 容忍纹理内最多两行的透明间隔。
+		if y-last > 3 {
+			start, weight = y, 0
+		}
+		last = y
+		weight += count
+		if y-start >= 3 && weight > bestWeight {
+			bestTop, bestWeight = start, weight
+		}
+	}
+	return int(img.HotY) + bestTop, bestWeight > 0
+}
+
+type monsterTop struct {
+	y  int
+	ok bool
+}
+
+func (s *PlayScene) monsterFrameTop(file *wil.File, index int) (int, bool) {
+	key := actorOpaqueKey{file: file, index: index}
+	if top, cached := s.monsterTopCache[key]; cached {
+		return top.y, top.ok
+	}
+	img := file.GetImage(index)
+	if img == nil || img.RGBA == nil {
+		return 0, false
+	}
+	y, ok := monsterBodyTop(img)
+	if s.monsterTopCache == nil {
+		s.monsterTopCache = make(map[actorOpaqueKey]monsterTop)
+	}
+	s.monsterTopCache[key] = monsterTop{y, ok}
+	return y, ok
+}
+
+func (s *PlayScene) actorLabelLayout(a *Actor, worldX, worldY, textLineH, hpLineH float32, hasHP bool) actorLabelLayout {
+	x, y, w, h, ok := s.actorStandVisualBounds(a)
+	// 按原图可见尺寸判断大型怪物，小怪保留站姿定位，避免呼吸动画导致血条抖动。
+	const largeMonsterSize = 80
+	var frameTop int
+	var followFrame bool
+	if a.Type == ActorMonster && s.resources != nil && (!ok || max(w, h) >= largeMonsterSize) {
+		if file := a.getMonFile(s.resources); file != nil {
+			// 名称始终参考站姿主体中线，避免随攻击动画跳动。
+			if ok {
+				if top, found := s.monsterFrameTop(file, GetMonOffset(a.Appearance)+a.labelStandFrame()); found {
+					h = y + h - float64(top)
+					y = float64(top)
+				}
+			}
+			if hasHP {
+				frameTop, followFrame = s.monsterFrameTop(file, a.getTextureIndex())
+			}
+		}
+	}
+	layout := computeActorLabelLayout(a, worldX, worldY, ok, x, y, w, h, textLineH, hpLineH, hasHP)
+	if followFrame && (!ok || float64(frameTop) != y) {
+		_, offset, _, _ := a.spriteBounds(0, float64(frameTop), 0, 0)
+		layout.placeMonsterBar(worldY+float32(offset), textLineH, true)
+	}
+	return layout
 }
 
 // drawActorLabels 在地图和光照之上绘制角色名称、血量和聊天气泡。
@@ -1733,8 +1823,7 @@ func (s *PlayScene) drawActorLabels(proj [16]float32, actors []*Actor) {
 		if a == s.State.MySelf {
 			hp, maxHP = s.State.HP, s.State.MaxHP
 		}
-		visHotX, visHotY, visW, visH, hasVis := s.actorStandVisualBounds(a)
-		layout := computeActorLabelLayout(a, worldX, worldY, hasVis, visHotX, visHotY, visW, visH, textLineH, hpLineH, maxHP > 0)
+		layout := s.actorLabelLayout(a, worldX, worldY, textLineH, hpLineH, maxHP > 0)
 
 		if maxHP > 0 {
 			ratio := float32(clamp(hp, 0, maxHP)) / float32(maxHP)
