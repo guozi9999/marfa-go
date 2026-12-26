@@ -110,6 +110,36 @@ func TestStoneMonsterAwakensGroup(t *testing.T) {
 	}
 }
 
+// TestStoneMonsterImmuneBeforeAwaken 验证石化伏击怪物未激活前不因玩家攻击、
+// 火墙或绿毒掉血，解封后才正常受伤。
+func TestStoneMonsterImmuneBeforeAwaken(t *testing.T) {
+	env := newTestEnv(16, 16)
+	engine := NewUserEngine(nil, nil)
+	engine.Config = DefaultConfig()
+	mon := placeNamedMonster(env, "祖玛卫士", 100, 101, 5, 5)
+	engine.initMonsterFromDef(mon, &MonsterDef{Name: "祖玛卫士", Race: 101, HP: 1100}, 1000)
+	if !mon.StoneMode || int(mon.WAbil.HP) != 1100 {
+		t.Fatalf("石像初始状态错误: StoneMode=%v HP=%d", mon.StoneMode, mon.WAbil.HP)
+	}
+	player := newButchPlayer(env, 1, 8, 5)
+	player.Engine = engine
+
+	player.applyDamage(nil, mon.BaseObject, 300, protocol.StruckMelee)
+	env.processFireDamage(nil, &MapEvent{X: 5, Y: 5, Damage: 200}, 2000)
+	mon.StatusTimeArr[POISON_DECHEALTH] = 5
+	mon.GreenPoisonDamage = 50
+	mon.Run(nil, 2100, engine)
+	if int(mon.WAbil.HP) != 1100 || mon.Death || !mon.StoneMode {
+		t.Fatalf("未激活石像不应掉血: HP=%d Death=%v StoneMode=%v", mon.WAbil.HP, mon.Death, mon.StoneMode)
+	}
+
+	mon.meltStone()
+	player.applyDamage(nil, mon.BaseObject, 300, protocol.StruckMelee)
+	if int(mon.WAbil.HP) != 800 {
+		t.Fatalf("解封后的怪物应正常受伤: HP=%d", mon.WAbil.HP)
+	}
+}
+
 // mon_gen.jsonc 的 interval 单位是分钟（Delphi LocalDB.pas:1237
 // dwZenTime := Str_ToInt(sData,-1)*60*1000），防止再被误按秒解释。
 func TestMonGenIntervalIsMinutes(t *testing.T) {

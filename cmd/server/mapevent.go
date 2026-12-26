@@ -60,7 +60,7 @@ func (e *Environment) processFireDamage(server *netserver.TCPServer, ev *MapEven
 	obj := e.GetMovingObject(ev.X, ev.Y)
 	switch o := obj.(type) {
 	case *MonsterObject:
-		if !o.Death && !o.IsSafeZoneGuard {
+		if !o.Death && !o.IsSafeZoneGuard && !o.StoneMode {
 			hp := int(o.WAbil.HP) - ev.Damage
 			if hp <= 0 {
 				o.Death = true
@@ -94,7 +94,7 @@ func (e *Environment) processFireDamage(server *netserver.TCPServer, ev *MapEven
 func (e *Environment) processHolyCurtain(server *netserver.TCPServer, ev *MapEvent, now int64) {
 	obj := e.GetMovingObject(ev.X, ev.Y)
 	if mon, ok := obj.(*MonsterObject); ok && !mon.Death {
-		if mon.LifeAttrib == LA_UNDEAD {
+		if mon.LifeAttrib == LA_UNDEAD && !mon.StoneMode {
 			hp := int(mon.WAbil.HP) - ev.Damage
 			if hp <= 0 {
 				mon.Death = true
@@ -206,7 +206,7 @@ func (e *Environment) processDamageZone(server *netserver.TCPServer, ev *MapEven
 	obj := e.GetMovingObject(ev.X, ev.Y)
 	switch o := obj.(type) {
 	case *MonsterObject:
-		if !o.Death && !o.IsSafeZoneGuard {
+		if !o.Death && !o.IsSafeZoneGuard && !o.StoneMode {
 			hp := int(o.WAbil.HP) - ev.Damage
 			if hp <= 0 {
 				o.Death = true

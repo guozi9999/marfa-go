@@ -4,16 +4,17 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Set-Location -LiteralPath $PSScriptRoot
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location -LiteralPath $RepoRoot
 
 $serverPort = 7000
 $gmPort = 7071
-$serverExe = Join-Path $PSScriptRoot 'server.exe'
-$nextServerExe = Join-Path $PSScriptRoot 'server.next.exe'
-$gmServerExe = Join-Path $PSScriptRoot 'gmserver.exe'
-$nextGmServerExe = Join-Path $PSScriptRoot 'gmserver.next.exe'
-$clientExe = Join-Path $PSScriptRoot 'client.exe'
-$nextClientExe = Join-Path $PSScriptRoot 'client.next.exe'
+$serverExe = Join-Path $RepoRoot 'server.exe'
+$nextServerExe = Join-Path $RepoRoot 'server.next.exe'
+$gmServerExe = Join-Path $RepoRoot 'gmserver.exe'
+$nextGmServerExe = Join-Path $RepoRoot 'gmserver.next.exe'
+$clientExe = Join-Path $RepoRoot 'client.exe'
+$nextClientExe = Join-Path $RepoRoot 'client.next.exe'
 $serverArgs = @('-config', 'serverconfig', '-maps', 'asset/client/Map')
 $gmServerArgs = @('-config', 'serverconfig', '-addr', "127.0.0.1:$gmPort")
 
@@ -58,8 +59,8 @@ foreach ($gm in $runningGmByPort) {
 
 # 仓库已内嵌预构建的 cmd/gmserver/webdist，默认无需 Node.js / pnpm；
 # 仅在产物缺失或显式传入 -RebuildWeb 时构建前端。
-$gmWebDir = Join-Path $PSScriptRoot 'cmd/gmserver/web'
-$gmWebIndex = Join-Path $PSScriptRoot 'cmd/gmserver/webdist/index.html'
+$gmWebDir = Join-Path $RepoRoot 'cmd/gmserver/web'
+$gmWebIndex = Join-Path $RepoRoot 'cmd/gmserver/webdist/index.html'
 if ($RebuildWeb -or -not (Test-Path -LiteralPath $gmWebIndex)) {
     if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
         throw '需要构建 GM 前端但未检测到 pnpm，请安装 Node.js 与 pnpm 后重试。'
@@ -118,7 +119,7 @@ Move-Item -LiteralPath $nextGmServerExe -Destination $gmServerExe -Force
 Move-Item -LiteralPath $nextClientExe -Destination $clientExe -Force
 
 Write-Host "正在启动服务端，等待监听 $serverPort 端口..."
-$serverProcess = Start-Process -FilePath $serverExe -ArgumentList $serverArgs -WorkingDirectory $PSScriptRoot -PassThru
+$serverProcess = Start-Process -FilePath $serverExe -ArgumentList $serverArgs -WorkingDirectory $RepoRoot -PassThru
 $deadline = (Get-Date).AddSeconds(30)
 while (-not (Get-NetTCPConnection -LocalPort $serverPort -State Listen -OwningProcess $serverProcess.Id -ErrorAction SilentlyContinue)) {
     if ($serverProcess.HasExited) { throw "服务端已退出，退出码 $($serverProcess.ExitCode)。" }
@@ -127,7 +128,7 @@ while (-not (Get-NetTCPConnection -LocalPort $serverPort -State Listen -OwningPr
 }
 
 Write-Host "正在启动 GM 服务，等待监听 $gmPort 端口..."
-$gmProcess = Start-Process -FilePath $gmServerExe -ArgumentList $gmServerArgs -WorkingDirectory $PSScriptRoot -PassThru
+$gmProcess = Start-Process -FilePath $gmServerExe -ArgumentList $gmServerArgs -WorkingDirectory $RepoRoot -PassThru
 $gmDeadline = (Get-Date).AddSeconds(15)
 while (-not (Get-NetTCPConnection -LocalPort $gmPort -State Listen -OwningProcess $gmProcess.Id -ErrorAction SilentlyContinue)) {
     if ($gmProcess.HasExited) { throw "GM 服务已退出，退出码 $($gmProcess.ExitCode)。" }
@@ -137,7 +138,7 @@ while (-not (Get-NetTCPConnection -LocalPort $gmPort -State Listen -OwningProces
 Write-Host "GM 管理面板已就绪：http://127.0.0.1:$gmPort"
 
 Write-Host '正在启动客户端...'
-Start-Process -FilePath $clientExe -WorkingDirectory $PSScriptRoot -ArgumentList @(
+Start-Process -FilePath $clientExe -WorkingDirectory $RepoRoot -ArgumentList @(
     '-data', 'asset/client/Data',
     '-maps', 'asset/client/Map',
     '-server', "localhost:$serverPort"

@@ -32,6 +32,12 @@ func (s *PlayScene) buildAssistBasics(basic, view, help *UIControl) {
 			s.saveAssistSettings()
 		})
 	}
+	s.assistButton(basic, "锁定目标血量", 12, 7+3*36, 240, 29, func() string {
+		return assistToggleLabel("锁定目标血量", !s.assistOptions.HideTargetHUD)
+	}, func() {
+		s.assistOptions.HideTargetHUD = !s.assistOptions.HideTargetHUD
+		s.saveAssistSettings()
+	})
 	view.OnDirectPaint = func(c *UIControl, proj [16]float32) {
 		if s.text != nil {
 			x, y := float32(c.AbsX()+12), float32(c.AbsY()+8)

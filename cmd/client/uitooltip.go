@@ -36,10 +36,11 @@ const (
 	hintPadY = 3
 )
 
-// 小极品装备名称颜色：属性加成用橙色，附带技能用紫色。
+// 小极品装备名称颜色：沿用白黑/GEE 调色板的高饱和品质色，
+// 属性加成用橙色（调色板 70：RGB 255,119,0），附带技能用紫色（调色板 241：RGB 119,34,204）。
 var (
-	lootBonusStatColor  = [4]float32{1.0, 0.72, 0.20, 1}
-	lootBonusSkillColor = [4]float32{0.80, 0.55, 1.0, 1}
+	lootBonusStatColor  = [4]float32{1.0, 0.467, 0.0, 1}
+	lootBonusSkillColor = [4]float32{0.467, 0.133, 0.8, 1}
 )
 
 // lootBonusNameColor 返回小极品装备的名称颜色；0 点属性不视为小极品。

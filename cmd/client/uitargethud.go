@@ -11,9 +11,10 @@ import (
 const (
 	targetHUDLeft   = 14
 	targetHUDTop    = 10
-	targetHUDLineH  = 16
-	targetHUDHeight = 32
+	targetHUDHeight = 16
 )
+
+var targetHUDGreen = [4]float32{0.35, 0.95, 0.35, 1}
 
 // targetHUDInfo 描述左上角锁定目标纯文字展示的数据快照。
 type targetHUDInfo struct {
@@ -131,35 +132,26 @@ func (s *PlayScene) buildTargetHUDInfo() (targetHUDInfo, bool) {
 	}, true
 }
 
-// renderTargetHUD 在游戏画面左上角仅以带描边的纯文字绘制当前锁定目标信息与血量。
+// targetHUDVisible 判断左上角锁定目标信息是否应显示。
+func (s *PlayScene) targetHUDVisible() bool {
+	return s != nil && !s.assistOptions.HideTargetHUD && s.lockedTargetActor() != nil
+}
+
+// formatTargetHUDLine 返回单行展示文本：怪物名称 + 血量，不含坐标与换行。
+func formatTargetHUDLine(info targetHUDInfo) string {
+	return info.Name + " " + info.HPText
+}
+
+// renderTargetHUD 在游戏画面左上角以绿色单行纯文字绘制当前锁定目标的名称和血量。
 func (s *PlayScene) renderTargetHUD(proj [16]float32) {
-	if s.text == nil {
+	if s.text == nil || !s.targetHUDVisible() {
 		return
 	}
 	info, ok := s.buildTargetHUDInfo()
 	if !ok {
 		return
 	}
-
-	x, y := float32(targetHUDLeft), float32(targetHUDTop)
-
-	// 第一行：[标签] 名称 坐标 状态
-	head := fmt.Sprintf("[%s] %s", info.Tag, info.Name)
-	s.text.DrawTextOutline(head, x, y,
-		info.NameColor[0], info.NameColor[1], info.NameColor[2], info.NameColor[3], 0, 0, 0, 0.95, proj)
-	curX := x + s.text.RenderWidth(head) + 8
-	s.text.DrawTextOutline(info.Coord, curX, y, 0.76, 0.74, 0.68, 1, 0, 0, 0, 0.95, proj)
-	curX += s.text.RenderWidth(info.Coord) + 6
-	for _, st := range info.Statuses {
-		s.text.DrawTextOutline(st.Label, curX, y, st.Color[0], st.Color[1], st.Color[2], 1, 0, 0, 0, 0.95, proj)
-		curX += s.text.RenderWidth(st.Label) + 5
-	}
-
-	// 第二行：血量数值与百分比（残血 <= 30% 时偏红提醒）
-	hpColor := [4]float32{0.96, 0.93, 0.86, 1}
-	if info.MaxHP > 0 && info.Ratio <= 0.30 {
-		hpColor = [4]float32{1.0, 0.45, 0.40, 1}
-	}
-	s.text.DrawTextOutline(info.HPText, x, y+targetHUDLineH,
-		hpColor[0], hpColor[1], hpColor[2], hpColor[3], 0, 0, 0, 0.95, proj)
+	line := formatTargetHUDLine(info)
+	s.text.DrawTextOutline(line, float32(targetHUDLeft), float32(targetHUDTop),
+		targetHUDGreen[0], targetHUDGreen[1], targetHUDGreen[2], targetHUDGreen[3], 0, 0, 0, 0.95, proj)
 }

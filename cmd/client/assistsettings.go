@@ -19,6 +19,7 @@ type assistOptions struct {
 	MonsterFilter    string
 	HideNames        bool
 	HideCorpses      bool
+	HideTargetHUD    bool
 	AutoFire         bool
 	CloseFire        bool
 	AutoShield       bool

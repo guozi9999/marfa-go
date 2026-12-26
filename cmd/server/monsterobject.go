@@ -436,7 +436,7 @@ func (o *MonsterObject) Run(server *netserver.TCPServer, now int64, userEngine *
 		o.broadcastCharacterStatus()
 	}
 	// Delphi: 绿毒可致死 (ObjBase.pas:4261)
-	if o.StatusTimeArr[POISON_DECHEALTH] > 0 {
+	if o.StatusTimeArr[POISON_DECHEALTH] > 0 && !o.StoneMode {
 		// Delphi: 绿毒每跳动物肉质 -1000（ObjBase.pas:4260）
 		if o.Animal {
 			o.MeatQuality -= 1000
@@ -1424,6 +1424,9 @@ func (o *MonsterObject) attackMonsterTarget(server *netserver.TCPServer, target 
 
 // strikeMonsterTarget 对怪物目标执行一次近战命中判定与伤害结算（含死亡广播）。
 func (o *MonsterObject) strikeMonsterTarget(server *netserver.TCPServer, target *MonsterObject, now int64) {
+	if target.StoneMode {
+		return
+	}
 	spd := max(target.SpeedPoint, 1)
 	if rand.Intn(spd) >= o.HitPoint {
 		return

@@ -1626,6 +1626,10 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 		}
 		return
 	}
+	// 石化伏击的怪物（石像）未激活前免疫所有伤害，不扣血也不受击激活。
+	if mon := p.envir.getMonsterByBase(target); mon != nil && mon.StoneMode {
+		return
+	}
 	// Delphi TTrainer（ObjNpc.pas:2628-2676）：训练师为无敌沙袋，仅累计伤害统计
 	if mon := p.envir.getMonsterByBase(target); mon != nil && isTrainer(mon) {
 		mon.addTrainingDamage(server, p.ID, damage)

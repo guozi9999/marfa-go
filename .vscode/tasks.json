@@ -25,7 +25,7 @@
       "args": [
         "-NoProfile",
         "-ExecutionPolicy", "Bypass",
-        "-File", "${workspaceFolder}/start-gm.ps1"
+        "-File", "${workspaceFolder}/scripts/start-gm.ps1"
       ],
       "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": [],

@@ -1426,17 +1426,17 @@ func (s *PlayScene) drawGroundItemIcon(gi *GroundItemInfo, proj [16]float32) {
 	s.gl.DrawQuadColor(cx-8, cy-8, 16, 16, 0.9, 0.8, 0.2, 0.8, proj)
 }
 
-// groundItemNameColor 为小极品装备着品质色；普通掉落用柔和白字，
-// 标绿 GeeM2 特殊物品和角色标记的优先拾取物品。
+// groundItemNameColor 为小极品装备着品质色；普通掉落用调色板纯白（clWhite），
+// 标绿 GeeM2 特殊物品和角色标记的优先拾取物品（调色板 250 纯绿）。
 func (s *PlayScene) groundItemNameColor(name string, lootBonus uint16) [4]float32 {
 	if color, ok := lootBonusNameColor(lootBonus); ok {
 		return color
 	}
 	if s.assistItems.rules[name].Priority || name == "装备重生石" ||
 		strings.HasPrefix(name, "金刚石") || strings.HasSuffix(name, "点荣誉值") {
-		return [4]float32{0.55, 0.83, 0.58, 1}
+		return [4]float32{0.0, 1.0, 0.0, 1}
 	}
-	return [4]float32{0.84, 0.83, 0.80, 1}
+	return [4]float32{1, 1, 1, 1}
 }
 
 // groundItemNameVisible 判断地面物品名称是否应常驻显示。
@@ -1496,15 +1496,9 @@ func (s *PlayScene) drawGroundItemFlashName(gi *GroundItemInfo, proj [16]float32
 		nameY := tileY + engine.TileHeight/2 - 2*12
 		log.Logf(log.LevelTrace, "Render", "play item name '%s' pos=(%.0f,%.0f)", gi.Name, nameX, nameY)
 		color := s.groundItemNameColor(gi.Name, gi.LootBonus)
-		if isLootBonusItem(gi.LootBonus) && (s.assistItems.showLootBonus || s.assistItems.onlyLootBonus) {
-			// 小极品单独展示时增加深底与品质色细框，杂物堆中一眼可辨。
-			const padX, padY = float32(4), float32(2)
-			bx, by := nameX-padX, nameY-padY
-			bw, bh := nameW+padX*2, float32(12)+padY*2
-			s.gl.DrawQuadColor(bx-1, by-1, bw+2, bh+2, color[0], color[1], color[2], 0.85, proj)
-			s.gl.DrawQuadColor(bx, by, bw, bh, 0.05, 0.04, 0.03, 0.88, proj)
-		}
-		s.text.DrawTextOutline(gi.Name, nameX, nameY, color[0], color[1], color[2], color[3], 0.04, 0.03, 0.02, 0.92, proj)
+		// 白黑/GEE 引擎与原版 BoldTextOut 一致：品质色文字外加 1px 黑色镂空描边，
+		// 保证浅色地面上的深色品质字依然清晰。
+		s.text.DrawTextOutline(gi.Name, nameX, nameY, color[0], color[1], color[2], color[3], 0, 0, 0, 1, proj)
 	}
 }
 
@@ -2609,7 +2603,7 @@ func (s *PlayScene) OnMouseMove(x, y float64) {
 	if len(hoverNames) > 0 {
 		hoverItem = strings.Join(hoverNames, "\\")
 		// 多件叠放时提示框共用一种颜色，统一使用普通字色。
-		color := [4]float32{0.84, 0.83, 0.80, 1}
+		color := [4]float32{1, 1, 1, 1}
 		if len(hoverNames) == 1 {
 			color = s.groundItemNameColor(hoverItem, hoverLoot)
 		}
@@ -3332,7 +3326,7 @@ func (s *PlayScene) RenderUI(proj [16]float32) {
 	// UI 之后、提示框之前绘制，起点 (30,40)、行距 16px、绿色+黑描边；
 	// 存在左上角锁定目标血量面板时下移到面板下方避免重叠。
 	sx, sy := float32(30), float32(40)
-	if s.lockedTargetActor() != nil {
+	if s.targetHUDVisible() {
 		sy = float32(targetHUDTop + targetHUDHeight + 8)
 	}
 	for _, m := range s.sysMsgs {

@@ -8,10 +8,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Set-Location -LiteralPath $PSScriptRoot
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location -LiteralPath $RepoRoot
 
-$gmServerExe = Join-Path $PSScriptRoot 'gmserver.exe'
-$nextGmServerExe = Join-Path $PSScriptRoot 'gmserver.next.exe'
+$gmServerExe = Join-Path $RepoRoot 'gmserver.exe'
+$nextGmServerExe = Join-Path $RepoRoot 'gmserver.next.exe'
 $configFile = Join-Path $Config 'server.jsonc'
 
 if (-not (Test-Path -LiteralPath $configFile)) {
@@ -39,8 +40,8 @@ foreach ($proc in $runningByPort) {
 }
 
 # 默认直接使用仓库内嵌的预构建前端（cmd/gmserver/webdist），无需 Node.js / pnpm。
-$gmWebDir = Join-Path $PSScriptRoot 'cmd/gmserver/web'
-$gmWebIndex = Join-Path $PSScriptRoot 'cmd/gmserver/webdist/index.html'
+$gmWebDir = Join-Path $RepoRoot 'cmd/gmserver/web'
+$gmWebIndex = Join-Path $RepoRoot 'cmd/gmserver/webdist/index.html'
 if ($RebuildWeb -or -not (Test-Path -LiteralPath $gmWebIndex)) {
     if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
         throw '需要构建 GM 前端但未检测到 pnpm，请安装 Node.js 与 pnpm 后重试。'
@@ -79,7 +80,7 @@ Move-Item -LiteralPath $nextGmServerExe -Destination $gmServerExe -Force
 
 $url = "http://127.0.0.1:$Port"
 Write-Host "正在启动 GM 服务（$url）..."
-$gmProcess = Start-Process -FilePath $gmServerExe -WorkingDirectory $PSScriptRoot -PassThru -ArgumentList @(
+$gmProcess = Start-Process -FilePath $gmServerExe -WorkingDirectory $RepoRoot -PassThru -ArgumentList @(
     '-config', $Config,
     '-addr', "127.0.0.1:$Port",
     '-control', $Control

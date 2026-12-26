@@ -2,6 +2,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/guozi9999/marfago/internal/engine"
@@ -166,5 +167,44 @@ func TestTargetHUDAutoHuntAndSkillHit(t *testing.T) {
 	s.OnKey(keyEscape, 1)
 	if _, ok := s.buildTargetHUDInfo(); ok {
 		t.Fatal("按 Esc 后应清空技能命中锁定展示")
+	}
+}
+
+// TestTargetHUDLineFormatAndToggle 验证目标信息为单行名称+血量、不含坐标与换行，并受内挂开关控制。
+func TestTargetHUDLineFormatAndToggle(t *testing.T) {
+	s := NewPlayScene(nil, &engine.ResourceManager{}, "")
+	self := NewActor(1, 3, 3, 0)
+	self.IsSelf = true
+	s.State.MySelf = self
+	s.State.Actors.Add(self)
+
+	mon := NewActor(2, 10, 12, 0)
+	mon.Type = ActorMonster
+	mon.UserName = "牛魔侍卫"
+	mon.HP, mon.MaxHP = 195, 550
+	s.State.Actors.Add(mon)
+
+	s.targetCret = mon
+	info, ok := s.buildTargetHUDInfo()
+	if !ok {
+		t.Fatal("锁定怪物后应生成目标信息")
+	}
+	line := formatTargetHUDLine(info)
+	if line != "牛魔侍卫 血量: 195/550 (35%)" {
+		t.Fatalf("目标信息单行文本不符: got %q", line)
+	}
+	if strings.ContainsAny(line, "\r\n") || strings.Contains(line, "10:12") || strings.Contains(line, "[") {
+		t.Fatalf("目标信息不应包含换行、坐标或标签: %q", line)
+	}
+	if !s.targetHUDVisible() {
+		t.Fatal("内挂开关默认应显示目标信息")
+	}
+	s.assistOptions.HideTargetHUD = true
+	if s.targetHUDVisible() {
+		t.Fatal("关闭内挂开关后应隐藏目标信息")
+	}
+	s.assistOptions.HideTargetHUD = false
+	if !s.targetHUDVisible() {
+		t.Fatal("重新开启内挂开关后应显示目标信息")
 	}
 }
