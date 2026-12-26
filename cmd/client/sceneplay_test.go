@@ -38,20 +38,96 @@ func TestSpellHotkeyUsesLockedMonster(t *testing.T) {
 	}
 }
 
-// TestMonsterSpriteAndHitScale 验证怪物放大后的边界和点击范围，以及城墙的原尺寸。
+// TestMonsterSpriteAndHitScale 验证怪物以格心缩放后的边界和点击范围，以及城墙的原尺寸。
 func TestMonsterSpriteAndHitScale(t *testing.T) {
 	monster := &Actor{Type: ActorMonster, Race: 19}
-	left, top, w, h := monster.spriteBounds(-20, -60, 40, 60)
-	if left != -24 || top != -72 || w != 48 || h != 72 {
-		t.Fatalf("怪物精灵边界 = (%v,%v,%v,%v)", left, top, w, h)
+	// 原始 40×60 精灵居中站在格心 (24, 16)：hotX=4 (4+20=24), hotY=-44 (-44+60=16)。
+	left, top, w, h := monster.spriteBounds(4, -44, 40, 60)
+	if left != 0 || top != -56 || w != 48 || h != 72 {
+		t.Fatalf("怪物精灵边界 = (%v,%v,%v,%v)，期望 (0,-56,48,72)", left, top, w, h)
+	}
+	if left+w/2 != float64(engine.TileWidth)/2 || top+h != float64(engine.TileHeight)/2 {
+		t.Fatalf("怪物缩放后应保持格心对齐: centerX=%v feetY=%v", left+w/2, top+h)
 	}
 	s := &PlayScene{resources: &engine.ResourceManager{}}
-	if !s.actorHitTest(monster, 0, -76) || s.actorHitTest(monster, 0, -85) {
-		t.Fatal("怪物点击范围应跟随放大后的包围盒")
+	// 兜底包围盒居中于格心 (24, 16)，原高 70（top=-54），怪物 1.2× 放大后 top=-68。
+	if !s.actorHitTest(monster, 24, -62) || s.actorHitTest(monster, 24, -75) {
+		t.Fatal("怪物点击范围应跟随格心放大后的包围盒")
 	}
 	wall := &Actor{Type: ActorMonster, Race: 98}
-	if s.actorHitTest(wall, 0, -76) || wall.spriteScale() != 1 {
+	if s.actorHitTest(wall, 24, -62) || wall.spriteScale() != 1 {
 		t.Fatal("城墙应按原尺寸绘制和命中")
+	}
+}
+
+// TestScanOpaqueBoundsAndMonsterLabelAlignment 验证怪物名称、血条和血量数字的水平与垂直对齐。
+func TestScanOpaqueBoundsAndMonsterLabelAlignment(t *testing.T) {
+	// 构造带透明留白的 Boss 图像（120×160，可见像素集中在 x=[30,89], y=[50,149]）。
+	rgba := image.NewRGBA(image.Rect(0, 0, 120, 160))
+	for y := 50; y <= 149; y++ {
+		for x := 30; x <= 89; x++ {
+			off := y*rgba.Stride + x*4
+			rgba.Pix[off+3] = 255
+		}
+	}
+	ob := scanOpaqueBounds(&wil.Image{Width: 120, Height: 160, RGBA: rgba})
+	if !ob.ok || ob.minX != 30 || ob.maxX != 89 || ob.minY != 50 || ob.maxY != 149 {
+		t.Fatalf("非透明像素裁剪结果 = %+v，期望 [30..89, 50..149]", ob)
+	}
+
+	const worldX, worldY float32 = 240, 160
+	const tileCenterX = worldX + engine.TileWidth/2 // 264
+	monster := &Actor{Type: ActorMonster, Race: 19}
+
+	// 1. 普通怪物（居中站在格心，原高 60 → 1.2× 放大后 top=-56, h=72）
+	normal := computeActorLabelLayout(monster, worldX, worldY, true, 4, -44, 40, 60, 12, 14, true)
+	if normal.centerX != tileCenterX {
+		t.Fatalf("居中怪物水平中心 = %v，期望 %v", normal.centerX, tileCenterX)
+	}
+	// 头顶在 worldY - 56 = 104；黑框底边 (hpBarY+5) 应在头顶上方 4px 即 100 → hpBarY = 95。
+	if normal.hpBarY != 95 {
+		t.Fatalf("普通怪物血条 Y = %v，期望 95（黑框底边在头顶上方 4px）", normal.hpBarY)
+	}
+	// 血量文字在黑框上沿 (94) 上方 2px：94 - 12 - 2 = 80。
+	if normal.hpTextY != 80 {
+		t.Fatalf("普通怪物血量文字 Y = %v，期望 80", normal.hpTextY)
+	}
+	// 名称居中在身体中线 worldY + (-56 + 36) - 6 = 134。
+	if normal.nameY != 134 {
+		t.Fatalf("普通怪物名称 Y = %v，期望 134", normal.nameY)
+	}
+
+	// 2. 小体型怪物（如鸡：原高 28，hotY=-12 → 放大后 top=-17.6, h=33.6）：血条应紧贴头顶而非悬空。
+	small := computeActorLabelLayout(monster, worldX, worldY, true, 10, -12, 28, 28, 12, 14, true)
+	smallHeadTop := worldY + float32(16+(-12-16)*1.2) // 142.4
+	if gap := smallHeadTop - (small.hpBarY + 5); gap < 3 || gap > 5 {
+		t.Fatalf("小怪血条底边与头顶间距 = %.1f，期望约 4px（hpBarY=%v, headTop=%.1f）", gap, small.hpBarY, smallHeadTop)
+	}
+	if small.nameY < small.hpBarY+7 {
+		t.Fatalf("小怪名称不应与血条重叠: nameY=%v, barBottom=%v", small.nameY, small.hpBarY+5)
+	}
+
+	// 3. 大型 Boss（剔除透明留白后可见高 100，hotY=-84 → 放大后 top=-104）：血条应在头顶上方而非没入身体。
+	boss := computeActorLabelLayout(monster, worldX, worldY, true, -6, -84, 60, 100, 12, 14, true)
+	bossHeadTop := worldY + float32(16+(-84-16)*1.2) // 56
+	if boss.hpBarY+5 >= bossHeadTop {
+		t.Fatalf("Boss 血条不应压住身体: barBottom=%v, headTop=%v", boss.hpBarY+5, bossHeadTop)
+	}
+
+	// 4. 极矮怪物：名称兜底位于血条下方至少 2px，不重叠。
+	flat := computeActorLabelLayout(monster, worldX, worldY, true, 16, 10, 16, 6, 12, 14, true)
+	if flat.nameY < flat.hpBarY+7 {
+		t.Fatalf("极矮怪物名称与血条重叠: nameY=%v, barBottom=%v", flat.nameY, flat.hpBarY+5)
+	}
+
+	// 5. 轻微偏离格心的怪物精灵：水平中心向可见身体中线靠拢并受 ±12px 限幅。
+	shifted := computeActorLabelLayout(monster, worldX, worldY, true, 9, -44, 40, 60, 12, 14, true)
+	if shifted.centerX != tileCenterX+6 {
+		t.Fatalf("偏心怪物水平中心 = %v，期望 %v", shifted.centerX, tileCenterX+6)
+	}
+	extreme := computeActorLabelLayout(monster, worldX, worldY, true, 34, -44, 40, 60, 12, 14, true)
+	if extreme.centerX != tileCenterX+12 {
+		t.Fatalf("极端偏心怪物水平中心应限幅在 +12px: got %v, want %v", extreme.centerX, tileCenterX+12)
 	}
 }
 

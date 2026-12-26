@@ -2,9 +2,11 @@
 package main
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
+	"github.com/guozi9999/marfago/internal/engine"
 	"github.com/guozi9999/marfago/internal/protocol"
 )
 
@@ -18,8 +20,15 @@ type Tooltip struct {
 	lines   []string
 	color   [4]float32
 	// nameColor 仅用于物品提示首行名称，区分小极品属性与附带技能。
-	nameColor    [4]float32
-	hasNameColor bool
+	nameColor     [4]float32
+	hasNameColor  bool
+	hasBonusStat  bool
+	hasBonusSkill bool
+}
+
+type tooltipSpan struct {
+	text  string
+	color [4]float32
 }
 
 const (
@@ -44,12 +53,59 @@ func lootBonusNameColor(bonus uint16) ([4]float32, bool) {
 	return [4]float32{}, false
 }
 
+// splitTooltipLineSpans 将一行提示文本拆分为带颜色的片段，把小极品行内 (+N) 标注与技能行单独着色。
+func splitTooltipLineSpans(line string, baseColor [4]float32, hasBonusStat, hasBonusSkill bool) []tooltipSpan {
+	if hasBonusSkill && strings.HasPrefix(line, "小极品  技能：") {
+		return []tooltipSpan{{text: line, color: lootBonusSkillColor}}
+	}
+	if !hasBonusStat || !strings.Contains(line, "(+") {
+		return []tooltipSpan{{text: line, color: baseColor}}
+	}
+	var spans []tooltipSpan
+	rest := line
+	for len(rest) > 0 {
+		idx := strings.Index(rest, "(+")
+		if idx < 0 {
+			spans = append(spans, tooltipSpan{text: rest, color: baseColor})
+			break
+		}
+		end := idx + 2
+		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+			end++
+		}
+		if end == idx+2 || end >= len(rest) || rest[end] != ')' {
+			spans = append(spans, tooltipSpan{text: rest[:idx+2], color: baseColor})
+			rest = rest[idx+2:]
+			continue
+		}
+		end++ // 包含 ')'
+		if idx > 0 {
+			spans = append(spans, tooltipSpan{text: rest[:idx], color: baseColor})
+		}
+		spans = append(spans, tooltipSpan{text: rest[idx:end], color: lootBonusStatColor})
+		rest = rest[end:]
+	}
+	return spans
+}
+
+// drawTooltipLineSpans 逐段绘制一行含彩色标注的提示文字，按实际缩放宽度步进。
+func drawTooltipLineSpans(tr *engine.TextRenderer, line string, x, y float32, baseColor [4]float32, hasBonusStat, hasBonusSkill bool, proj [16]float32) {
+	spans := splitTooltipLineSpans(line, baseColor, hasBonusStat, hasBonusSkill)
+	curX := x
+	for _, sp := range spans {
+		tr.DrawText(sp.text, curX, y, sp.color[0], sp.color[1], sp.color[2], sp.color[3], proj)
+		curX += tr.RenderWidth(sp.text)
+	}
+}
+
 // Show 设置提示框。text 可含 '\' 分隔多行。
 // drawUp 将提示框放在锚点上方 (Delphi 背包格提示)。
 func (t *Tooltip) Show(x, y int, text string, color [4]float32, drawUp bool) {
 	t.lines = strings.Split(text, "\\")
 	t.color = color
 	t.hasNameColor = false
+	t.hasBonusStat = false
+	t.hasBonusSkill = false
 	t.x, t.y = x, y
 	t.drawUp = drawUp
 	t.visible = true
@@ -62,11 +118,15 @@ func (t *Tooltip) ShowItem(x, y int, text string, color, nameColor [4]float32, d
 	t.hasNameColor = true
 }
 
-// showItemTooltip 显示物品提示；带小极品属性或技能的装备名称单独着色。
+// showItemTooltip 显示物品提示；带小极品属性或技能的装备名称及行内加点标注单独着色。
 func (s *PlayScene) showItemTooltip(x, y int, item *BagItem, text string, color [4]float32, drawUp bool) {
 	if item != nil {
+		dc, mc, sc := protocol.LootBonusStats(item.LootBonus)
+		_, _, skill := protocol.LootBonusSkill(item.LootBonus)
 		if nameColor, ok := lootBonusNameColor(item.LootBonus); ok {
 			s.tooltip.ShowItem(x, y, text, color, nameColor, drawUp)
+			s.tooltip.hasBonusStat = dc+mc+sc > 0
+			s.tooltip.hasBonusSkill = skill != ""
 			return
 		}
 	}
@@ -76,6 +136,8 @@ func (s *PlayScene) showItemTooltip(x, y int, item *BagItem, text string, color 
 func (t *Tooltip) Clear() {
 	t.visible = false
 	t.lines = nil
+	t.hasBonusStat = false
+	t.hasBonusSkill = false
 }
 
 // Render 在最顶层绘制提示框。
@@ -86,7 +148,7 @@ func (t *Tooltip) Render(s *PlayScene, proj [16]float32) {
 	lineH := s.text.LineHeight()
 	w := 0
 	for _, ln := range t.lines {
-		if mw := s.text.MeasureText(ln); mw > w {
+		if mw := int(math.Ceil(float64(s.text.RenderWidth(ln)))); mw > w {
 			w = mw
 		}
 	}
@@ -121,12 +183,13 @@ func (t *Tooltip) Render(s *PlayScene, proj [16]float32) {
 	}
 
 	for i, ln := range t.lines {
-		c := t.color
+		ly := fy + hintPadY + float32(i*lineH)
 		if i == 0 && t.hasNameColor {
-			c = t.nameColor
+			c := t.nameColor
+			s.text.DrawText(ln, fx+hintPadX, ly, c[0], c[1], c[2], c[3], proj)
+			continue
 		}
-		s.text.DrawText(ln, fx+hintPadX, fy+hintPadY+float32(i*lineH),
-			c[0], c[1], c[2], c[3], proj)
+		drawTooltipLineSpans(s.text, ln, fx+hintPadX, ly, t.color, t.hasBonusStat, t.hasBonusSkill, proj)
 	}
 }
 
@@ -207,7 +270,8 @@ func needLine(gs *GameState, def *ClientItemDef) (string, bool) {
 // GetMouseItemInfo 构建物品悬浮文本（逐分支移植自 Delphi
 // GetMouseItemInfo，FState.pas:3935-4448）。返回 '\' 分隔的多行
 // 文本与 useable（false 时调用方以红色显示）。
-// 小极品使用实例数据独立显示一行，装备定义提供基础属性。
+// 小极品属性直接叠加到原攻击/魔法/道术区间并以 (+N) 行内标注（渲染时着色），
+// 附带技能仍单独占一行。
 func GetMouseItemInfo(gs *GameState, item *BagItem) (text string, useable bool) {
 	if item == nil {
 		return "", false
@@ -228,6 +292,18 @@ func GetMouseItemInfo(gs *GameState, item *BagItem) (text string, useable bool) 
 	}
 
 	it := func(v int) string { return strconv.Itoa(v) }
+	bonusDC, bonusMC, bonusSC := protocol.LootBonusStats(item.LootBonus)
+	bonusApplied := false
+	appendStat := func(label string, lo, hi, bonus int) string {
+		if lo == 0 && hi == 0 && bonus == 0 {
+			return ""
+		}
+		s := label + ":" + it(lo+bonus) + "-" + it(hi+bonus)
+		if bonus > 0 {
+			s += "(+" + it(bonus) + ")"
+		}
+		return s + " "
+	}
 
 	switch {
 	case def.StdMode == 0: // 药水（:3973-4002）
@@ -290,15 +366,10 @@ func GetMouseItemInfo(gs *GameState, item *BagItem) (text string, useable bool) 
 			name = "(*)" + name
 		}
 		line1 = " 重量:" + it(int(def.Weight)) + " 持久力:" + duraStr(item.Dura, item.DuraMax)
-		if def.DC > 0 || def.DCMax > 0 {
-			line2 += "攻击:" + it(int(def.DC)) + "-" + it(int(def.DCMax)) + " "
-		}
-		if def.MC > 0 || def.MCMax > 0 {
-			line2 += "魔法:" + it(int(def.MC)) + "-" + it(int(def.MCMax)) + " "
-		}
-		if def.SC > 0 || def.SCMax > 0 {
-			line2 += "道术:" + it(int(def.SC)) + "-" + it(int(def.SCMax)) + " "
-		}
+		line2 += appendStat("攻击", int(def.DC), int(def.DCMax), bonusDC)
+		line2 += appendStat("魔法", int(def.MC), int(def.MCMax), bonusMC)
+		line2 += appendStat("道术", int(def.SC), int(def.SCMax), bonusSC)
+		bonusApplied = true
 		src := int(def.Source)
 		if src >= -50 && src <= -1 {
 			line2 += "强度:+" + it(-src) + " "
@@ -336,15 +407,10 @@ func GetMouseItemInfo(gs *GameState, item *BagItem) (text string, useable bool) 
 		if def.MAC > 0 || def.MACMax > 0 {
 			line2 += "魔御:" + it(int(def.MAC)) + "-" + it(int(def.MACMax)) + " "
 		}
-		if def.DC > 0 || def.DCMax > 0 {
-			line2 += "攻击:" + it(int(def.DC)) + "-" + it(int(def.DCMax)) + " "
-		}
-		if def.MC > 0 || def.MCMax > 0 {
-			line2 += "魔法:" + it(int(def.MC)) + "-" + it(int(def.MCMax)) + " "
-		}
-		if def.SC > 0 || def.SCMax > 0 {
-			line2 += "道术:" + it(int(def.SC)) + "-" + it(int(def.SCMax))
-		}
+		line2 += appendStat("攻击", int(def.DC), int(def.DCMax), bonusDC)
+		line2 += appendStat("魔法", int(def.MC), int(def.MCMax), bonusMC)
+		line2 += appendStat("道术", int(def.SC), int(def.SCMax), bonusSC)
+		bonusApplied = true
 		src := uint16(def.Source) // 按字节解释（:4173-4176）
 		if lo := int(src & 0xFF); lo > 0 {
 			line3 += "幸运:+" + it(lo) + " "
@@ -358,8 +424,9 @@ func GetMouseItemInfo(gs *GameState, item *BagItem) (text string, useable bool) 
 		}
 	case def.StdMode == 15 || (def.StdMode >= 19 && def.StdMode <= 24) ||
 		def.StdMode == 26 || def.StdMode == 51 || def.StdMode == 52 ||
-		def.StdMode == 53 || def.StdMode == 54 || def.StdMode == 62 ||
-		def.StdMode == 63 || def.StdMode == 64: // 首饰族（:4257-4421）
+		def.StdMode == 53 || def.StdMode == 54 || def.StdMode == 55 ||
+		def.StdMode == 57 || def.StdMode == 59 || def.StdMode == 62 ||
+		def.StdMode == 63 || def.StdMode == 64: // 首饰与四格扩展族（:4257-4421）
 		useable = false
 		if def.Reserved&1 != 0 {
 			name = "(*)" + name
@@ -432,7 +499,7 @@ func GetMouseItemInfo(gs *GameState, item *BagItem) (text string, useable bool) 
 			if def.MACMax > 0 {
 				line2 += "运气:+" + it(int(def.MACMax)) + " "
 			}
-		default: // 15/22/26/51/64：防御/魔御
+		default: // 15/22/26/51/55/57/59/64：防御/魔御
 			if def.AC > 0 || def.ACMax > 0 {
 				line2 += "防御:" + it(int(def.AC)) + "-" + it(int(def.ACMax)) + " "
 			}
@@ -440,15 +507,10 @@ func GetMouseItemInfo(gs *GameState, item *BagItem) (text string, useable bool) 
 				line2 += "魔御:" + it(int(def.MAC)) + "-" + it(int(def.MACMax)) + " "
 			}
 		}
-		if def.DC > 0 || def.DCMax > 0 {
-			line2 += "攻击:" + it(int(def.DC)) + "-" + it(int(def.DCMax)) + " "
-		}
-		if def.MC > 0 || def.MCMax > 0 {
-			line2 += "魔法:" + it(int(def.MC)) + "-" + it(int(def.MCMax)) + " "
-		}
-		if def.SC > 0 || def.SCMax > 0 {
-			line2 += "道术:" + it(int(def.SC)) + "-" + it(int(def.SCMax)) + " "
-		}
+		line2 += appendStat("攻击", int(def.DC), int(def.DCMax), bonusDC)
+		line2 += appendStat("魔法", int(def.MC), int(def.MCMax), bonusMC)
+		line2 += appendStat("道术", int(def.SC), int(def.SCMax), bonusSC)
+		bonusApplied = true
 		src := int(def.Source)
 		if src >= -50 && src <= -1 {
 			line2 += "幸运:+" + it(-src)
@@ -474,23 +536,23 @@ func GetMouseItemInfo(gs *GameState, item *BagItem) (text string, useable bool) 
 		line1 = " 重量:" + it(int(def.Weight))
 	}
 
+	if !bonusApplied && (bonusDC > 0 || bonusMC > 0 || bonusSC > 0) {
+		if line2 != "" && !strings.HasSuffix(line2, " ") {
+			line2 += " "
+		}
+		line2 += appendStat("攻击", int(def.DC), int(def.DCMax), bonusDC)
+		line2 += appendStat("魔法", int(def.MC), int(def.MCMax), bonusMC)
+		line2 += appendStat("道术", int(def.SC), int(def.SCMax), bonusSC)
+	}
+	line2 = strings.TrimRight(line2, " ")
+
 	parts := []string{name + line1}
 	if line2 != "" {
 		parts = append(parts, line2)
 	}
-	dc, mc, sc := protocol.LootBonusStats(item.LootBonus)
-	switch {
-	case dc > 0:
-		parts = append(parts, "小极品  攻击 +"+it(dc))
-	case mc > 0:
-		parts = append(parts, "小极品  魔法 +"+it(mc))
-	case sc > 0:
-		parts = append(parts, "小极品  道术 +"+it(sc))
-	default:
-		if _, job, skill := protocol.LootBonusSkill(item.LootBonus); skill != "" {
-			jobs := [...]string{"战士", "法师", "道士"}
-			parts = append(parts, "小极品  技能："+skill+"（"+jobs[job]+"以外职业可用）")
-		}
+	if _, job, skill := protocol.LootBonusSkill(item.LootBonus); skill != "" {
+		jobs := [...]string{"战士", "法师", "道士"}
+		parts = append(parts, "小极品  技能："+skill+"（"+jobs[job]+"以外职业可用）")
 	}
 	if line3 != "" {
 		parts = append(parts, line3)

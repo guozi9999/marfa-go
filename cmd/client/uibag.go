@@ -179,24 +179,32 @@ func (s *PlayScene) paintBagWindow(c *UIControl, proj [16]float32) {
 	}
 	text, useable := GetMouseItemInfo(s.State, it)
 	lines := strings.Split(text, "\\")
+	dc, mc, sc := protocol.LootBonusStats(it.LootBonus)
+	_, _, skill := protocol.LootBonusSkill(it.LootBonus)
+	hasBonusStat := dc+mc+sc > 0
+	hasBonusSkill := skill != ""
 	const infoLeft, infoRight = 70, 297 // Prguse[3] 底部信息框内的左右留白。
 	ax, ay := c.AbsX()+infoLeft, c.AbsY()+215+bagGridCellH
 	for i, ln := range lines {
 		if i > 2 {
 			break
 		}
-		r, g, b := float32(1), float32(1), float32(1)
+		col := [4]float32{1, 1, 1, 1}
 		switch {
 		case i == 0:
-			r, g, b = 1, 1, 0
-			if c, ok := lootBonusNameColor(it.LootBonus); ok {
-				r, g, b = c[0], c[1], c[2]
+			col = [4]float32{1, 1, 0, 1}
+			if nc, ok := lootBonusNameColor(it.LootBonus); ok {
+				col = nc
 			}
 		case i == 2 && !useable:
-			r, g, b = 1, 0, 0
+			col = [4]float32{1, 0, 0, 1}
 		}
 		ln = fitTextWidth(ln, infoRight-infoLeft, s.text.MeasureText)
-		s.text.DrawText(ln, float32(ax), float32(ay+i*14), r, g, b, 1, proj)
+		if i == 0 {
+			s.text.DrawText(ln, float32(ax), float32(ay+i*14), col[0], col[1], col[2], col[3], proj)
+		} else {
+			drawTooltipLineSpans(s.text, ln, float32(ax), float32(ay+i*14), col, hasBonusStat, hasBonusSkill, proj)
+		}
 	}
 }
 

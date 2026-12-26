@@ -31,10 +31,10 @@ var inspectSlots = []stateSlotDef{
 	{protocol.URingL, "左戒指", 168, 215, 34, 31},
 	{protocol.UWeapon, "武器", 47, 80, 47, 87},
 	{protocol.UDress, "衣服", 96, 122, 53, 112},
-	{protocol.UBujuk, "护身符", 42, 254, 34, 31},
-	{protocol.UBelt, "腰带", 84, 254, 34, 31},
-	{protocol.UBoots, "鞋", 126, 254, 34, 31},
-	{protocol.UCharm, "魅力石", 168, 254, 34, 31},
+	{protocol.UBujuk, "护身符", stateInsetX + 5, 278, 34, 30},
+	{protocol.UBelt, "腰带", stateInsetX + 47, 278, 34, 30},
+	{protocol.UBoots, "鞋", stateInsetX + 89, 278, 34, 30},
+	{protocol.UCharm, "魅力石", stateInsetX + 131, 278, 34, 30},
 }
 
 func (s *PlayScene) buildAbilPanel() {
@@ -333,22 +333,7 @@ func (s *PlayScene) paintInspect(c *UIControl, proj [16]float32) {
 		case protocol.UDress, protocol.UWeapon, protocol.UHelmet:
 			continue
 		}
-		item := s.inspectItems[def.slot]
-		if item == nil {
-			continue
-		}
-		f, idx := s.stateItemFile(s.equippedLooks(item))
-		if f == nil {
-			continue
-		}
-		img := f.GetImage(idx)
-		tex := s.resources.GetTexture(f, idx)
-		if img == nil || img.RGBA == nil || tex == 0 {
-			continue
-		}
-		x := ax + def.x + (def.w-img.Width)/2
-		y := ay + def.y + (def.h-img.Height)/2
-		s.gl.DrawQuad(tex, float32(x), float32(y), float32(img.Width), float32(img.Height), proj)
+		s.paintEquipSlotItem(def, s.inspectItems[def.slot], ax+def.x, ay+def.y, false, proj)
 	}
 }
 

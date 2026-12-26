@@ -438,6 +438,9 @@ func (m *MonsterObject) dropLootInternal(e *UserEngine, envir *Environment, next
 				if !ok || p.Ghost {
 					continue
 				}
+				if p.knownItems != nil {
+					p.knownItems[item.ID] = true
+				}
 				server.Send(p.Session.ID, resp, encodeGroundItemName(item))
 			}
 		}

@@ -164,9 +164,11 @@ type PlayObject struct {
 	GamePoint int // m_nGamePoint 游戏点（@GamePoint/@AddGamePoint/@DelGamePoint）
 	Hunger    int // 饥饿值（@Hunger；Go 无饥饿消耗链路，仅存值）
 
-	LastHiterID   int32 // 最后攻击者 ID（供奴隶目标选择）
-	LastHiterTick int64
-	EnterMapTick  int64 // 进入地图时间（切图保护）
+	LastHiterID    int32 // 最后攻击者 ID（供奴隶目标选择）
+	LastHiterTick  int64
+	LastTargetID   int32 // 主人最近攻击的目标 ID（供宠物协助攻击）
+	LastTargetTick int64
+	EnterMapTick   int64 // 进入地图时间（切图保护）
 
 	Deal         *DealState
 	tryDealTick  int64 // DealTry 冷却（dwTryDealTime=3000ms）
@@ -1732,7 +1734,10 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 	}
 
 	if mon := p.envir.getMonsterByBase(target); mon != nil {
-		mon.OnStruck(p.ID, time.Now().UnixMilli(), p.Engine, kind != protocol.StruckMelee)
+		now := time.Now().UnixMilli()
+		p.LastTargetID = mon.ID
+		p.LastTargetTick = now
+		mon.OnStruck(p.ID, now, p.Engine, kind != protocol.StruckMelee)
 	}
 
 	// 被击方装备磨损与破碎（Delphi: StruckDamage, ObjBase.pas:22461）
@@ -2444,7 +2449,13 @@ func (p *PlayObject) dropItemToGround(item *protocol.UserItem, server *netserver
 	objs := p.envir.GetRangeObjects(p.CurrX, p.CurrY, p.ViewRange)
 	for _, obj := range objs {
 		if other, ok := obj.(*PlayObject); ok && !other.Ghost {
-			server.Send(other.Session.ID, resp, encodeGroundItemName(gi))
+			if other.knownItems == nil {
+				other.knownItems = make(map[int32]bool)
+			}
+			other.knownItems[gi.ID] = true
+			if server != nil && other.Session != nil {
+				server.Send(other.Session.ID, resp, encodeGroundItemName(gi))
+			}
 		}
 	}
 }
@@ -2815,21 +2826,24 @@ func (p *PlayObject) SearchViewRange(server *netserver.TCPServer) {
 		}
 	}
 
+	inViewItems := make(map[int32]struct{}, len(p.knownItems))
 	for _, item := range p.envir.GroundItems {
 		dx := abs(item.X - p.CurrX)
 		dy := abs(item.Y - p.CurrY)
 		if dx <= p.ViewRange && dy <= p.ViewRange {
+			inViewItems[item.ID] = struct{}{}
 			if !p.knownItems[item.ID] {
 				p.knownItems[item.ID] = true
 				resp := protocol.MakeDefaultMsg(protocol.SMItemShow, item.ID, uint16(item.X), uint16(item.Y), uint16(item.Looks))
 				server.Send(p.Session.ID, resp, encodeGroundItemName(item))
 			}
-		} else {
-			if p.knownItems[item.ID] {
-				delete(p.knownItems, item.ID)
-				resp := protocol.MakeDefaultMsg(protocol.SMItemHide, item.ID, 0, 0, 0)
-				server.Send(p.Session.ID, resp, "")
-			}
+		}
+	}
+	for id := range p.knownItems {
+		if _, ok := inViewItems[id]; !ok {
+			delete(p.knownItems, id)
+			resp := protocol.MakeDefaultMsg(protocol.SMItemHide, id, 0, 0, 0)
+			server.Send(p.Session.ID, resp, "")
 		}
 	}
 }
@@ -3277,12 +3291,34 @@ func (p *PlayObject) EnterAnotherMap(server *netserver.TCPServer, newEnvir *Envi
 
 	p.VisibleActors = make(map[int32]*VisibleEntry)
 	clear(p.knownItems)
+	// 切图/飞地图时立即将存活且未休息的宠物带到身边，再同步视野，无需等待全局怪物轮询。
+	p.followSlavesToCurrentMap()
 	// 等客户端收到地图切换消息后，立即同步落点附近的对象。
 	p.lastVisionTick = time.Now().UnixMilli()
 	p.SearchViewRange(server)
 
 	log.Logf(log.LevelInfo, "PlayObject", "%s entered map %s (position %d,%d)", p.Name, p.MapName, p.CurrX, p.CurrY)
 	return true
+}
+
+// followSlavesToCurrentMap 将名下存活且处于非休息状态的宠物立即传送到主人当前地图与身旁。
+func (p *PlayObject) followSlavesToCurrentMap() {
+	if p.Engine == nil || p.envir == nil {
+		return
+	}
+	teleportDist := 20
+	if p.Engine.Config != nil {
+		teleportDist = p.Engine.Config.GetSlaveTeleportDist()
+	}
+	for _, mon := range p.Engine.Monsters {
+		if mon.PlayerMasterID != p.ID || mon.Death || mon.Ghost || mon.SlaveRelax {
+			continue
+		}
+		if mon.envir == p.envir && max(abs(mon.CurrX-p.CurrX), abs(mon.CurrY-p.CurrY)) <= teleportDist {
+			continue
+		}
+		mon.teleportToMaster(p)
+	}
 }
 
 const MaxSlaveCount = 2

@@ -252,7 +252,7 @@ type ServerConfig struct {
 		// 廉价物品管控（Delphi boControlDropItem）：开启后丢弃/掉落
 		// Price<500 的物品直接删除不落地、<1000 金币禁丢。
 		ControlDropItem bool `json:"controlDropItem"`
-		// 地面物品消失时间 ms（Delphi dwClearDropOnFloorItemTime=3600000）。
+		// 地面物品消失时间 ms（默认 180000 = 3 分钟）。
 		GroundItemDespawnMs int64 `json:"groundItemDespawnMs"`
 	} `json:"drop"`
 	Mining struct {
@@ -1679,7 +1679,7 @@ func (c *ServerConfig) GetGroundItemDespawnMs() int64 {
 	if c.Drop.GroundItemDespawnMs > 0 {
 		return c.Drop.GroundItemDespawnMs
 	}
-	return 3600000 // Delphi dwClearDropOnFloorItemTime（M2Share.pas:1797）
+	return 180000 // 默认 3 分钟清理地面掉落物
 }
 
 func (c *ServerConfig) GetFallbackGoldRate() int {

@@ -593,6 +593,18 @@ func (tr *TextRenderer) MeasureText(text string) int {
 	return width
 }
 
+// RenderWidth 返回按当前缩放倍率实际绘制时的逻辑宽度，用于与血条等图形居中对齐。
+func (tr *TextRenderer) RenderWidth(text string) float32 {
+	if tr.scale == 1 || tr.scale <= 0 {
+		return float32(tr.MeasureText(text))
+	}
+	physWidth := 0
+	for _, ch := range text {
+		physWidth += tr.getGlyph(ch).padv
+	}
+	return float32(physWidth) / float32(tr.scale)
+}
+
 // MeasureChar 返回单个 rune 的像素宽度。
 func (tr *TextRenderer) MeasureChar(ch rune) int {
 	return tr.getGlyph(ch).advance

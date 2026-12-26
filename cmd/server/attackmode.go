@@ -218,6 +218,9 @@ func (p *PlayObject) HandleDropItem(msg SendMessage, server *netserver.TCPServer
 		objs := p.envir.GetRangeObjects(p.CurrX, p.CurrY, viewRange)
 		for _, obj := range objs {
 			if other, ok := obj.(*PlayObject); ok && !other.Ghost {
+				if other.knownItems != nil {
+					other.knownItems[gi.ID] = true
+				}
 				server.Send(other.Session.ID, showResp, encodeGroundItemName(gi))
 			}
 		}

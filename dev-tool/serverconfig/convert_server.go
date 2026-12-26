@@ -567,7 +567,7 @@ func ConvertServer(inputDir, outputDir string) error {
 			FallbackItemRate:    10,
 			FallbackExp:         10,
 			ControlDropItem:     false,
-			GroundItemDespawnMs: 3600000,
+			GroundItemDespawnMs: 180000,
 		},
 		Mining: MiningSection{
 			StoneRate: 4,

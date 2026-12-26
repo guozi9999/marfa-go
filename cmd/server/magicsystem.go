@@ -730,9 +730,7 @@ func (p *PlayObject) castMageSpell(server *netserver.TCPServer, magID, power, tx
 			!mon.IsSafeZoneGuard && !mon.IsStructure && !isTrainer(mon) && mon.AIBehavior != AISoccerBall &&
 			mon.LifeAttrib != LA_UNDEAD && mon.WAbil.Level <= p.WAbil.Level &&
 			int(mon.WAbil.HP)*3 < mon.MaxHP && rand.Intn(100) < 30+int(p.WAbil.Level) && p.addSlave(mon.ID) {
-			mon.TargetID = 0
-			mon.LastHiterID = 0
-			mon.PlayerMasterID = p.ID
+			p.attachPet(mon, 0)
 			p.sysMsg(server, "已收服"+mon.displayName()+"。")
 		} else {
 			p.sysMsg(server, "诱惑之光未能收服目标。")

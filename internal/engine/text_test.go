@@ -114,3 +114,25 @@ func TestFontLoading(t *testing.T) {
 		})
 	}
 }
+
+func TestTextRendererRenderWidth(t *testing.T) {
+	tr := &TextRenderer{
+		scale: 1.25,
+		cache: map[rune]*glyphEntry{
+			'1': {advance: 6, padv: 8},
+			'0': {advance: 6, padv: 8},
+			'/': {advance: 6, padv: 8},
+		},
+	}
+	if got := tr.MeasureText("100/100"); got != 42 {
+		t.Fatalf("MeasureText = %d, want 42", got)
+	}
+	// 物理总步进 7*8=56，按 1.25 缩放后实际逻辑绘制宽度应为 44.8。
+	if got := tr.RenderWidth("100/100"); got != 44.8 {
+		t.Fatalf("RenderWidth(scale=1.25) = %v, want 44.8", got)
+	}
+	tr.scale = 1
+	if got := tr.RenderWidth("100/100"); got != 42 {
+		t.Fatalf("RenderWidth(scale=1) = %v, want 42", got)
+	}
+}

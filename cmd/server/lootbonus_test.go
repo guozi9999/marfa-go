@@ -176,6 +176,14 @@ func TestLootBonusEquippedAbility(t *testing.T) {
 	if p.WAbil.DC != dc+makeLong(20, 20) || p.WAbil.MC != mc+makeLong(1, 1) || p.WAbil.SC != sc+makeLong(10, 10) {
 		t.Fatalf("穿戴后的攻击、魔法或道术区间不符，实际 %x/%x/%x", p.WAbil.DC, p.WAbil.MC, p.WAbil.SC)
 	}
+	// 验证扩展编码 (+21..+100) 同样计入人物攻/魔/道上下限。
+	p.UseItems[protocol.UWeapon].LootBonus = protocol.EncodeLootBonusStat(0, 88)
+	p.UseItems[protocol.UBoots].LootBonus = protocol.EncodeLootBonusStat(1, 65)
+	p.UseItems[protocol.UCharm].LootBonus = protocol.EncodeLootBonusStat(2, 42)
+	p.RecalcAbilitys()
+	if p.WAbil.DC != dc+makeLong(88, 88) || p.WAbil.MC != mc+makeLong(65, 65) || p.WAbil.SC != sc+makeLong(42, 42) {
+		t.Fatalf("扩展小极品穿戴后的攻/魔/道区间不符，实际 %x/%x/%x", p.WAbil.DC, p.WAbil.MC, p.WAbil.SC)
+	}
 	p.UseItems[protocol.UWeapon].Dura = 0
 	p.UseItems[protocol.UBoots] = nil
 	p.UseItems[protocol.UCharm] = nil
