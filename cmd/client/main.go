@@ -1818,6 +1818,13 @@ func (h *NetHandler) handleMessage(msg protocol.DefaultMessage, body, rawBody st
 					ps.State.HP, ps.State.MaxHP = actor.HP, actor.MaxHP
 				}
 			}
+			if my := ps.State.MySelf; my != nil && hiterID == my.RecogID && actor != my &&
+				!actor.Death && !actor.Burrowed && actor.Type != ActorNPC {
+				ps.lastHitTarget = actor
+				if magic && ps.assistOptions.MagicLock && ps.spellTarget == nil {
+					ps.spellTarget = actor
+				}
+			}
 			if (damage == 0 || actor.HP > 0) && !magic && attacker == ps.State.MySelf && attacker.windingUpMelee() {
 				ps.meleeImpacts = append(ps.meleeImpacts, meleeImpact{actor, attacker, damage, wl.LTag2})
 			} else {

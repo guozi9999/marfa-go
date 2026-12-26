@@ -300,6 +300,7 @@ type PlayScene struct {
 	// Delphi 输入还原（ClMain.pas / MShare.pas）
 	targetCret       *Actor // 锁定攻击目标（g_TargetCret）
 	spellTarget      *Actor // 魔法锁定记住的上一次手动施法目标。
+	lastHitTarget    *Actor // 最近一次技能/攻击命中的目标（无显式锁定时作为展示目标）。
 	mouseDownTick    int64  // 鼠标按下时间（拖拽检测）
 	leftHeld         bool
 	rightHeld        bool
@@ -782,6 +783,8 @@ func (s *PlayScene) clearMapObjects() {
 	s.pendingFaces = nil
 	s.focusActor = nil
 	s.spellTarget = nil
+	s.lastHitTarget = nil
+	s.assistHunt.target = nil
 }
 
 func (s *PlayScene) Update(dt float64) {
@@ -874,9 +877,14 @@ func (s *PlayScene) Update(dt float64) {
 		s.targetCret = nil
 		attack = nil
 	}
-	if s.spellTarget != nil && (my == nil || my.Death || s.spellTarget.Death || s.spellTarget.Burrowed ||
-		s.State.Actors.Get(s.spellTarget.RecogID) != s.spellTarget) {
+	if s.spellTarget != nil && (my == nil || my.Death || !s.isValidLockedTarget(s.spellTarget)) {
 		s.spellTarget = nil
+	}
+	if s.assistHunt.target != nil && (my == nil || my.Death || !s.isValidLockedTarget(s.assistHunt.target)) {
+		s.assistHunt.target = nil
+	}
+	if s.lastHitTarget != nil && (my == nil || my.Death || !s.isValidLockedTarget(s.lastHitTarget)) {
+		s.lastHitTarget = nil
 	}
 	if s.lockedMeleeTarget != 0 && (attack == nil || attack.RecogID != s.lockedMeleeTarget ||
 		!s.shouldAttack(attack) || !s.inMeleeRange(attack) || !s.ServerAcceptNextAction() ||
@@ -2168,6 +2176,7 @@ func (s *PlayScene) OnKey(key int, action int) {
 			return
 		}
 		s.spellTarget = nil
+		s.lastHitTarget = nil
 		if s.assistHunt.active {
 			s.stopAssistHunt()
 			return
@@ -2441,6 +2450,9 @@ func (s *PlayScene) OnKey(key int, action int) {
 								!a.Burrowed && s.State.Actors.Get(a.RecogID) == a {
 								targetID = a.RecogID
 							}
+						}
+						if target != nil && s.isValidLockedTarget(target) {
+							s.lastHitTarget = target
 						}
 						s.sendSpell(magID, tx, ty, targetID)
 						s.lastSpellTick = now
@@ -2802,6 +2814,7 @@ func (s *PlayScene) OnMouse(x, y float64, button int, action int, mods int) {
 
 				if !target.Death && !my.OnHorse {
 					s.targetCret = target
+					s.lastHitTarget = nil
 					if s.shouldAttack(target) {
 						s.attackTarget(target)
 					}

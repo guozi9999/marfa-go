@@ -9,10 +9,11 @@ import (
 	"github.com/guozi9999/marfago/internal/protocol"
 )
 
-// assistHunt 记录一次挂机的起点、地图和巡逻进度。
+// assistHunt 记录一次挂机的起点、地图、当前锁定目标和巡逻进度。
 type assistHunt struct {
 	active     bool
 	melee      bool
+	target     *Actor
 	center     image.Point
 	mapName    string
 	nextStep   int64
@@ -228,6 +229,7 @@ func (s *PlayScene) updateAssistHunt(now int64) {
 	}
 	s.targetCret = nil
 	hunt.melee = false
+	hunt.target = target
 	if hasDrop {
 		step, found = dropStep, true
 	} else if target != nil && step == start {
