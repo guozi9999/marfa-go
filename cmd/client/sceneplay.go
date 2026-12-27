@@ -1649,13 +1649,15 @@ func computeActorLabelLayout(a *Actor, worldX, worldY float32, hasVis bool, visH
 
 	if a.Type == ActorMonster {
 		centerX := tileCenterX
+		// 原版/白黑客户端血条固定挂在格子锚点上方（PlayScn.pas：SayY = 格点 -47，
+		// 血条画在 SayY-10，即黑框上沿在格点上方 57px），不随精灵包围盒变化；
+		// 否则 Boss 的翅膀/高举武器会把血条和数值拉得离本体很远。
 		headTop := defaultSayY
 		nameY := worldY - 24 - textLineH/2
 		if hasVis && visW > 0 && visH > 0 {
 			_, top, _, h := a.spriteBounds(visHotX, visHotY, visW, visH)
-			// 水平中心固定取格心（原版 SayX）：可见包围盒包含偏向一侧的地面影子，
-			// 按包围盒居中会让血条和名称整体偏向影子一侧。
-			headTop = worldY + float32(top)
+			// 名称仍取身体中线；水平中心固定取格心（原版 SayX），
+			// 可见包围盒包含偏向一侧的地面影子，按包围盒居中会整体偏向影子一侧。
 			nameY = worldY + float32(top+h/2) - textLineH/2
 		}
 		layout := actorLabelLayout{centerX: round32(centerX), nameY: round32(nameY)}
@@ -1687,7 +1689,8 @@ func computeActorLabelLayout(a *Actor, worldX, worldY float32, hasVis bool, visH
 	}
 }
 
-// placeMonsterBar 保持黑框底边与主体相距 4 像素，血量和气泡一同移动。
+// placeMonsterBar 以原版 SayY（格点 -47）为锚点摆放血条：黑框上沿在 SayY-10
+// （格点上方 57px），血量数字在黑框上方，气泡跟随血量。
 func (l *actorLabelLayout) placeMonsterBar(headTop, lineHeight float32, hasHP bool) {
 	if lineHeight <= 0 {
 		lineHeight = 12
@@ -1701,9 +1704,8 @@ func (l *actorLabelLayout) placeMonsterBar(headTop, lineHeight float32, hasHP bo
 	}
 }
 
-// actorLabelLayout 统一按当前朝向的站姿帧定位怪物血条、血量和名称，
-// 不跟随行走/攻击动画帧：避免移动和攻击时头顶标签上下跳动，
-// 也避免大怪/ Boss 被高举的武器或翅膀把血条拉得离本体过远。
+// actorLabelLayout 统一按原版固定 SayY 定位怪物血条与血量（不跟随动画帧、
+// 也不随精灵包围盒浮动），名称取当前朝向站姿帧的身体中线。
 func (s *PlayScene) actorLabelLayout(a *Actor, worldX, worldY, textLineH, hpLineH float32, hasHP bool) actorLabelLayout {
 	x, y, w, h, ok := s.actorStandVisualBounds(a)
 	return computeActorLabelLayout(a, worldX, worldY, ok, x, y, w, h, textLineH, hpLineH, hasHP)

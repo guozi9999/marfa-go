@@ -84,34 +84,38 @@ func TestScanOpaqueBoundsAndMonsterLabelAlignment(t *testing.T) {
 	if normal.centerX != tileCenterX {
 		t.Fatalf("居中怪物水平中心 = %v，期望 %v", normal.centerX, tileCenterX)
 	}
-	// 头顶在 worldY - 56 = 104；黑框底边 (hpBarY+5) 应在头顶上方 4px 即 100 → hpBarY = 95。
-	if normal.hpBarY != 95 {
-		t.Fatalf("普通怪物血条 Y = %v，期望 95（黑框底边在头顶上方 4px）", normal.hpBarY)
+	// 原版/白黑血条固定挂在格点上方：SayY = 160 - 47 = 113，hpBarY = SayY - 9 = 104
+	//（黑框上沿 103 = 格点上方 57px，与 PlayScn.pas 的 SayY-10 一致）。
+	if normal.hpBarY != 104 {
+		t.Fatalf("普通怪物血条 Y = %v，期望 104（原版固定 SayY 位置）", normal.hpBarY)
 	}
-	// 血量文字在黑框上沿 (94) 上方 2px：94 - 12 - 2 = 80。
-	if normal.hpTextY != 80 {
-		t.Fatalf("普通怪物血量文字 Y = %v，期望 80", normal.hpTextY)
+	// 血量文字在黑框上方：104 - 12 - 3 = 89。
+	if normal.hpTextY != 89 {
+		t.Fatalf("普通怪物血量文字 Y = %v，期望 89", normal.hpTextY)
 	}
 	// 名称居中在身体中线 worldY + (-56 + 36) - 6 = 134。
 	if normal.nameY != 134 {
 		t.Fatalf("普通怪物名称 Y = %v，期望 134", normal.nameY)
 	}
 
-	// 2. 小体型怪物（如鸡：原高 28，hotY=-12 → 放大后 top=-17.6, h=33.6）：血条应紧贴头顶而非悬空。
+	// 2. 小体型怪物（如鸡：原高 28，hotY=-12 → 放大后 top=-17.6, h=33.6）：血条与体型无关，
+	// 仍取原版固定位置；名称位于血条下方不重叠。
 	small := computeActorLabelLayout(monster, worldX, worldY, true, 10, -12, 28, 28, 12, 14, true)
-	smallHeadTop := worldY + float32(16+(-12-16)*1.2) // 142.4
-	if gap := smallHeadTop - (small.hpBarY + 5); gap < 3 || gap > 5 {
-		t.Fatalf("小怪血条底边与头顶间距 = %.1f，期望约 4px（hpBarY=%v, headTop=%.1f）", gap, small.hpBarY, smallHeadTop)
+	if small.hpBarY != 104 {
+		t.Fatalf("小怪血条 Y = %v，期望 104（固定 SayY）", small.hpBarY)
 	}
 	if small.nameY < small.hpBarY+7 {
 		t.Fatalf("小怪名称不应与血条重叠: nameY=%v, barBottom=%v", small.nameY, small.hpBarY+5)
 	}
 
-	// 3. 大型 Boss（剔除透明留白后可见高 100，hotY=-84 → 放大后 top=-104）：血条应在头顶上方而非没入身体。
+	// 3. 大型 Boss（剔除透明留白后可见高 100，hotY=-84 → 放大后 top=-104）：血条不再被翅膀/包围盒
+	// 拉高，同样固定在格点上方 57px；名称被压到血条下方避免重叠。
 	boss := computeActorLabelLayout(monster, worldX, worldY, true, -6, -84, 60, 100, 12, 14, true)
-	bossHeadTop := worldY + float32(16+(-84-16)*1.2) // 56
-	if boss.hpBarY+5 >= bossHeadTop {
-		t.Fatalf("Boss 血条不应压住身体: barBottom=%v, headTop=%v", boss.hpBarY+5, bossHeadTop)
+	if boss.hpBarY != 104 {
+		t.Fatalf("Boss 血条 Y = %v，期望 104（固定 SayY，不随体型浮动）", boss.hpBarY)
+	}
+	if boss.nameY < boss.hpBarY+7 {
+		t.Fatalf("Boss 名称与血条重叠: nameY=%v, barBottom=%v", boss.nameY, boss.hpBarY+5)
 	}
 
 	// 4. 极矮怪物：名称兜底位于血条下方至少 2px，不重叠。

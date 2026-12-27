@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
-	"math"
 	"testing"
 
 	"github.com/guozi9999/marfago/internal/engine"
@@ -131,8 +130,9 @@ func TestActorLabelReceivesInitialStats(t *testing.T) {
 	}
 }
 
-// 怪物移动/攻击换帧时，头顶血条、血量和名称必须固定不动，不跟随当前帧；
-// 血条黑框底边保持在站姿可见头顶上方约 4 像素（Boss 也不会被高举武器/翅膀拉远）。
+// 怪物移动/攻击换帧时，血条、血量和名称必须固定不动，不跟随当前帧；
+// 血条按原版/白黑固定挂在格点上方（SayY=格点-47，黑框上沿=格点-57），
+// 不随精灵包围盒浮动，Boss 的血条不会被翅膀/高举武器拉远。
 func TestMonsterLabelsStayFixedAcrossFrames(t *testing.T) {
 	frame := func(top int, hotY int16) *wil.Image {
 		rgba := image.NewRGBA(image.Rect(0, 0, 160, 192))
@@ -154,16 +154,9 @@ func TestMonsterLabelsStayFixedAcrossFrames(t *testing.T) {
 	const worldX, worldY = 240, 320
 	a.CurrentFrame = 0
 	stand := s.actorLabelLayout(a, worldX, worldY, 12, 14, true)
-	x, y, w, h, ok := s.actorStandVisualBounds(a)
-	if !ok {
-		t.Fatal("站姿可见包围盒缺失")
-	}
-	_, top, _, _ := a.spriteBounds(x, y, w, h)
-	if want := float32(math.Round(float64(worldY+float32(top)))) - 9; stand.hpBarY != want {
-		t.Fatalf("血条 Y = %v，期望 %v（贴近站姿头顶）", stand.hpBarY, want)
-	}
-	if gap := worldY + float32(top) - (stand.hpBarY + 5); gap < 3.5 || gap > 4.5 {
-		t.Fatalf("血条间距 %.1f，期望约 4 像素", gap)
+	// 原版 SayY = 320 - 47 = 273，黑框上沿 = SayY - 10 = 263 → hpBarY = 264。
+	if stand.hpBarY != 264 {
+		t.Fatalf("血条 Y = %v，期望 264（原版固定 SayY-10 位置）", stand.hpBarY)
 	}
 	if stand.hpTextY != stand.hpBarY-15 || stand.chatAnchorY != stand.hpTextY {
 		t.Fatalf("血量/气泡位置异常: %+v", stand)
@@ -177,8 +170,8 @@ func TestMonsterLabelsStayFixedAcrossFrames(t *testing.T) {
 	}
 }
 
-// 怪物标签必须按当前朝向的站姿帧计算包围盒：羊正面帧 40x66、侧面帧 56x47，
-// 只用 dir=0 的帧会把侧身怪物的血条抬高约 27px、名称压到头顶。
+// 怪物血条固定取原版 SayY（与朝向、体型无关），名称仍按当前朝向站姿帧取身体中线；
+// 水平中心固定格心，避免侧身/偏心帧让标签偏移。
 func TestMonsterLabelFollowsDirectionStandFrame(t *testing.T) {
 	opaque := func(w, h int, hotX, hotY int16) *wil.Image {
 		rgba := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -201,10 +194,11 @@ func TestMonsterLabelFollowsDirectionStandFrame(t *testing.T) {
 	}
 	const worldX, worldY = 106, 153
 	layout := s.actorLabelLayout(a, worldX, worldY, 12, 14, true)
-	// 侧面帧放大后 top = 153 + 16 + (-13-16)*1.2 = 134.2，血条黑框底边应贴头顶 4px。
-	if layout.hpBarY != 125 {
-		t.Fatalf("侧面站姿血条 Y = %v，期望 125（紧贴侧面头顶）", layout.hpBarY)
+	// 血条固定：SayY = 153 - 47 = 106，hpBarY = SayY - 9 = 97。
+	if layout.hpBarY != 97 {
+		t.Fatalf("侧面站姿血条 Y = %v，期望 97（原版固定位置）", layout.hpBarY)
 	}
+	// 侧面帧身体中线：top = 153 + 16 + (-13-16)*1.2 = 134.2，h = 56.4 → 名称 Y = 156。
 	if layout.nameY != 156 {
 		t.Fatalf("侧面站姿名称 Y = %v，期望 156（身体中线）", layout.nameY)
 	}
@@ -213,14 +207,14 @@ func TestMonsterLabelFollowsDirectionStandFrame(t *testing.T) {
 	}
 	a.Dir = 0
 	a.CurrentFrame = 0
-	if front := s.actorLabelLayout(a, worldX, worldY, 12, 14, true); front.hpBarY != 98 {
-		t.Fatalf("正面站姿血条 Y = %v，期望 98", front.hpBarY)
+	if front := s.actorLabelLayout(a, worldX, worldY, 12, 14, true); front.hpBarY != 97 {
+		t.Fatalf("正面站姿血条 Y = %v，期望 97（与朝向无关）", front.hpBarY)
 	}
 }
 
 func TestMonsterBarFallbacks(t *testing.T) {
 	blank := &wil.Image{Width: 120, Height: 140, RGBA: image.NewRGBA(image.Rect(0, 0, 120, 140))}
-	// 小怪攻击时的武器帧很高，血条仍取普通站姿高度。
+	// 小怪攻击时的武器帧很高，血条仍取原版固定位置。
 	small := &wil.Image{Width: 40, Height: 60, HotX: 4, HotY: -44, RGBA: image.NewRGBA(image.Rect(0, 0, 40, 60))}
 	draw.Draw(small.RGBA, small.RGBA.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(blank.RGBA, blank.RGBA.Bounds(), image.White, image.Point{}, draw.Src)
@@ -230,7 +224,7 @@ func TestMonsterBarFallbacks(t *testing.T) {
 	s := &PlayScene{resources: res}
 	a := &Actor{Type: ActorMonster, Race: 19, CurrentFrame: 1}
 	got := s.actorLabelLayout(a, 240, 160, 12, 14, true)
-	if got.hpBarY != 95 {
-		t.Fatalf("小怪布局改变: %+v", got)
+	if got.hpBarY != 104 {
+		t.Fatalf("小怪布局改变: %+v，期望 hpBarY=104（160-47-9）", got)
 	}
 }
