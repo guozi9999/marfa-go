@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"math/rand"
 	"slices"
@@ -1722,8 +1723,11 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 				}
 			}
 			if wear > 0 {
+				wear = cfg.ScaleEquipDuraWear(wear)
 				oldUnit := int(wp.Dura) / 1000
+				oldDura := wp.Dura
 				if int(wp.Dura) <= wear {
+					p.warnDuraBelow30(server, wp, oldDura, 0)
 					p.UseItems[protocol.UWeapon] = nil
 					p.RecalcAbilitys()
 					p.updateAppearance()
@@ -1731,6 +1735,7 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 					log.Logf(log.LevelInfo, "Items", "%s weapon broke (Dura was %d)", p.Name, wp.Dura)
 				} else {
 					wp.Dura -= uint16(wear)
+					p.warnDuraBelow30(server, wp, oldDura, wp.Dura)
 					// 显示粒度（Dura/1000）变化才下发（Delphi 18999-19007）。
 					if int(wp.Dura)/1000 != oldUnit {
 						p.sendDuraChange(server, wp)
@@ -1761,6 +1766,7 @@ func (p *PlayObject) applyDamage(server *netserver.TCPServer, target *BaseObject
 		if tp.StatusTimeArr[POISON_DAMAGEARMOR] > 0 {
 			nDam = nDam * 12 / 10
 		}
+		nDam = cfg.ScaleEquipDuraWear(nDam)
 		equipChanged := false
 		// 衣服每击必掉（ObjBase.pas:22478-22516）。
 		if tp.damageSlotDura(server, protocol.UDress, nDam) {
@@ -2250,19 +2256,46 @@ func (p *PlayObject) damageRevivalRings(server *netserver.TCPServer) {
 // （Delphi StruckDamage 内循环，ObjBase.pas:22478-22560）。
 func (p *PlayObject) damageSlotDura(server *netserver.TCPServer, slot, amount int) bool {
 	it := p.UseItems[slot]
-	if it == nil || it.Dura == 0 {
+	if it == nil || it.Dura == 0 || amount <= 0 {
 		return false
 	}
 	oldUnit := int(it.Dura) / 1000
+	oldDura := it.Dura
 	if int(it.Dura) <= amount {
+		p.warnDuraBelow30(server, it, oldDura, 0)
 		p.UseItems[slot] = nil
 		return true
 	}
 	it.Dura -= uint16(amount)
+	p.warnDuraBelow30(server, it, oldDura, it.Dura)
 	if int(it.Dura)/1000 != oldUnit {
 		p.sendDuraChange(server, it)
 	}
 	return false
+}
+
+// duraBelow30Crossed 判断持久是否从 30% 以上跌破 30%（整数比较避免浮点误差）。
+func duraBelow30Crossed(oldDura, newDura, duraMax uint16) bool {
+	if duraMax == 0 || oldDura <= newDura {
+		return false
+	}
+	return int(oldDura)*10 >= int(duraMax)*3 && int(newDura)*10 < int(duraMax)*3
+}
+
+// warnDuraBelow30 装备持久跌破上限 30% 时提示玩家修理。
+// 通过磨损前后的比例跨越判断，仅在跌破瞬间提示一次；修复后再次跌破会重新提示。
+func (p *PlayObject) warnDuraBelow30(server *netserver.TCPServer, it *protocol.UserItem, oldDura, newDura uint16) {
+	if it == nil || !duraBelow30Crossed(oldDura, newDura, it.DuraMax) {
+		return
+	}
+	name := "装备"
+	if p.ItemDB != nil {
+		if def := p.ItemDB.GetByIdx(int(it.WIndex)); def != nil && def.Name != "" {
+			name = def.Name
+		}
+	}
+	p.sysMsg(server, fmt.Sprintf("【提示】%s 持久力已低于30%%（%d/%d），请及时修理或使用修复神水。",
+		name, (int(newDura)+500)/1000, (int(it.DuraMax)+500)/1000))
 }
 
 // processIncHealth 处理渐进回复池（Delphi: Run 循环, ObjBase.pas:3782-3855）。

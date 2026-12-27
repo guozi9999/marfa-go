@@ -831,6 +831,9 @@ func formatMonsterAnnounce(tmpl string, mon *MonsterObject, killer string) strin
 	return r.Replace(tmpl)
 }
 
+// guardDamageMultiplier 是大刀守卫/锦衣卫（Race 11）攻击力相对怪物表的倍率。
+const guardDamageMultiplier = 4
+
 // initMonsterFromDef — Delphi MonInitialize (UsrEngn.pas:2578)：
 // 从数据库定义加载完整属性，设置 AI 计时器与特殊 Race 初始状态。
 func (e *UserEngine) initMonsterFromDef(mon *MonsterObject, def *MonsterDef, now int64) {
@@ -928,6 +931,10 @@ func (e *UserEngine) initMonsterFromDef(mon *MonsterObject, def *MonsterDef, now
 		mon.StickMode = true
 	case 11: // TSuperGuard — 大刀守卫/锦衣卫，固定站位
 		mon.StickMode = true
+		// 大刀守卫攻击偏低，DC 上下限统一提升 4 倍。
+		lo := int(mon.WAbil.DC & 0xFFFF)
+		hi := int(mon.WAbil.DC >> 16)
+		mon.WAbil.DC = uint32(lo*guardDamageMultiplier) | uint32(hi*guardDamageMultiplier)<<16
 	case 110, 111, 112: // TCastleDoor/TWallStructure/TCastleGuard — 固定
 		mon.StickMode = true
 		if def.Race == 110 || def.Race == 111 {

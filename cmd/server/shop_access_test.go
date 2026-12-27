@@ -85,15 +85,17 @@ func TestPharmacyAndGeneralStorePurchases(t *testing.T) {
 		ItemDef{Idx: 2, Name: "比奇传送石", StdMode: 2, Price: 20000, DuraMax: 20000},
 		ItemDef{Idx: 3, Name: "盟重回城石", StdMode: 2, Price: 20000, DuraMax: 20000},
 		ItemDef{Idx: 4, Name: "随机传送石", StdMode: 2, Price: 20000, DuraMax: 50000},
+		ItemDef{Idx: 5, Name: "盟重传送石", StdMode: 2, Price: 20000, DuraMax: 20000},
+		ItemDef{Idx: 6, Name: "修复神水", StdMode: 2, Shape: 9, Price: 120, DuraMax: 10000},
 	)
 	for _, shop := range []struct {
 		id, mapName string
 		goods       []ScriptGoods
 		wantStock   []int
 	}{
-		{id: "4Mdu", mapName: "3", wantStock: []int{50, 0, 0, 0}},
-		{id: "7Bst", mapName: "0", goods: []ScriptGoods{{ItemName: "比奇传送石", Count: 8, RefillTime: 2}}, wantStock: []int{0, 8, 40, 40}},
-		{id: "4Edu", mapName: "D71653", wantStock: []int{0, 0, 0, 0}},
+		{id: "4Mdu", mapName: "3", wantStock: []int{50, 0, 0, 0, 0, 0}},
+		{id: "7Bst", mapName: "0", goods: []ScriptGoods{{ItemName: "比奇传送石", Count: 8, RefillTime: 2}}, wantStock: []int{0, 8, 40, 40, 40, 40}},
+		{id: "4Edu", mapName: "D71653", wantStock: []int{0, 0, 0, 0, 0, 0}},
 	} {
 		t.Run(shop.id+"-"+shop.mapName, func(t *testing.T) {
 			p, server := newTestPlayer()

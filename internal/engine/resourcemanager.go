@@ -61,6 +61,7 @@ type ResourceManager struct {
 	Prguse    *wil.File
 	Prguse2   *wil.File
 	Prguse3   *wil.File
+	UI1       *wil.File // 15周年客户端 ui1.wzl：含 1024 版经典界面素材（2850 登录、2851 选角、4120 底栏等）
 	ChrSel    *wil.File
 	Mmap      *wil.File
 	Effect    *wil.File
@@ -183,6 +184,7 @@ func (rm *ResourceManager) loadAll() error {
 	}
 	rm.Prguse2, _ = load("Prguse2.wil")
 	rm.Prguse3, _ = load("Prguse3.wil")
+	rm.UI1, _ = load("ui1.wil")
 
 	// 角色选择
 	rm.ChrSel, err = load("ChrSel.wil")
@@ -201,6 +203,20 @@ func (rm *ResourceManager) loadAll() error {
 	rm.MagIcon, _ = load("MagIcon.wil")
 
 	return nil
+}
+
+// HasUI1024 判断资源中是否包含 15 周年客户端的 1024×768 经典界面素材。
+func (rm *ResourceManager) HasUI1024() bool {
+	if rm == nil || rm.UI1 == nil {
+		return false
+	}
+	login, ok1 := rm.UI1.Info(2850)
+	sel, ok2 := rm.UI1.Info(2851)
+	bar, ok3 := rm.UI1.Info(4120)
+	return ok1 && ok2 && ok3 &&
+		login.Width == 1024 && login.Height == 768 &&
+		sel.Width == 1024 && sel.Height == 768 &&
+		bar.Width == 1024 && bar.Height == 250
 }
 
 // GetTexture 返回给定 WIL 文件和图像索引对应的缓存纹理。

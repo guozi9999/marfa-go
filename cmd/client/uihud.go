@@ -15,29 +15,30 @@ import (
 // (DlgConf MShare:474-494, 处理函数 :5409-5603, 提示 :6739-6770)
 // 以及腰带 (:1245-1273, :3836-3920).
 const (
-	chatBoardX   = ClassicLeft + 208  // FState:3693
 	chatBoardTop = ScreenHeight - 130 // FState:3694
 	chatLineH    = 12                 // FState:3703
 )
 
-var beltLefts = [6]int{285, 328, 371, 414, 457, 500} // FState:1245-1273 (+43 steps)
-
 func (s *PlayScene) buildHUD() {
 	ui := s.ui
 	prg := s.resources.Prguse
+	barWil := bottomBarWil
+	if barWil == nil {
+		barWil = prg
+	}
 
 	bottom := NewUIControl("DBottom", KindWindow)
-	bottom.Left = ClassicLeft
-	bottom.Width, bottom.Height = ClassicWidth, BottomBarImageH
-	if prg != nil {
-		bottom.SetImgIndex(prg, ImgBottomBar)
-		if img := prg.GetImage(ImgBottomBar); img != nil {
-			log.Logf(log.LevelInfo, "UI", "DBottom: Prguse[%d] %dx%d RGBA=%v", ImgBottomBar, img.Width, img.Height, img.RGBA != nil)
+	bottom.Left = uiLeft()
+	bottom.Width, bottom.Height = uiWidth(), bottomBarH
+	if barWil != nil {
+		bottom.SetImgIndex(barWil, bottomBarImg)
+		if img := barWil.GetImage(bottomBarImg); img != nil {
+			log.Logf(log.LevelInfo, "UI", "DBottom: %s[%d] %dx%d RGBA=%v", barWil.Title, bottomBarImg, img.Width, img.Height, img.RGBA != nil)
 		} else {
-			log.Logf(log.LevelWarn, "UI", "DBottom: Prguse[%d] returned nil", ImgBottomBar)
+			log.Logf(log.LevelWarn, "UI", "DBottom: %s[%d] returned nil", barWil.Title, bottomBarImg)
 		}
 	} else {
-		log.Logf(log.LevelWarn, "UI", "DBottom: Prguse is nil")
+		log.Logf(log.LevelWarn, "UI", "DBottom: bar image source is nil")
 	}
 	bottom.Top = ScreenHeight - bottom.Height
 	log.Logf(log.LevelInfo, "UI", "DBottom: W=%d H=%d Top=%d", bottom.Width, bottom.Height, bottom.Top)
@@ -49,21 +50,21 @@ func (s *PlayScene) buildHUD() {
 	// 4 个状态按钮 (DlgConf 坐标, 相对 DBottom). Delphi 只在按下时
 	// 绘制它们 — 常态由底板美术呈现 (DMyStateDirectPaint :3733-3747).
 	stateDefs := []struct {
-		name            string
-		img, x, y, page int
-		bag             bool
-		hint            string
+		name      string
+		img, page int
+		bag       bool
+		hint      string
 	}{
-		{"DMyState", ImgBtnState, 643, 61, 0, false, "装备(F10,C)"},
-		{"DMyBag", ImgBtnBag, 682, 41, -1, true, "物品(F9,B)"},
-		{"DMyMagic", ImgBtnMagic, 722, 21, 3, false, "魔法(F11,E)"},
-		{"DOption", ImgBtnOption, 764, 11, -2, false, "声音"},
+		{"DMyState", ImgBtnState, 0, false, "装备(F10,C)"},
+		{"DMyBag", ImgBtnBag, -1, true, "物品(F9,B)"},
+		{"DMyMagic", ImgBtnMagic, 3, false, "魔法(F11,E)"},
+		{"DOption", ImgBtnOption, -2, false, "声音"},
 	}
-	for _, d := range stateDefs {
+	for i, d := range stateDefs {
 		btn := NewUIControl(d.name, KindButton)
 		// 常态圆钮烘焙在底栏，按下贴图只覆盖中心图标。
 		const radius = 21
-		centerX, centerY := d.x+12, d.y+11
+		centerX, centerY := stateDrawX[i]+12, stateDrawY[i]+11
 		btn.Left, btn.Top = centerX-radius, centerY-radius
 		btn.Width, btn.Height = 2*radius+1, 2*radius+1
 		btn.ClickSound = sGlassButtonClick
@@ -119,8 +120,8 @@ func (s *PlayScene) buildHUD() {
 		// 登出/退出走与 Alt+X/Q 相同的确认流程
 		// (DBotLogoutClick/DBotExitClick → AppLogOut/AppExit,
 		// FState:5568-5598 → ClMain:1167-1195)。
-		{"DBotLogout", ImgBotLogout, 530, "选择人物\\Alt-X", func() { s.tryLogout() }},
-		{"DBotExit", ImgBotExit, 560, "退出游戏\\Alt-Q", func() { s.tryExit() }},
+		{"DBotLogout", ImgBotLogout, botLogoutX, "选择人物\\Alt-X", func() { s.tryLogout() }},
+		{"DBotExit", ImgBotExit, botExitX, "退出游戏\\Alt-Q", func() { s.tryExit() }},
 	}
 	for _, d := range botDefs {
 		btn := NewUIControl(d.name, KindButton)
@@ -196,7 +197,7 @@ func (s *PlayScene) buildHUD() {
 
 	// 经验条悬停提示保留完整的当前值和升级所需值。
 	expHint := NewUIControl("DExpHint", KindControl)
-	expHint.Left, expHint.Top = 667, 178
+	expHint.Left, expHint.Top = expHintX, 178
 	expHint.Width, expHint.Height = 74, 14
 	expHint.OnMouseMove = func(c *UIControl, x, y int) {
 		s.buttonHint(fmt.Sprintf("经验值(%d/%d)", s.State.Exp, s.State.MaxExp))
@@ -208,8 +209,8 @@ func (s *PlayScene) buildHUD() {
 	for i := range 6 {
 		slot := i
 		btn := NewUIControl("DBelt", KindButton)
-		btn.Left, btn.Top = beltLefts[slot], 59
-		btn.Width, btn.Height = 32, 29
+		btn.Left, btn.Top = beltLefts[slot], beltTop
+		btn.Width, btn.Height = beltSlotW, beltSlotH
 		btn.OnDirectPaint = func(c *UIControl, proj [16]float32) {
 			s.paintBeltSlot(slot, c.AbsX(), c.AbsY(), proj)
 		}
@@ -237,10 +238,16 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 	st := s.State
 	showMP := st.showsHUDMP()
 	prg := s.resources.Prguse
-	bx, by := float32(ClassicLeft), float32(barY)
-	// 底栏素材以外的两侧补底色，避免把不可操作的区域显示成地图。
-	for _, x := range []float32{0, ClassicLeft + ClassicWidth} {
-		s.gl.DrawQuadColor(x, MapSurfaceH, ClassicLeft, HUDHeight, 0.08, 0.08, 0.12, 1, proj)
+	barWil := bottomBarWil
+	if barWil == nil {
+		barWil = prg
+	}
+	bx, by := float32(uiLeft()), float32(barY)
+	// 底栏素材以外的两侧补底色，避免把不可操作的区域显示成地图（1024 底栏铺满时无需补底）。
+	if uiLeft() > 0 {
+		for _, x := range []float32{0, float32(uiLeft() + uiWidth())} {
+			s.gl.DrawQuadColor(x, MapSurfaceH, float32(uiLeft()), HUDHeight, 0.08, 0.08, 0.12, 1, proj)
+		}
 	}
 
 	if s.hudPlusAbil != nil {
@@ -251,14 +258,14 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 	// 因此 alpha 1.0 即可精确复现 DDBLTFAST_SRCCOLORKEY,
 	// FState:3577-3586), 下半部分不透明 (:3587-3593).
 	barH := float32(ScreenHeight - barY)
-	if prg != nil {
-		img := prg.GetImage(ImgBottomBar)
+	if barWil != nil {
+		img := barWil.GetImage(bottomBarImg)
 		tex := img != nil && img.RGBA != nil
 		if debugRenderFrame <= 2 {
 			log.Logf(log.LevelInfo, "UI", "paintBottomBar: barY=%d barH=%.0f img=%v rgba=%v tex=%v", barY, barH, img != nil, img != nil && img.RGBA != nil, tex)
 		}
 		if tex {
-			t := s.resources.GetTexture(prg, ImgBottomBar)
+			t := s.resources.GetTexture(barWil, bottomBarImg)
 			w, h := float32(img.Width), float32(img.Height)
 			blendH := float32(120)
 			if blendH > h {
@@ -273,10 +280,10 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 				s.gl.DrawQuadSub(t, w, h, 0, blendH, w, h-blendH, bx, by+blendH, w, h-blendH, 1, 1, 1, 1, proj)
 			}
 		} else {
-			s.gl.DrawQuadColor(bx, by, ClassicWidth, barH, 0.08, 0.08, 0.12, 0.95, proj)
+			s.gl.DrawQuadColor(bx, by, float32(uiWidth()), barH, 0.08, 0.08, 0.12, 0.95, proj)
 		}
 	} else {
-		s.gl.DrawQuadColor(bx, by, ClassicWidth, barH, 0.08, 0.08, 0.12, 0.95, proj)
+		s.gl.DrawQuadColor(bx, by, float32(uiWidth()), barH, 0.08, 0.08, 0.12, 0.95, proj)
 	}
 
 	if prg != nil {
@@ -293,7 +300,7 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 			dayImg = ImgDayDusk
 		}
 		if dayImg != 0 {
-			s.ui.BlitImage(prg, dayImg, ClassicLeft+748, barY+79, proj)
+			s.ui.BlitImage(prg, dayImg, uiLeft()+dayIconX, barY+79, proj)
 		}
 
 		// HP/MP 球 (FState:3606-3638).
@@ -338,14 +345,14 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 				if ew > sw {
 					ew = sw
 				}
-				s.gl.DrawQuadSub(t, sw, sh, 0, 0, ew, sh, bx+666, by+178, ew, sh, 1, 1, 1, 1, proj)
+				s.gl.DrawQuadSub(t, sw, sh, 0, 0, ew, sh, bx+float32(stripX), by+178, ew, sh, 1, 1, 1, 1, proj)
 			}
 			if st.MaxWeight > 0 {
 				ww := sw * float32(st.Weight) / float32(st.MaxWeight)
 				if ww > sw {
 					ww = sw
 				}
-				s.gl.DrawQuadSub(t, sw, sh, 0, 0, ww, sh, bx+666, by+211, ww, sh, 1, 1, 1, 1, proj)
+				s.gl.DrawQuadSub(t, sw, sh, 0, 0, ww, sh, bx+float32(stripX), by+211, ww, sh, 1, 1, 1, 1, proj)
 			}
 		}
 	}
@@ -357,14 +364,14 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 			x -= float32(s.text.MeasureText(text)) / 2
 			s.text.DrawTextOutline(text, bx+x, y-halfLine, 1, 1, 1, 1, 0, 0, 0, 1, proj)
 		}
-		drawCentered(fmt.Sprintf("%d", st.Level), 681, by+153)
+		drawCentered(fmt.Sprintf("%d", st.Level), float32(levelTextX), by+153)
 		exp := fmt.Sprintf("%d/%d", st.Exp, st.MaxExp)
 		if st.MaxExp > 0 && s.text.MeasureText(exp) > 72 {
 			// 经验槽容不下完整数值时，沿用角色详情页的百分比显示。
 			exp = fmt.Sprintf("%.2f%%", 100*float64(st.Exp)/float64(st.MaxExp))
 		}
-		drawCentered(exp, 704, by+185)
-		drawCentered(fmt.Sprintf("%d/%d", st.Weight, st.MaxWeight), 704, by+217)
+		drawCentered(exp, float32(expTextX), by+185)
+		drawCentered(fmt.Sprintf("%d/%d", st.Weight, st.MaxWeight), float32(weightTextX), by+217)
 
 		// 短数值对齐半球中心，宽数值向左侧底板的两端展开。
 		hp := fmt.Sprintf("%d/%d", st.HP, st.MaxHP)
@@ -390,7 +397,7 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 					title = name + " " + title
 				}
 			}
-			s.text.DrawTextOutline(title, ClassicLeft+mapTextLeft, ScreenHeight-19, 1, 1, 1, 1, 0, 0, 0, 1, proj)
+			s.text.DrawTextOutline(title, float32(uiLeft()+mapTextLeft), ScreenHeight-19, 1, 1, 1, 1, 0, 0, 0, 1, proj)
 		}
 
 		// 聊天板: 9 行 × 12px (FState:3692-3706).
@@ -400,21 +407,22 @@ func (s *PlayScene) paintBottomBar(barY int, proj [16]float32) {
 		for i, row := start, 0; i < end; i, row = i+1, row+1 {
 			msg := s.chatMessages[i]
 			lw := s.text.MeasureText(msg.Text)
-			s.gl.DrawQuadColor(chatBoardX, float32(chatBoardTop+row*chatLineH),
+			s.gl.DrawQuadColor(float32(chatBoardX), float32(chatBoardTop+row*chatLineH),
 				float32(lw), chatLineH, msg.Bg[0], msg.Bg[1], msg.Bg[2], msg.Bg[3], proj)
-			s.text.DrawText(msg.Text, chatBoardX, float32(chatBoardTop+row*chatLineH),
+			s.text.DrawText(msg.Text, float32(chatBoardX), float32(chatBoardTop+row*chatLineH),
 				msg.Fg[0], msg.Fg[1], msg.Fg[2], msg.Fg[3], proj)
 		}
 
-		// 聊天输入行 — EdChat (208,581) 386×12.
+		// 聊天输入行 — EdChat (208,581) 宽随布局变化（800: 386，1024: 612）。
 		if s.chatMode && s.ui.Modal == nil {
-			const inputY, inputW, inputH, pad = ScreenHeight - 19, 386, 12, 2
+			const inputY, inputH, pad = ScreenHeight - 19, 12, 2
+			inputW := chatInputW
 			notifyTextInputRect(chatBoardX, inputY, inputW, inputH)
-			s.gl.DrawQuadColor(chatBoardX, inputY, inputW, inputH, 0.75, 0.75, 0.75, 1, proj)
+			s.gl.DrawQuadColor(float32(chatBoardX), inputY, float32(inputW), inputH, 0.75, 0.75, 0.75, 1, proj)
 			// 单行只绘制光标附近的文字，保留提交时使用的完整聊天内容。
 			text, preedit := visibleInputTail(s.chatInput, imePreedit,
 				inputW-2*pad-s.text.MeasureText("|"), s.text.MeasureChar)
-			s.text.DrawText(text, chatBoardX+pad, inputY, 0, 0, 0, 1, proj)
+			s.text.DrawText(text, float32(chatBoardX+pad), inputY, 0, 0, 0, 1, proj)
 			cursorX := float32(chatBoardX+pad) + float32(s.text.MeasureText(text))
 			if preedit != "" {
 				s.text.DrawText(preedit, cursorX, inputY, 0.6, 0, 0, 1, proj)
@@ -439,7 +447,7 @@ func (s *PlayScene) paintBeltSlot(slot, ax, ay int, proj [16]float32) {
 			tex := s.resources.GetTexture(s.resources.Items, looks)
 			if img != nil && img.RGBA != nil && tex != 0 {
 				iw, ih := float32(img.Width), float32(img.Height)
-				s.gl.DrawQuad(tex, float32(ax)+(32-iw)/2, float32(ay)+(29-ih)/2, iw, ih, proj)
+				s.gl.DrawQuad(tex, float32(ax)+(float32(beltSlotW)-iw)/2, float32(ay)+(float32(beltSlotH)-ih)/2, iw, ih, proj)
 			}
 		}
 	}
@@ -538,13 +546,13 @@ func (s *PlayScene) beltHint(slot, ax, ay int) {
 	if !useable {
 		color = [4]float32{1, 0.3, 0.3, 1}
 	}
-	s.showItemTooltip(ax, ay+29, item, text, color, false)
+	s.showItemTooltip(ax, ay+beltSlotH, item, text, color, false)
 }
 
 // bottomMouseDown: 点击聊天行预填私聊 (FState:1896-1927).
 // dispatchMouseDown 传入父控件（根窗口）坐标。
 func (s *PlayScene) bottomMouseDown(x, y int) {
-	if x < chatBoardX || x > chatBoardX+474 || y < chatBoardTop || y >= chatBoardTop+chatLineH*ViewChatLine {
+	if x < chatBoardX || x > chatBoardX+chatBoardW || y < chatBoardTop || y >= chatBoardTop+chatLineH*ViewChatLine {
 		return
 	}
 	row := (y - chatBoardTop) / chatLineH

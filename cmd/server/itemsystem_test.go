@@ -962,6 +962,43 @@ func TestRecallScrollsUseHomePoint(t *testing.T) {
 	}
 }
 
+// TestEquipDuraWearScaling 验证装备磨损按配置比例放缓，以及持久跌破 30% 的判定。
+func TestEquipDuraWearScaling(t *testing.T) {
+	cfg := &ServerConfig{}
+	if got := cfg.GetEquipDuraWearPercent(); got != 25 {
+		t.Fatalf("默认磨损比例 = %d，期望 25", got)
+	}
+	for _, c := range []struct{ wear, want int }{
+		{0, 0}, {1, 1}, {2, 1}, {4, 1}, {8, 2}, {14, 3},
+	} {
+		if got := cfg.ScaleEquipDuraWear(c.wear); got != c.want {
+			t.Errorf("默认比例下磨损 %d -> %d，期望 %d", c.wear, got, c.want)
+		}
+	}
+	// 配置 100 恢复原版磨损速度。
+	full := &ServerConfig{}
+	full.Game.EquipDuraWearPercent = 100
+	if got := full.ScaleEquipDuraWear(6); got != 6 {
+		t.Errorf("100%% 磨损比例下 6 -> %d，期望 6", got)
+	}
+	// 跌破 30% 判定：10000 上限的 30% 为 3000。
+	for _, c := range []struct {
+		oldDura, newDura, duraMax uint16
+		want                      bool
+	}{
+		{3100, 2950, 10000, true},
+		{3000, 2999, 10000, true},
+		{3000, 3000, 10000, false},
+		{2900, 2800, 10000, false},
+		{100, 0, 10000, false},
+		{3100, 2950, 0, false},
+	} {
+		if got := duraBelow30Crossed(c.oldDura, c.newDura, c.duraMax); got != c.want {
+			t.Errorf("duraBelow30Crossed(%d,%d,%d) = %v，期望 %v", c.oldDura, c.newDura, c.duraMax, got, c.want)
+		}
+	}
+}
+
 // TestMiscItemEffects 验证修复神水、脚本杂项以及临时药品的结算和到期。
 func TestMiscItemEffects(t *testing.T) {
 	p, server := newTestPlayer()
@@ -969,12 +1006,13 @@ func TestMiscItemEffects(t *testing.T) {
 	p.envir = newTestEnv(4, 4)
 	p.ItemDB = newTestItemDB(
 		ItemDef{Idx: 1, Name: "虎卫卷轴", StdMode: 2, AniCount: 34},
-		ItemDef{Idx: 2, Name: "修复神水", StdMode: 2, Shape: 9},
+		ItemDef{Idx: 2, Name: "修复神水", StdMode: 2, Shape: 9, DuraMax: 10000},
 		ItemDef{Idx: 3, Name: "魔力强效神水", StdMode: 3, Shape: 12, MAC: 50, MACMax: 120},
 		ItemDef{Idx: 4, Name: "木剑", StdMode: 5},
+		ItemDef{Idx: 5, Name: "布衣(男)", StdMode: 10},
 	)
 	scroll := &protocol.UserItem{MakeIndex: 10, WIndex: 1, Dura: 1000}
-	oil := &protocol.UserItem{MakeIndex: 20, WIndex: 2}
+	oil := &protocol.UserItem{MakeIndex: 20, WIndex: 2, Dura: 10000, DuraMax: 10000}
 	potion := &protocol.UserItem{MakeIndex: 30, WIndex: 3}
 	p.ItemList = []*protocol.UserItem{scroll, oil, potion}
 	p.RecalcAbilitys()
@@ -985,11 +1023,16 @@ func TestMiscItemEffects(t *testing.T) {
 	if len(p.ItemList) != 3 || p.ItemList[0] != scroll || scroll.Dura != 1000 {
 		t.Fatal("未结算效果的杂项被消耗")
 	}
+	// 修复神水：特修全身装备到满持久（不降上限），全身无需修复时不消耗。
 	weapon := &protocol.UserItem{MakeIndex: 40, WIndex: 4, Dura: 2000, DuraMax: 8000}
+	dress := &protocol.UserItem{MakeIndex: 41, WIndex: 5, Dura: 1000, DuraMax: 5000}
 	p.UseItems[protocol.UWeapon] = weapon
+	p.UseItems[protocol.UDress] = dress
 	p.ProcessMessage(SendMessage{Ident: protocol.CMEat, Param1: 20}, server)
-	if len(p.ItemList) != 2 || p.ItemList[1] != potion || weapon.Dura != 7000 || weapon.DuraMax != 7800 {
-		t.Fatal("修复神水未按普通修复油规则结算")
+	if len(p.ItemList) != 2 || p.ItemList[1] != potion || weapon.Dura != 8000 || weapon.DuraMax != 8000 ||
+		dress.Dura != 5000 || dress.DuraMax != 5000 {
+		t.Fatalf("修复神水未将全身装备修复到满持久: 武器 %d/%d 衣服 %d/%d",
+			weapon.Dura, weapon.DuraMax, dress.Dura, dress.DuraMax)
 	}
 
 	p.ProcessMessage(SendMessage{Ident: protocol.CMEat, Param1: 30}, server)

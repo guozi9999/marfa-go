@@ -280,3 +280,28 @@ func TestAdminExtendedOpsAndReloads(t *testing.T) {
 		t.Fatal("热重载 NPC 后未找到新商人或未同步裁决之杖库存")
 	}
 }
+
+// TestReloadItemDBRefreshesOnlinePlayers 验证物品表热重载后，在线玩家立即拿到新物品定义，
+// 避免 GM 面板新建装备在客户端因缺少定义而显示为 Item / 错误图标。
+func TestReloadItemDBRefreshesOnlinePlayers(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "items"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "items", "std_items.jsonc"),
+		[]byte(`{"items":[{"idx":1,"name":"木剑","stdMode":5},{"idx":751,"name":"自定义神兵","stdMode":5,"looks":42,"duraMax":30000}]}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	player, _ := newTestPlayer()
+	player.ItemDB = newTestItemDB(ItemDef{Idx: 1, Name: "木剑", StdMode: 5})
+	engine := &UserEngine{Config: &ServerConfig{}, PlayObjectList: map[int32]*PlayObject{player.ID: player}}
+	if err := reloadItemDB(engine, nil, dir); err != nil {
+		t.Fatalf("reloadItemDB 失败：%v", err)
+	}
+	if engine.ItemDB == nil || player.ItemDB != engine.ItemDB {
+		t.Fatal("在线玩家未切换到新物品库")
+	}
+	if def := player.ItemDB.GetByIdx(751); def == nil || def.Name != "自定义神兵" || def.Looks != 42 {
+		t.Fatalf("新物品定义未生效：%+v", def)
+	}
+}

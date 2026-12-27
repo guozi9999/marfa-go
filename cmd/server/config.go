@@ -62,20 +62,23 @@ type ServerConfig struct {
 		RunMagicInterval   int64          `json:"runMagicInterval"`
 		// 受击开启头顶血条（Go 专属配置，Delphi 原版无此行为，
 		// 原版仅心灵启示开启）。未配置(nil)按默认开启处理。
-		ShowHPOnStruck      *bool   `json:"showHPOnStruck"`
-		TurnInterval        int64   `json:"turnInterval"`
-		SpellInterval       int64   `json:"spellInterval"`
-		DigUpInterval       int64   `json:"digUpInterval"`
-		MagicAttackRange    int     `json:"magicAttackRange"`
-		TickInterval        int64   `json:"tickInterval"`
-		SaveInterval        int     `json:"saveInterval"`
-		GuildSaveInterval   int     `json:"guildSaveInterval"`
-		DisableOnlineCount  bool    `json:"disableOnlineCount"`
-		SendOnlineTime      int64   `json:"sendOnlineTime"`
-		SendOnlineCountRate int     `json:"sendOnlineCountRate"`
-		SendOnlineCountMsg  string  `json:"sendOnlineCountMsg"`
-		MsgRateLimit        float64 `json:"msgRateLimit"`
-		MsgBurst            int     `json:"msgBurst"`
+		ShowHPOnStruck *bool `json:"showHPOnStruck"`
+		// 装备攻击/受击磨损比例（百分比，默认 25 即原版磨损量的 1/4），
+		// 用于放缓装备持久下降速度。
+		EquipDuraWearPercent int     `json:"equipDuraWearPercent"`
+		TurnInterval         int64   `json:"turnInterval"`
+		SpellInterval        int64   `json:"spellInterval"`
+		DigUpInterval        int64   `json:"digUpInterval"`
+		MagicAttackRange     int     `json:"magicAttackRange"`
+		TickInterval         int64   `json:"tickInterval"`
+		SaveInterval         int     `json:"saveInterval"`
+		GuildSaveInterval    int     `json:"guildSaveInterval"`
+		DisableOnlineCount   bool    `json:"disableOnlineCount"`
+		SendOnlineTime       int64   `json:"sendOnlineTime"`
+		SendOnlineCountRate  int     `json:"sendOnlineCountRate"`
+		SendOnlineCountMsg   string  `json:"sendOnlineCountMsg"`
+		MsgRateLimit         float64 `json:"msgRateLimit"`
+		MsgBurst             int     `json:"msgBurst"`
 		// 祈祷套集齐触发神之祈祷（Delphi boSpiritMutiny/dwSpiritMutinyTime）。
 		SpiritMutiny     bool  `json:"spiritMutiny"`
 		SpiritMutinyTime int64 `json:"spiritMutinyTime"`
@@ -483,6 +486,26 @@ func (c *ServerConfig) GetShowHPOnStruck() bool {
 		return true
 	}
 	return *c.Game.ShowHPOnStruck
+}
+
+// GetEquipDuraWearPercent 装备磨损比例（百分比）：默认 25，即原版磨损量的 1/4，
+// 配置 100 恢复原版速度。
+func (c *ServerConfig) GetEquipDuraWearPercent() int {
+	if c.Game.EquipDuraWearPercent > 0 {
+		return min(c.Game.EquipDuraWearPercent, 100)
+	}
+	return 25
+}
+
+// ScaleEquipDuraWear 按配置比例缩减单次装备磨损量，非零磨损至少保留 1。
+func (c *ServerConfig) ScaleEquipDuraWear(wear int) int {
+	if wear <= 0 {
+		return 0
+	}
+	if scaled := wear * c.GetEquipDuraWearPercent() / 100; scaled > 0 {
+		return scaled
+	}
+	return 1
 }
 
 func (c *ServerConfig) GetTurnInterval() int64 {

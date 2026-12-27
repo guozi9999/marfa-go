@@ -120,14 +120,15 @@ func TestScanOpaqueBoundsAndMonsterLabelAlignment(t *testing.T) {
 		t.Fatalf("极矮怪物名称与血条重叠: nameY=%v, barBottom=%v", flat.nameY, flat.hpBarY+5)
 	}
 
-	// 5. 轻微偏离格心的怪物精灵：水平中心向可见身体中线靠拢并受 ±12px 限幅。
+	// 5. 可见包围盒偏心（如羊的右侧影子、单侧长武器）时水平中心仍固定格心，
+	//    与玩家标签和原版 SayX 一致，避免整组标签偏向影子一侧。
 	shifted := computeActorLabelLayout(monster, worldX, worldY, true, 9, -44, 40, 60, 12, 14, true)
-	if shifted.centerX != tileCenterX+6 {
-		t.Fatalf("偏心怪物水平中心 = %v，期望 %v", shifted.centerX, tileCenterX+6)
+	if shifted.centerX != tileCenterX {
+		t.Fatalf("偏心怪物水平中心 = %v，期望 %v", shifted.centerX, tileCenterX)
 	}
 	extreme := computeActorLabelLayout(monster, worldX, worldY, true, 34, -44, 40, 60, 12, 14, true)
-	if extreme.centerX != tileCenterX+12 {
-		t.Fatalf("极端偏心怪物水平中心应限幅在 +12px: got %v, want %v", extreme.centerX, tileCenterX+12)
+	if extreme.centerX != tileCenterX {
+		t.Fatalf("极端偏心怪物水平中心 = %v，期望 %v", extreme.centerX, tileCenterX)
 	}
 }
 

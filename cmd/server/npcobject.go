@@ -170,7 +170,7 @@ func fixedShopGoods(npcDataKey string) ([]string, int) {
 		return []string{"万年雪霜包"}, 50
 	case "7Bst-0", "7Gst-0", "7Sst-2", "7Mst-3", "7Ast-3", "4Edu-D5063",
 		"7nst-1007", "7Dst-4", "7Ist-5", "魔龙城/杂货店-6", "南蛮杂货商-ygfx1":
-		return []string{"比奇传送石", "盟重回城石", "随机传送石"}, 40
+		return []string{"比奇传送石", "盟重回城石", "盟重传送石", "随机传送石", "修复神水"}, 40
 	}
 	return nil, 0
 }

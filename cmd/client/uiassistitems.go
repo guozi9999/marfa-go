@@ -16,13 +16,13 @@ const assistItemRows = 5
 type assistItemTier int
 
 const (
-	itemAll assistItemTier = iota
-	itemMaterial           // 材料：矿石、药材、肉、金币及未归类任务/杂物
-	itemConsumable         // 消耗：卷轴、传送石、毒符、祝福油、经验卷、食物等
-	itemMedicine           // 药品：红蓝药水、太阳水、雪霜、捆装药包
-	itemSkillBook          // 技能：全部技能书
-	itemShopEquip          // 商店装：商店可买到的可穿戴装备
-	itemRareEquip          // 极品装：商店买不到的打宝/BOSS/特戒/高阶装备
+	itemAll        assistItemTier = iota
+	itemMaterial                  // 材料：矿石、药材、肉、金币及未归类任务/杂物
+	itemConsumable                // 消耗：卷轴、传送石、毒符、祝福油、经验卷、食物等
+	itemMedicine                  // 药品：红蓝药水、太阳水、雪霜、捆装药包
+	itemSkillBook                 // 技能：全部技能书
+	itemShopEquip                 // 商店装：商店可买到的可穿戴装备
+	itemRareEquip                 // 极品装：商店买不到的打宝/BOSS/特戒/高阶装备
 )
 
 // isAssistEquipment 判断是否为可穿戴装备（武器/衣服/头盔/首饰/靴子/腰带/勋章/宝石/照明）。

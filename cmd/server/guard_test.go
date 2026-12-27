@@ -67,8 +67,16 @@ func TestGuardListSpawnsAtCityGates(t *testing.T) {
 	if engine.Monsters[0].Name != "卫士" {
 		t.Fatalf("比奇城门应为大刀守卫（卫士），实际 %s", engine.Monsters[0].Name)
 	}
+	if got := int(engine.Monsters[0].WAbil.DC & 0xFFFF); got != 200*guardDamageMultiplier {
+		t.Fatalf("大刀守卫 DC 下限 = %d，期望 %d", got, 200*guardDamageMultiplier)
+	}
+	if got := int(engine.Monsters[0].WAbil.DC >> 16); got != 200*guardDamageMultiplier {
+		t.Fatalf("大刀守卫 DC 上限 = %d，期望 %d", got, 200*guardDamageMultiplier)
+	}
 	if mon := engine.Monsters[1]; mon.Name != "带刀护卫" || mon.MapName != "11" || mon.CurrX != 8 || mon.CurrY != 9 || mon.Dir != 7 {
 		t.Fatalf("白日门应刷新锦衣卫（带刀护卫）: %+v", mon)
+	} else if got := int(mon.WAbil.DC & 0xFFFF); got != 150*guardDamageMultiplier {
+		t.Fatalf("锦衣卫 DC 下限 = %d，期望 %d", got, 150*guardDamageMultiplier)
 	}
 }
 

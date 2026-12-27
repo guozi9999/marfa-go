@@ -129,8 +129,8 @@ func newAdminControl(configDir, token string, jobs chan<- adminJob) http.Handler
 		})
 	})
 	mux.HandleFunc("POST /api/reload/items", func(w http.ResponseWriter, r *http.Request) {
-		runAdminTask(w, r, jobs, func(engine *UserEngine, _ *netserver.TCPServer) error {
-			return reloadItemDB(engine, configDir)
+		runAdminTask(w, r, jobs, func(engine *UserEngine, server *netserver.TCPServer) error {
+			return reloadItemDB(engine, server, configDir)
 		})
 	})
 	mux.HandleFunc("POST /api/reload/magics", func(w http.ResponseWriter, r *http.Request) {
@@ -310,8 +310,9 @@ func reloadMonsterDB(engine *UserEngine, configDir string) error {
 	return nil
 }
 
-// reloadItemDB 重载物品定义表、解包表、禁脱表与小极品技能候选表。
-func reloadItemDB(engine *UserEngine, configDir string) error {
+// reloadItemDB 重载物品定义表、解包表、禁脱表与小极品技能候选表，
+// 并向在线玩家重新下发 SMStdItems，使 GM 新建/修改的物品在客户端立即生效。
+func reloadItemDB(engine *UserEngine, server *netserver.TCPServer, configDir string) error {
 	path := engine.itemDBPath
 	if path == "" {
 		path = filepath.Join(configDir, "items", "std_items.jsonc")
@@ -325,14 +326,25 @@ func reloadItemDB(engine *UserEngine, configDir string) error {
 	if engine.MagicDB != nil {
 		db.loadLootSkills(engine.MagicDB)
 	}
+	var players []*PlayObject
 	engine.mu.Lock()
 	engine.ItemDB = db
 	for _, p := range engine.PlayObjectList {
 		if p != nil {
 			p.ItemDB = db
+			players = append(players, p)
 		}
 	}
 	engine.mu.Unlock()
+	// 客户端只在登录时收到一次物品定义库；不同步的话，新物品在客户端缺少定义，
+	// 悬浮提示退化为 "Item"，图标回退到 WIndex 而显示错误。
+	if server != nil {
+		for _, p := range players {
+			if p.Session != nil {
+				p.SendStdItems(server)
+			}
+		}
+	}
 	return nil
 }
 
@@ -479,7 +491,7 @@ func reloadAllConfigs(engine *UserEngine, server *netserver.TCPServer, configDir
 		}
 	}
 	if _, err := os.Stat(filepath.Join(configDir, "items", "std_items.jsonc")); err == nil || engine.itemDBPath != "" {
-		if err := reloadItemDB(engine, configDir); err != nil {
+		if err := reloadItemDB(engine, server, configDir); err != nil {
 			return err
 		}
 	}

@@ -43,17 +43,8 @@ const (
 	modeServerSelect
 )
 
-// 屏幕偏移：将原版背景及其热点一起居中。
-const (
-	loginOX = float32(ClassicLeft)
-	loginOY = float32(ClassicTop)
-)
-
-// 开门动画 (IntroScn.pas:495,826,841,845)：10 帧，每帧 300ms。
-const (
-	doorFrameCount = 10
-	doorFrameTime  = 300 * time.Millisecond
-)
+// 开门动画 (IntroScn.pas:495,826,841,845)：每帧 300ms；帧数与偏移见 ui1024.go。
+const doorFrameTime = 300 * time.Millisecond
 
 // 登录面板 Prguse[60] (296×254)，居中绘制。
 const loginPanelImg = 60
@@ -380,9 +371,17 @@ func (s *LoginScene) Render(gl *engine.GLState, proj [16]float32) {
 }
 
 func (s *LoginScene) drawBackground(proj [16]float32) {
-	bgTex, bgErr := s.getChrSelTexture(22)
+	if loginBgWil != nil {
+		if bgTex := s.resources.GetTexture(loginBgWil, loginBgImg); bgTex != 0 {
+			if img := loginBgWil.GetImage(loginBgImg); img != nil {
+				s.gl.DrawQuad(bgTex, loginOX, loginOY, float32(img.Width), float32(img.Height), proj)
+				return
+			}
+		}
+	}
+	bgTex, bgErr := s.getChrSelTexture(loginBgImg)
 	if bgErr == nil && bgTex != 0 {
-		w, h := s.getChrSelSize(22)
+		w, h := s.getChrSelSize(loginBgImg)
 		s.gl.DrawQuad(bgTex, loginOX, loginOY, float32(w), float32(h), proj)
 	} else {
 		s.gl.DrawQuadColor(0, 0, ScreenWidth, ScreenHeight, 0.05, 0.05, 0.1, 1, proj)
@@ -390,10 +389,11 @@ func (s *LoginScene) drawBackground(proj [16]float32) {
 }
 
 func (s *LoginScene) drawDoor(proj [16]float32) {
-	doorIdx := 23 + s.doorFrame
+	doorIdx := doorBaseFrame + s.doorFrame
 	if doorTex, err := s.getChrSelTexture(doorIdx); err == nil {
 		w, h := s.getChrSelSize(doorIdx)
-		s.gl.DrawQuad(doorTex, loginOX+152, loginOY+96, float32(w), float32(h), proj)
+		s.gl.DrawQuad(doorTex, loginOX+doorX, loginOY+doorY,
+			float32(w)*doorScaleX, float32(h)*doorScaleY, proj)
 	}
 }
 

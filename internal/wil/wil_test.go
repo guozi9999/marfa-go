@@ -461,3 +461,31 @@ func TestDecodePackedSinglePixel(t *testing.T) {
 		t.Fatalf("单像素图调色板颜色错误: %+v", pixel)
 	}
 }
+
+// WZL 没有内嵌调色板，必须与官方 WIL 内嵌的标准 256 色调色板一致，
+// 否则 15 周年 WZL 资源整体偏蓝紫（旧表 142 项蓝通道偏高）。
+func TestDefaultWzlPaletteMatchesOfficial(t *testing.T) {
+	pal := defaultWzlPalette()
+	if pal[0].A != 0 {
+		t.Fatalf("调色板 0 号应为透明色键: %+v", pal[0])
+	}
+	cases := []struct {
+		idx     int
+		r, g, b byte
+	}{
+		{10, 123, 115, 115}, // 旧表误为蓝 227
+		{15, 29, 24, 24},    // 旧表误为蓝 72
+		{70, 255, 119, 0},   // 小极品属性橙
+		{241, 119, 34, 204}, // 小极品技能紫
+		{249, 255, 0, 0},    // 红
+		{250, 0, 255, 0},    // 绿
+		{251, 255, 255, 0},  // 黄
+		{255, 255, 255, 255},
+	}
+	for _, c := range cases {
+		p := pal[c.idx]
+		if p.R != c.r || p.G != c.g || p.B != c.b {
+			t.Fatalf("调色板[%d] = (%d,%d,%d)，期望 (%d,%d,%d)", c.idx, p.R, p.G, p.B, c.r, c.g, c.b)
+		}
+	}
+}

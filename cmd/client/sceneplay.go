@@ -101,7 +101,6 @@ type PlayScene struct {
 	objectsLoaders   map[int]*wil.File
 	objectsCaches    map[int]map[int]mapTexture
 	actorOpaqueCache map[actorOpaqueKey]actorOpaqueBounds
-	monsterTopCache  map[actorOpaqueKey]monsterTop // 大型怪物每帧的主体顶边（相对格点，缩放前）
 
 	animCounter int
 	renderFrame int
@@ -1591,10 +1590,14 @@ func scanOpaqueBounds(img *wil.Image) actorOpaqueBounds {
 }
 
 func (a *Actor) labelStandFrame() int {
+	// 站姿标签帧必须带方向：怪物各朝向的帧高度和偏移不同（如羊正面 40x66、
+	// 侧面 56x47），只取 dir=0 的帧会把侧身怪物的血条抬高、名称压到头上。
+	act := HA.ActStand
 	if a.MonAction != nil {
-		return a.MonAction.ActStand.Start
+		act = a.MonAction.ActStand
 	}
-	return HA.ActStand.Start
+	start, _ := CalcFrame(act, a.Dir)
+	return start
 }
 
 // actorStandVisualBounds 返回固定站姿帧相对格点原点的可见包围盒。
@@ -1649,11 +1652,9 @@ func computeActorLabelLayout(a *Actor, worldX, worldY float32, hasVis bool, visH
 		headTop := defaultSayY
 		nameY := worldY - 24 - textLineH/2
 		if hasVis && visW > 0 && visH > 0 {
-			left, top, w, h := a.spriteBounds(visHotX, visHotY, visW, visH)
-			// 怪物水平中心贴合可见身体中线，同时限制在格心 ±12px 内防止单侧长武器拉偏。
-			visCenterX := worldX + float32(left+w/2)
-			const maxCenterShift = 12
-			centerX = max(tileCenterX-maxCenterShift, min(tileCenterX+maxCenterShift, visCenterX))
+			_, top, _, h := a.spriteBounds(visHotX, visHotY, visW, visH)
+			// 水平中心固定取格心（原版 SayX）：可见包围盒包含偏向一侧的地面影子，
+			// 按包围盒居中会让血条和名称整体偏向影子一侧。
 			headTop = worldY + float32(top)
 			nameY = worldY + float32(top+h/2) - textLineH/2
 		}
@@ -1700,92 +1701,12 @@ func (l *actorLabelLayout) placeMonsterBar(headTop, lineHeight float32, hasHP bo
 	}
 }
 
-// monsterBodyTop 只看格心附近一格宽的像素，避免侧翼和高举的武器抬高血条。
-// 选择连续实心像素最多的一段，跳过远离躯干的光点和细线。
-func monsterBodyTop(img *wil.Image) (int, bool) {
-	if img == nil || img.RGBA == nil {
-		return 0, false
-	}
-	left := max(0, -int(img.HotX))
-	right := min(img.Width, engine.TileWidth-int(img.HotX))
-	const minPixels = 6
-	if right-left < minPixels {
-		return 0, false
-	}
-	var start, weight, bestTop, bestWeight int
-	last := -4
-	for y := 0; y < img.Height; y++ {
-		row := img.RGBA.Pix[y*img.RGBA.Stride:][:img.Width*4]
-		count := 0
-		for x := left; x < right; x++ {
-			if row[4*x+3] >= 64 {
-				count++
-			}
-		}
-		if count < minPixels {
-			continue
-		}
-		// 容忍纹理内最多两行的透明间隔。
-		if y-last > 3 {
-			start, weight = y, 0
-		}
-		last = y
-		weight += count
-		if y-start >= 3 && weight > bestWeight {
-			bestTop, bestWeight = start, weight
-		}
-	}
-	return int(img.HotY) + bestTop, bestWeight > 0
-}
-
-type monsterTop struct {
-	y  int
-	ok bool
-}
-
-func (s *PlayScene) monsterFrameTop(file *wil.File, index int) (int, bool) {
-	key := actorOpaqueKey{file: file, index: index}
-	if top, cached := s.monsterTopCache[key]; cached {
-		return top.y, top.ok
-	}
-	img := file.GetImage(index)
-	if img == nil || img.RGBA == nil {
-		return 0, false
-	}
-	y, ok := monsterBodyTop(img)
-	if s.monsterTopCache == nil {
-		s.monsterTopCache = make(map[actorOpaqueKey]monsterTop)
-	}
-	s.monsterTopCache[key] = monsterTop{y, ok}
-	return y, ok
-}
-
+// actorLabelLayout 统一按当前朝向的站姿帧定位怪物血条、血量和名称，
+// 不跟随行走/攻击动画帧：避免移动和攻击时头顶标签上下跳动，
+// 也避免大怪/ Boss 被高举的武器或翅膀把血条拉得离本体过远。
 func (s *PlayScene) actorLabelLayout(a *Actor, worldX, worldY, textLineH, hpLineH float32, hasHP bool) actorLabelLayout {
 	x, y, w, h, ok := s.actorStandVisualBounds(a)
-	// 按原图可见尺寸判断大型怪物，小怪保留站姿定位，避免呼吸动画导致血条抖动。
-	const largeMonsterSize = 80
-	var frameTop int
-	var followFrame bool
-	if a.Type == ActorMonster && s.resources != nil && (!ok || max(w, h) >= largeMonsterSize) {
-		if file := a.getMonFile(s.resources); file != nil {
-			// 名称始终参考站姿主体中线，避免随攻击动画跳动。
-			if ok {
-				if top, found := s.monsterFrameTop(file, GetMonOffset(a.Appearance)+a.labelStandFrame()); found {
-					h = y + h - float64(top)
-					y = float64(top)
-				}
-			}
-			if hasHP {
-				frameTop, followFrame = s.monsterFrameTop(file, a.getTextureIndex())
-			}
-		}
-	}
-	layout := computeActorLabelLayout(a, worldX, worldY, ok, x, y, w, h, textLineH, hpLineH, hasHP)
-	if followFrame && (!ok || float64(frameTop) != y) {
-		_, offset, _, _ := a.spriteBounds(0, float64(frameTop), 0, 0)
-		layout.placeMonsterBar(worldY+float32(offset), textLineH, true)
-	}
-	return layout
+	return computeActorLabelLayout(a, worldX, worldY, ok, x, y, w, h, textLineH, hpLineH, hasHP)
 }
 
 // drawActorLabels 在地图和光照之上绘制角色名称、血量和聊天气泡。
@@ -3248,19 +3169,16 @@ func (s *PlayScene) OnScroll(offX, offY float64) {
 		}
 	case s.hudBottom, root:
 		// 聊天记录绘制在底栏上，也可能位于底栏贴图的透明区域。
-		if x >= chatBoardX && x <= chatBoardX+474 && y >= chatBoardTop && y < chatBoardTop+chatLineH*ViewChatLine {
+		if x >= chatBoardX && x <= chatBoardX+chatBoardW && y >= chatBoardTop && y < chatBoardTop+chatLineH*ViewChatLine {
 			s.scrollChat(-int(offY))
 		}
 	}
 }
 
 // 聊天板常量（Delphi DrawScrn.pas）：
-// BOXWIDTH=(SCREENWIDTH div 2-214)*2=372px 入缓冲即换行（:152）；
+// BOXWIDTH=(SCREENWIDTH div 2-214)*2=372px 入缓冲即换行（:152），1024 布局为 596px；
 // 缓冲区上限 200 行，超出删头（:182）。
-const (
-	chatBoxWidth = 372
-	chatMaxLines = 200
-)
+const chatMaxLines = 200
 
 func (s *PlayScene) AddChatMessage(text string) {
 	// 本地消息默认色：Delphi 本地提示为白字黑底（如声音开关，
@@ -3312,16 +3230,16 @@ func (s *PlayScene) chatPalette(idx byte) [4]float32 {
 	return [4]float32{1, 1, 1, 1}
 }
 
-// wrapChatText 按 372px 拆行；字体未就绪时不换行。
+// wrapChatText 按聊天板宽度拆行；字体未就绪时不换行。
 func (s *PlayScene) wrapChatText(text string) []string {
-	if s.text == nil || s.text.MeasureText(text) <= chatBoxWidth {
+	if s.text == nil || s.text.MeasureText(text) <= chatWrapW {
 		return []string{text}
 	}
 	var lines []string
 	var cur strings.Builder
 	for _, r := range text {
 		cur.WriteRune(r)
-		if s.text.MeasureText(cur.String()) > chatBoxWidth {
+		if s.text.MeasureText(cur.String()) > chatWrapW {
 			lines = append(lines, strings.TrimSuffix(cur.String(), string(r)))
 			cur.Reset()
 			cur.WriteRune(r)

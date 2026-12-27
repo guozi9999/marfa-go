@@ -84,35 +84,8 @@ type SelectChrScene struct {
 	sexBtns     [2]*UIControl
 }
 
-const (
-	selOX = float32(ClassicLeft)
-	selOY = float32(ClassicTop)
-)
-
-// selButtonAreas 是选角界面按钮的命中矩形，按十周年背景图的按钮位置设置。
-// 创建与删除的按下图各高 21 像素，相邻的一行归删除按钮。
-var selButtonAreas = []loginArea{
-	{selOX + 134, selOY + 454, 76, 33},  // ImgSelSelect1 [66]
-	{selOX + 685, selOY + 454, 76, 33},  // ImgSelSelect2 [67]
-	{selOX + 385, selOY + 456, 44, 21},  // ImgSelStart [68]
-	{selOX + 348, selOY + 486, 120, 20}, // ImgSelNewChr [69]
-	{selOX + 347, selOY + 506, 120, 21}, // ImgSelErase [70]
-	{selOX + 379, selOY + 547, 56, 20},  // ImgSelExit [72]
-}
-
-// selButtons 将每个选择按钮映射到其 Prguse 图片和屏幕坐标。
-// 按钮面板烘焙在背景 [65] 中，仅在按下时叠加绘制。
-var selButtons = []struct {
-	img  int
-	x, y float32
-}{
-	{ImgSelSelect1, selOX + 134, selOY + 454},
-	{ImgSelSelect2, selOX + 685, selOY + 454},
-	{ImgSelStart, selOX + 385, selOY + 456},
-	{ImgSelNewChr, selOX + 348, selOY + 486},
-	{ImgSelErase, selOX + 347, selOY + 506},
-	{ImgSelExit, selOX + 379, selOY + 547},
-}
+// selButtonAreas/selButtons 由 ui1024.go 按当前布局提供：按钮面板烘焙在背景图中，
+// 仅在按下时叠加绘制；800 模式使用十周年背景按钮位置，1024 模式使用 ui1.wzl 1024 素材位置。
 
 // NewSelectChrScene 创建角色选择场景。
 func NewSelectChrScene(gl *engine.GLState, resources *engine.ResourceManager, text *engine.TextRenderer) *SelectChrScene {
@@ -170,8 +143,15 @@ func (s *SelectChrScene) buildUI() {
 		btn.ClickSound = sRockButtonClick
 		btn.OnClick = func(c *UIControl, x, y int) { s.handleButton(idx) }
 		btn.OnDirectPaint = func(c *UIControl, proj [16]float32) {
-			if c.Downed && prg != nil {
-				s.ui.BlitImage(prg, selButtons[idx].img, c.AbsX(), c.AbsY(), proj)
+			if !c.Downed {
+				return
+			}
+			bwil := selButtons[idx].wil
+			if bwil == nil {
+				bwil = prg
+			}
+			if bwil != nil {
+				s.ui.BlitImage(bwil, selButtons[idx].img, c.AbsX(), c.AbsY(), proj)
 			}
 		}
 		s.ui.Root.AddChild(btn)
@@ -338,11 +318,7 @@ func (s *SelectChrScene) syncUI() {
 		if s.createMode {
 			// 面板留在预览角色的对侧，底边与下方选角按钮留出间隔。
 			s.createPanel.Top = int(selButtonAreas[0].Y) - s.createPanel.Height - 8
-			if s.createIndex == 1 {
-				s.createPanel.Left = ClassicLeft + 87
-			} else {
-				s.createPanel.Left = ClassicLeft + 469
-			}
+			s.createPanel.Left = int(selOX) + selCreateLefts[s.createIndex&1]
 		}
 	}
 	if s.deletePanel != nil {
@@ -417,12 +393,16 @@ func (s *SelectChrScene) Render(gl *engine.GLState, proj [16]float32) {
 // ---------------------------------------------------------------------------
 
 func (s *SelectChrScene) paintBackground(proj [16]float32) {
-	if s.resources.Prguse != nil {
-		tex := s.resources.GetTexture(s.resources.Prguse, ImgSelBg)
-		if tex != 0 {
-			w, h := s.getPrguseSize(ImgSelBg)
-			s.gl.DrawQuad(tex, selOX, selOY, float32(w), float32(h), proj)
-			return
+	bgWil := selBgWil
+	if bgWil == nil {
+		bgWil = s.resources.Prguse
+	}
+	if bgWil != nil {
+		if tex := s.resources.GetTexture(bgWil, selBgImg); tex != 0 {
+			if img := bgWil.GetImage(selBgImg); img != nil {
+				s.gl.DrawQuad(tex, selOX, selOY, float32(img.Width), float32(img.Height), proj)
+				return
+			}
 		}
 	}
 	s.gl.DrawQuadColor(0, 0, float32(ScreenWidth), float32(ScreenHeight), 0.1, 0.15, 0.1, 1.0, proj)
@@ -479,7 +459,8 @@ func (s *SelectChrScene) paintCharSlot(proj [16]float32, idx int) {
 		if img != nil && img.Width > 0 && img.Height > 0 {
 			tex := s.resources.GetTexture(s.resources.ChrSel, imgIdx)
 			if tex != 0 {
-				sprW, sprH = float32(img.Width), float32(img.Height)
+				sc := uiScale()
+				sprW, sprH = float32(img.Width)*sc, float32(img.Height)*sc
 				gl.DrawQuad(tex, drawX, drawY, sprW, sprH, proj)
 				drawn = true
 			}
@@ -533,7 +514,8 @@ func (s *SelectChrScene) paintCreatePreview(proj [16]float32, idx int) {
 	if tex == 0 {
 		return
 	}
-	s.gl.DrawQuad(tex, slotX, slotY, float32(img.Width), float32(img.Height), proj)
+	sc := uiScale()
+	s.gl.DrawQuad(tex, slotX, slotY, float32(img.Width)*sc, float32(img.Height)*sc, proj)
 }
 
 // paintSelectEffect 绘制 14 帧选中光效 (ChrSel[4..17]) (IntroScn:1442-1454)。
@@ -553,11 +535,12 @@ func (s *SelectChrScene) paintSelectEffect(proj [16]float32, idx int) {
 	if tex == 0 {
 		return
 	}
-	ex, ey := float32(90), float32(58)
+	sc := uiScale()
+	ex, ey := float32(90)*sc, float32(58)*sc
 	if idx == 1 {
-		ex, ey = 430, 60
+		ex, ey = 430*sc, 60*sc
 	}
-	s.gl.DrawQuadAdditive(tex, selOX+ex, selOY+ey, float32(img.Width), float32(img.Height), proj)
+	s.gl.DrawQuadAdditive(tex, selOX+ex, selOY+ey, float32(img.Width)*sc, float32(img.Height)*sc, proj)
 }
 
 func (s *SelectChrScene) paintInfoText(proj [16]float32) {
@@ -566,20 +549,14 @@ func (s *SelectChrScene) paintInfoText(proj [16]float32) {
 	}
 	ox, oy := selOX, selOY
 
-	// 名字/等级/职业 的文本必须落在 #65 背景中烘焙的输入框内并左对齐：
-	// 三个框的内部顶边分别为 y=490/521/551，左内缘 x≈110（左槽）/662（右槽）。
-	type textPos struct{ nameX, nameY, levelX, levelY, jobX, jobY float32 }
-	textPositions := [2]textPos{
-		{114, 492, 115, 523, 114, 553},
-		{665, 492, 669, 523, 665, 553},
-	}
-
+	// 名字/等级/职业 的文本必须落在背景图烘焙的输入框内并左对齐，
+	// 具体坐标由当前布局提供（见 ui1024.go）。
 	for i := range 2 {
 		ch := s.Characters[i]
 		if !ch.Valid {
 			continue
 		}
-		tp := textPositions[i]
+		tp := selTextPositions[i]
 		s.text.DrawTextOutline(ch.Name, ox+tp.nameX, oy+tp.nameY, 1, 1, 1, 1, 0, 0, 0, 1, proj)
 		levelStr := fmt.Sprintf("%d", ch.Level)
 		s.text.DrawTextOutline(levelStr, ox+tp.levelX, oy+tp.levelY, 1, 1, 1, 1, 0, 0, 0, 1, proj)
@@ -596,7 +573,7 @@ func (s *SelectChrScene) paintInfoText(proj [16]float32) {
 	}
 
 	if s.errorMsg != "" {
-		s.text.DrawText(s.errorMsg, ox+250, oy+400, 1.0, 0.3, 0.3, 1.0, proj)
+		s.text.DrawText(s.errorMsg, ox+selErrX, oy+selErrY, 1.0, 0.3, 0.3, 1.0, proj)
 	}
 }
 
@@ -608,11 +585,12 @@ func (s *SelectChrScene) slotPos(job, sex, idx int, ox, oy float32) (float32, fl
 		{{77, 46}, {171, 97}},
 		{{85, 63}, {164, 103}},
 	}
-	x := ox + positions[job][sex][0]
-	y := oy + positions[job][sex][1]
+	sc := uiScale()
+	x := ox + positions[job][sex][0]*sc
+	y := oy + positions[job][sex][1]*sc
 	if idx == 1 {
-		x += 340
-		y += 2
+		x += 340 * sc
+		y += 2 * sc
 	}
 	return x, y
 }
@@ -620,11 +598,12 @@ func (s *SelectChrScene) slotPos(job, sex, idx int, ox, oy float32) (float32, fl
 // standingPos 返回站立帧的左上角坐标 (IntroScn:1413-1427)。
 func (s *SelectChrScene) standingPos(job, sex, idx int, ox, oy float32) (float32, float32) {
 	bx, by := s.slotPos(job, sex, idx, ox, oy)
+	sc := uiScale()
 	switch {
 	case job == 1 && sex == 1:
-		return bx - 30, by - 14
+		return bx - 30*sc, by - 14*sc
 	case job == 2 && sex == 1:
-		return bx - 23, by - 20
+		return bx - 23*sc, by - 20*sc
 	}
 	return bx, by
 }

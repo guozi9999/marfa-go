@@ -179,7 +179,8 @@ func main() {
 		os.Exit(1)
 	}
 	defer resources.Destroy()
-	log.Logf(log.LevelInfo, "Client", "WIL resources loaded")
+	initUILayout(resources)
+	log.Logf(log.LevelInfo, "Client", "WIL resources loaded, ui1024=%v", ui1024)
 
 	var sndErr error
 	gSound, sndErr = NewSoundEngine(*dataDir)

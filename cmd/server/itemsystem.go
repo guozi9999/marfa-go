@@ -398,7 +398,7 @@ func (p *PlayObject) HandleEatItem(msg SendMessage, server *netserver.TCPServer)
 					keepItem = item.Dura > 0
 				}
 			case "修复神水":
-				used = p.useSpecialItem(def, server)
+				used = p.repairAllEquipment(def, item, server)
 			case "召唤强化卷":
 				used = p.upgradeSummonedPets(server)
 			case "虎卫卷轴":
@@ -550,6 +550,43 @@ func (p *PlayObject) useSpecialItem(def *ItemDef, server *netserver.TCPServer) b
 	}
 	p.sysMsg(server, "此物品暂无法直接使用。")
 	return false
+}
+
+// repairAllEquipment 修复神水（GEE StdMode=2 Shape=9）：修复身上所穿装备的持久。
+// 修复点数 = 神水持久/100，每点对应 1000 持久单位（GEE 文档示例 10000 持久 → 100 点），
+// 直接补满（特修，不降低持久上限），整瓶消耗；全身装备均无需修复时不消耗。
+func (p *PlayObject) repairAllEquipment(def *ItemDef, item *protocol.UserItem, server *netserver.TCPServer) bool {
+	points := int(item.Dura) / 100
+	if points <= 0 && def != nil {
+		points = int(def.DuraMax) / 100
+	}
+	if points <= 0 {
+		points = 100
+	}
+	repair := points * 1000
+	changed := false
+	for slot := range 13 {
+		it := p.UseItems[slot]
+		if it == nil || it.DuraMax == 0 || it.Dura >= it.DuraMax {
+			continue
+		}
+		add := min(int(it.DuraMax-it.Dura), repair)
+		if add <= 0 {
+			continue
+		}
+		it.Dura += uint16(add)
+		p.sendDuraChange(server, it)
+		changed = true
+	}
+	if !changed {
+		p.sysMsg(server, "当前装备无需修复。")
+		return false
+	}
+	p.RecalcAbilitys()
+	p.updateAppearance()
+	p.SendUseItemsFull(server)
+	p.sysMsg(server, "修复神水修复了全身装备的持久。")
+	return true
 }
 
 // useExpScroll 按 QFunction-0 的倍率和时长结算经验卷轴。

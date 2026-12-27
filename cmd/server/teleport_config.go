@@ -57,7 +57,7 @@ var (
 		name, mapID string
 		x, y        int
 	}(nil), townTeleports...)
-	defaultDeepDungeonOrder = append([]deepDungeonEntry(nil), deepDungeonOrder...)
+	defaultDeepDungeonOrder     = append([]deepDungeonEntry(nil), deepDungeonOrder...)
 	defaultDeepDungeonTitles    = cloneStringMap(deepDungeonTitles)
 	defaultTeleportNoDirectMaps = cloneBoolMap(teleportNoDirectMaps)
 	defaultTeleportDungeonGrps  = append([]struct {
@@ -70,7 +70,7 @@ var (
 		minPower   int
 		fee        int
 	}(nil), teleportMapRegions...)
-	defaultTeleportRegionPresets = cloneStringSliceMap(teleportRegionPresets)
+	defaultTeleportRegionPresets  = cloneStringSliceMap(teleportRegionPresets)
 	defaultExtraTeleportMapTitles = cloneStringMap(extraTeleportMapTitles)
 )
 
